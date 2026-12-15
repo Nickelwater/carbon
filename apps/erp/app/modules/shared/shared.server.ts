@@ -6,6 +6,7 @@ import type { Database } from "@carbon/database";
 import { SalesOrderEmail } from "@carbon/documents/email";
 import type { ActionTaskEntityType } from "@carbon/ee/action-task-entity";
 import { actionTaskEntities } from "@carbon/ee/action-task-entity";
+import { SESSION_SECRET } from "@carbon/env";
 import { storage } from "@carbon/files";
 import { trigger } from "@carbon/jobs";
 import { redis } from "@carbon/kv";
@@ -623,7 +624,7 @@ type CompanyScopedTable = {
 }[keyof Tables];
 
 /**
- * Throws a 404 `Response` unless a row of `table` in `companyId` matches every
+ * Throws a 404 `Response` naming the record unless a row of `table` in `companyId` matches every
  * column in `match` — e.g. `{ id: lineId, quoteId }` proves the line exists,
  * belongs to the company AND hangs off that quote. One query.
  *
@@ -655,12 +656,57 @@ export async function requireCompanyRecord(
       match,
       error
     });
-    throw new Response("Not found", { status: 404 });
+    // The check itself failed: nothing is known about the record.
+    throw new Response(`Failed to verify the ${recordName(table)}`, {
+      status: 500
+    });
   }
   if (!data) {
     logger.error("{table} not found for company", { table, companyId, match });
-    throw new Response("Not found", { status: 404 });
+    // One message for a missing row and another company's row: the caller
+    // must not learn which.
+    throw new Response(
+      `The ${recordName(table)} could not be found. It may have been deleted, or it belongs to another company.`,
+      { status: 404 }
+    );
   }
+}
+
+/**
+ * Whether `userId` is an ACTIVE employee of `companyId` — the check every
+ * user-id field that names a person in the company needs before it is saved
+ * (a planning action's assignee, a responsible employee). Those columns
+ * reference the global `user` table, so the database accepts anyone's id,
+ * including a person from another company or one since deactivated. One query;
+ * a failed read is logged and answered false (fail closed).
+ */
+export async function isActiveCompanyEmployee(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  userId: string
+): Promise<boolean> {
+  const { data, error } = await client
+    .from("employee")
+    .select("id")
+    .eq("id", userId)
+    .eq("companyId", companyId)
+    .eq("active", true)
+    .maybeSingle();
+
+  if (error) {
+    logger.error("Failed to verify employee for company", {
+      companyId,
+      userId,
+      error
+    });
+    return false;
+  }
+  return data !== null;
+}
+
+/** `quoteLine` → `quote line`, for a message a person reads. */
+function recordName(table: string): string {
+  return table.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
 }
 
 // What `get_app_shell` returns: the rows the shell used to read with nine
@@ -688,11 +734,17 @@ type AppShellRows = {
  */
 export async function getAppShell(
   client: SupabaseClient<Database>,
-  companyId: string,
+  // Absent for someone who has signed in and has no company yet.
+  companyId: string | null | undefined,
   userId: string
 ) {
   const result = await client.rpc("get_app_shell", {
-    company_id: companyId,
+    // Sent as null, never left out. An undefined key is dropped from the
+    // request, the API then looks for a `get_app_shell(user_id)` that does
+    // not exist, and a first sign-in was logged straight back out instead
+    // of being sent to onboarding. With null the function runs and returns
+    // the user with no company rows.
+    company_id: (companyId ?? null) as string,
     user_id: userId
   });
   if (result.error || !result.data) {
@@ -820,6 +872,7 @@ const onboardingDraftStorage = createCookieSessionStorage({
   cookie: {
     name: ONBOARDING_DRAFT_KEY,
     path: "/",
+    secrets: [SESSION_SECRET!],
     secure: false,
     httpOnly: true,
     sameSite: "lax",

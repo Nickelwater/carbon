@@ -4,6 +4,11 @@
 
 import type { Database, Tables } from "@carbon/database";
 import type { Kysely, KyselyDatabase } from "@carbon/database/client";
+import {
+  type CurrencyRate,
+  convertUnitPrice,
+  supplierPriceForQuantity
+} from "@carbon/database/supplier-part-price";
 import { trackWorkEvent } from "@carbon/lib/telemetry";
 import { getLogger } from "@carbon/logger";
 import { type ServerFnInput, serverFns } from "@carbon/server-functions";
@@ -21,6 +26,7 @@ import type {
   approvalDocumentType,
   documentTypes,
   PriceBreak,
+  SupplierPartPricing,
   SupplierPriceMap
 } from "./shared.models";
 import type {
@@ -1466,27 +1472,6 @@ export function lookupBuyPriceFromMap(
 }
 
 /**
- * Resolve the best supplier unit price for a quantity, applying exchange
- * rate conversion.
- */
-export function resolveSupplierPrice(
-  priceBreaks: PriceBreak[],
-  quantity: number,
-  fallbackUnitPrice: number,
-  exchangeRate: number
-): number {
-  if (!priceBreaks.length) return fallbackUnitPrice;
-  return (
-    lookupPriceFromBreaks(
-      priceBreaks,
-      quantity,
-      fallbackUnitPrice * exchangeRate
-    ) / exchangeRate
-  );
-}
-
-
-/**
  * What a "Purchase to Order" quote material's unit cost IS: a typed cost wins,
  * anything else re-resolves from supplier price breaks. Every reader of a
  * bought-to-order cost must go through this — reaching for
@@ -1512,6 +1497,49 @@ export function resolveBuyUnitCost(
     material.unitCost
   );
 }
+
+/**
+ * Resolve the supplier unit price for a purchase quantity, in the DOCUMENT's
+ * currency — what a purchase order or invoice line's `supplierUnitPrice` holds.
+ *
+ * The supplier part's breaks and price are in its own currency, per purchase
+ * unit. A part in the document's currency lands as quoted; any other converts
+ * through base at the part currency's current rate and the document's rate
+ * (`convertUnitPrice`). With no supplier price for the quantity the
+ * `documentFallbackPrice` (already in the document's currency) is used.
+ *
+ * @param document the document's currency and its exchange rate (foreign per base)
+ * @mcp read
+ */
+export function resolveSupplierPrice(
+  pricing: SupplierPartPricing | null,
+  quantity: number,
+  document: CurrencyRate,
+  documentFallbackPrice: number
+): number {
+  const supplierPrice = pricing
+    ? supplierPriceForQuantity(
+        pricing.priceBreaks,
+        quantity,
+        pricing.supplierUnitPrice
+      )
+    : null;
+  if (supplierPrice === null || !pricing) return documentFallbackPrice;
+  return convertUnitPrice(supplierPrice, pricing.currency, document);
+}
+
+// -----------------------------------------------------------------------------
+// Enforcement Rules (storage + sales families)
+// -----------------------------------------------------------------------------
+// Both rule families live in ONE `enforcementRule` table discriminated by
+// `family`, so the admin CRUD is written once here rather than duplicated in
+// `inventory.service.ts` and `sales.service.ts`. Callers pass their family
+// explicitly — there is no per-family wrapper to keep in sync, and adding a
+// third family costs nothing here.
+//
+// Cross-app queries (assignment loaders, evaluator fetches) live in
+// `@carbon/ee/rules`; this file is the ERP-only admin surface, because it
+// depends on ERP request-utils (GenericQueryFilters, sanitize).
 
 export type EnforcementRuleFamily =
   Database["public"]["Enums"]["enforcementRuleFamily"];

@@ -3,17 +3,32 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import type { Database, Json } from "@carbon/database";
-import { fetchAllFromTable, getCompanyTimeZone } from "@carbon/database";
+import {
+  fetchAllFromTable,
+  fetchAllRecords,
+  getCompanyTimeZone
+} from "@carbon/database";
 import type {
   ExpressionBuilder,
   Kysely,
   KyselyDatabase,
   KyselyTx
 } from "@carbon/database/client";
-import { storage } from "@carbon/files";
+import {
+  buildSupplierPriceMap,
+  type SupplierPriceBreak,
+  supplierPartCurrency
+} from "@carbon/database/supplier-part-price";
+import {
+  isUnsafeStoragePath,
+  storage,
+  TEMP_STAGING_BUCKET
+} from "@carbon/files";
+import { supportedModelTypes } from "@carbon/files/cad";
 import { getLogger } from "@carbon/logger";
+import { NotificationEvent } from "@carbon/notifications";
 import { serverFns } from "@carbon/server-functions";
-import { datetime } from "@carbon/utils";
+import { datetime, isUniqueViolation, withPathIds } from "@carbon/utils";
 import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
 import { nanoid } from "nanoid";
 import type { z } from "zod";
@@ -36,8 +51,8 @@ import {
   lookupBuyPriceFromMap,
   type MethodType,
   normalizeOperationSourceIds,
-  type PriceBreak,
   type SourcingType,
+  type SupplierPartPricing,
   type SupplierPriceMap
 } from "../shared";
 import { updateSortOrder } from "../shared/sort-order";
@@ -45,6 +60,7 @@ import {
   type ChangeNoticeChangeType,
   type ChangeNoticeError,
   type ChangeNoticeItemDiff,
+  changeNoticeNotifyStages,
   changeNoticeOpenStatuses,
   type changeNoticeStatus,
   type changeNoticeTaskStatus,
@@ -56,6 +72,7 @@ import {
   type configurationRuleValidator,
   type consumableValidator,
   type customerPartValidator,
+  EACH_UNIT_OF_MEASURE_CODE,
   type getMethodValidator,
   ItemTrackingType,
   isAllowedChangeNoticeTransition,
@@ -88,6 +105,7 @@ import {
   type serviceValidator,
   type shelfLifeModes,
   type shelfLifeTriggerTimings,
+  supersessionModes,
   type supplierPartValidator,
   type toolValidator,
   type unitOfMeasureValidator
@@ -275,9 +293,11 @@ async function copyItemPlanningAndPurchasing(
     .execute();
 
   // A reorder policy is only meaningful with its parameters (Maximum
-  // Quantity needs a reorder point and a maximum, and so on), so the whole
-  // planning form is copied, location by location. A location the source has
-  // no planning row for keeps the defaults.
+  // Quantity needs a reorder point and a maximum, and so on), so the policy
+  // and its sizing parameters are copied together, location by location.
+  // The planning horizon and the responsible employee are not copied: a new
+  // revision inherits the company defaults for both. A location the source
+  // has no planning row for keeps the defaults.
   await trx
     .updateTable("itemPlanning as target")
     .from("itemPlanning as source")
@@ -327,7 +347,8 @@ async function copyItemPlanningAndPurchasing(
       "minimumOrderQuantity",
       "orderMultiple",
       "conversionFactor",
-      "unitPrice",
+      "supplierUnitPrice",
+      "currencyCode",
       "active",
       "customFields",
       "tags",
@@ -345,7 +366,8 @@ async function copyItemPlanningAndPurchasing(
           "minimumOrderQuantity",
           "orderMultiple",
           "conversionFactor",
-          "unitPrice",
+          "supplierUnitPrice",
+          "currencyCode",
           "active",
           "customFields",
           "tags",
@@ -365,7 +387,7 @@ async function copyItemPlanningAndPurchasing(
     .columns([
       "supplierPartId",
       "quantity",
-      "unitPrice",
+      "supplierUnitPrice",
       "leadTime",
       "sourceType",
       "sourceDocumentId",
@@ -388,7 +410,7 @@ async function copyItemPlanningAndPurchasing(
         .select((eb) => [
           "target.id as supplierPartId",
           "price.quantity",
-          "price.unitPrice",
+          "price.supplierUnitPrice",
           "price.leadTime",
           "price.sourceType",
           "price.sourceDocumentId",
@@ -2022,13 +2044,6 @@ export async function getMethodTreeArray(
 }
 
 function getMethodTreeArrayToTree(items: Method[]): MethodTreeItem[] {
-  function traverseAndRenameIds(node: MethodTreeItem) {
-    const clone = structuredClone(node);
-    clone.id = nanoid();
-    clone.children = clone.children.map((n) => traverseAndRenameIds(n));
-    return clone;
-  }
-
   const rootItems: MethodTreeItem[] = [];
   const lookup: { [id: string]: MethodTreeItem } = {};
 
@@ -2059,7 +2074,9 @@ function getMethodTreeArrayToTree(items: Method[]): MethodTreeItem[] {
     }
   }
 
-  return rootItems.map((item) => traverseAndRenameIds(item));
+  // A sub-assembly used in two places is one node above: give each place an
+  // id of its own, the same on every load (see `withPathIds`).
+  return withPathIds(rootItems);
 }
 
 export type BomItemAttributes = {
@@ -2152,14 +2169,24 @@ export async function getOpenProductionOrders(
     locationId
   }: { itemId: string; companyId: string; locationId: string }
 ) {
-  return client
-    .from("openProductionOrders")
-    .select(
-      "id, quantity:quantityToReceive, documentReadableId:jobId, documentId:id, dueDate"
-    )
-    .eq("itemId", itemId)
-    .eq("locationId", locationId)
-    .eq("companyId", companyId);
+  return fetchAllFromTable<{
+    id: string;
+    quantity: number | null;
+    documentReadableId: string | null;
+    documentId: string;
+    dueDate: string | null;
+    deadlineType: Database["public"]["Enums"]["deadlineType"] | null;
+  }>(
+    client,
+    "openProductionOrders",
+    "id, quantity:quantityToReceive, documentReadableId:jobId, documentId:id, dueDate, deadlineType",
+    (query) =>
+      query
+        .eq("itemId", itemId)
+        .eq("locationId", locationId)
+        .eq("companyId", companyId)
+        .order("id")
+  );
 }
 
 /** @mcp read */
@@ -2171,14 +2198,26 @@ export async function getOpenPurchaseOrderLines(
     locationId
   }: { itemId: string; companyId: string; locationId: string }
 ) {
-  return client
-    .from("openPurchaseOrderLines")
-    .select(
-      "id, quantity:quantityToReceive, dueDate:promisedDate, ...purchaseOrder(documentReadableId:purchaseOrderId, documentId:id)"
-    )
-    .eq("itemId", itemId)
-    .eq("locationId", locationId)
-    .eq("companyId", companyId);
+  return fetchAllFromTable<{
+    id: string;
+    quantity: number | null;
+    promisedDate: string | null;
+    dueDate: string | null;
+    orderDate: string | null;
+    leadTime: number | null;
+    documentReadableId: string | null;
+    documentId: string;
+  }>(
+    client,
+    "openPurchaseOrderLines",
+    "id, quantity:quantityToReceive, promisedDate, dueDate, orderDate, leadTime, ...purchaseOrder(documentReadableId:purchaseOrderId, documentId:id)",
+    (query) =>
+      query
+        .eq("itemId", itemId)
+        .eq("locationId", locationId)
+        .eq("companyId", companyId)
+        .order("id")
+  );
 }
 
 /** @mcp read */
@@ -2489,6 +2528,26 @@ export async function getSupplierParts(
     .eq("active", true)
     .eq("itemId", id)
     .eq("companyId", companyId);
+}
+
+/** @mcp read */
+export async function getSupplierPartsBySupplier(
+  client: SupabaseClient<Database>,
+  supplierId: string,
+  companyId: string
+) {
+  // Paged past PostgREST's 1000-row cap: a distributor can supply thousands of parts.
+  return fetchAllRecords(() =>
+    client
+      .from("supplierPart")
+      .select(
+        "*, item(id, readableIdWithRevision, name, type, thumbnailPath, unitOfMeasureCode)"
+      )
+      .eq("active", true)
+      .eq("supplierId", supplierId)
+      .eq("companyId", companyId)
+      .order("id")
+  );
 }
 
 /** @mcp read */
@@ -6359,15 +6418,19 @@ export async function upsertMaterialSubstance(
 }
 
 /**
- * Creates a service (item row and service row) or updates one; on update `id`
- * is the item id (uuid) or the service's readable id and the write is a full
- * replace, so omitted optional fields are cleared.
+ * Creates a service (item row and service row) or updates one. A service is
+ * identified by its name: on create the readable id is `name`, and on update
+ * a changed name renames the readable id with it (a name another service uses
+ * is refused). On update `id` is the item id (uuid) or the
+ * service's readable id and the write is a full replace, so omitted optional
+ * fields are cleared.
  * @mcp upsert
  * @mcp key item id
  * @mcp key item readableId=id
  */
 export async function upsertService(
   client: SupabaseClient<Database>,
+  db: Kysely<KyselyDatabase>,
   service:
     | (z.infer<typeof serviceValidator> & {
         companyId: string;
@@ -6381,11 +6444,27 @@ export async function upsertService(
       })
 ) {
   if ("createdBy" in service) {
+    const readableId = service.name;
+    const existing = await client
+      .from("item")
+      .select("id")
+      .eq("readableId", readableId)
+      .eq("type", "Service")
+      .eq("companyId", service.companyId)
+      .limit(1);
+    if (existing.error) return existing;
+    if (existing.data.length > 0) {
+      return {
+        data: null,
+        error: ruleError(`A service named "${readableId}" already exists`)
+      };
+    }
+
     const itemInsert = await client
       .from("item")
       .insert({
-        readableId: service.id,
-        revision: service.revision ?? "0",
+        readableId,
+        revision: service.revision || "0",
         name: service.name,
         description: service.description,
         type: "Service",
@@ -6393,7 +6472,8 @@ export async function upsertService(
         defaultMethodType: service.defaultMethodType,
         // Services can never be shipped, received, or stocked
         itemTrackingType: "Non-Inventory",
-        unitOfMeasureCode: service.unitOfMeasureCode,
+        // A service is always counted in Each, whatever unit a caller sends.
+        unitOfMeasureCode: EACH_UNIT_OF_MEASURE_CODE,
         active: true,
         companyId: service.companyId,
         createdBy: service.createdBy
@@ -6405,7 +6485,7 @@ export async function upsertService(
 
     const [serviceInsert, itemCostUpdate] = await Promise.all([
       client.from("service").upsert({
-        id: service.id,
+        id: readableId,
         // Legacy column, no longer surfaced in the UI; the migration adds a
         // DB-level default of "External". Passed explicitly until the committed
         // (cloud-sourced) types pick up that default and make it optional.
@@ -6431,11 +6511,15 @@ export async function upsertService(
     const newService = await client
       .from("services")
       .select("*")
-      .eq("readableId", service.id)
+      .eq("readableId", readableId)
       .eq("companyId", service.companyId)
       .single();
 
     return newService;
+  }
+
+  if (!service.id) {
+    return { data: null, error: ruleError("Service id is required") };
   }
 
   const updated = await updateTypedItem(client, {
@@ -6444,17 +6528,97 @@ export async function upsertService(
     updatedBy: service.updatedBy,
     type: "Service",
     item: {
-      name: service.name,
       description: service.description,
       replenishmentSystem: service.replenishmentSystem,
       defaultMethodType: service.defaultMethodType,
       itemTrackingType: "Non-Inventory",
-      unitOfMeasureCode: service.unitOfMeasureCode,
+      // A service is always counted in Each, whatever unit a caller sends.
+      unitOfMeasureCode: EACH_UNIT_OF_MEASURE_CODE,
       active: true
     },
     typed: { customFields: service.customFields }
   });
-  return updated;
+  if (updated.error) return updated;
+
+  // The name is the readable id, so it is written by the rename (after the
+  // update above, which resolves `id` against the current readable id).
+  const renamed = await updateServiceName(db, {
+    itemId: updated.data.id,
+    name: service.name,
+    companyId: service.companyId,
+    userId: service.updatedBy
+  });
+  if (renamed.error) return renamed;
+  return {
+    data: { id: updated.data.id, readableId: renamed.data.readableId },
+    error: null
+  };
+}
+
+/**
+ * Renames a service. A service is identified by its name, so every revision's
+ * readable id and the service row's id follow it; a name another service
+ * already uses is refused.
+ */
+export async function updateServiceName(
+  db: Kysely<KyselyDatabase>,
+  args: { itemId: string; name: string; companyId: string; userId: string }
+): Promise<
+  | { data: { readableId: string }; error: null }
+  | { data: null; error: { code: string; message: string } }
+> {
+  const name = args.name.trim();
+  if (!name) {
+    return { data: null, error: ruleError("Name is required") };
+  }
+
+  const updatedAt = datetime.timestamp();
+
+  return db.transaction().execute(async (trx) => {
+    const item = await trx
+      .selectFrom("item")
+      .select("readableId")
+      .where("id", "=", args.itemId)
+      .where("type", "=", "Service")
+      .where("companyId", "=", args.companyId)
+      .executeTakeFirst();
+    if (!item) {
+      return { data: null, error: ruleError("Service not found") };
+    }
+
+    if (item.readableId !== name) {
+      const taken = await trx
+        .selectFrom("item")
+        .select("id")
+        .where("readableId", "=", name)
+        .where("type", "=", "Service")
+        .where("companyId", "=", args.companyId)
+        .executeTakeFirst();
+      if (taken) {
+        return {
+          data: null,
+          error: ruleError(`A service named "${name}" already exists`)
+        };
+      }
+
+      await trx
+        .updateTable("service")
+        .set({ id: name, updatedBy: args.userId, updatedAt })
+        .where("id", "=", item.readableId)
+        .where("companyId", "=", args.companyId)
+        .execute();
+    }
+
+    await trx
+      .updateTable("item")
+      .set({ readableId: name, name, updatedBy: args.userId, updatedAt })
+      .where("readableId", "=", item.readableId)
+      .where("type", "=", "Service")
+      .where("companyId", "=", args.companyId)
+      .execute();
+
+    return { data: { readableId: name }, error: null };
+  });
 }
 
 /** @mcp upsert */
@@ -6633,11 +6797,13 @@ export async function upsertTool(
 }
 
 /**
- * Batch pre-fetch supplier price breaks for multiple items.
- * Builds a SupplierPriceMap keyed by itemId, pooling price break
- * tiers from ALL suppliers for each item.
+ * Batch pre-fetch supplier pricing for multiple items, for costing.
+ * Builds a SupplierPriceMap keyed by itemId, pooling the price breaks of ALL
+ * suppliers for each item, converted to base currency per INVENTORY unit at
+ * today's exchange rates (`buildSupplierPriceMap`).
  *
  * Used by the quote loader to pre-load pricing data for BOM costing.
+ * Mirrored in `packages/database/src/methods.ts`.
  * @mcp read
  */
 export async function getSupplierPriceBreaksForItems(
@@ -6648,55 +6814,59 @@ export async function getSupplierPriceBreaksForItems(
 
   const supplierParts = await client
     .from("supplierPart")
-    .select("id, itemId, unitPrice")
+    .select(
+      "id, itemId, companyId, currencyCode, conversionFactor, supplierUnitPrice"
+    )
     .in("itemId", itemIds);
 
   if (!supplierParts.data?.length) return {};
 
+  const companyId = supplierParts.data[0].companyId;
   const supplierPartIds = supplierParts.data.map((sp) => sp.id);
 
-  const prices = await client
-    .from("supplierPartPrice")
-    .select("supplierPartId, quantity, unitPrice")
-    .in("supplierPartId", supplierPartIds)
-    .order("quantity", { ascending: true });
+  const [prices, rates, company] = await Promise.all([
+    client
+      .from("supplierPartPrice")
+      .select("supplierPartId, quantity, supplierUnitPrice")
+      .in("supplierPartId", supplierPartIds)
+      .eq("companyId", companyId),
+    client.rpc("get_exchange_rates", { p_company_id: companyId }),
+    client
+      .from("company")
+      .select("baseCurrencyCode")
+      .eq("id", companyId)
+      .single()
+  ]);
 
-  // Build a lookup from supplierPartId → itemId
-  const spToItem = new Map<string, string>();
-  for (const sp of supplierParts.data) {
-    spToItem.set(sp.id, sp.itemId);
-  }
-
-  const result: SupplierPriceMap = {};
-
-  // Initialize entries with fallback prices
-  for (const sp of supplierParts.data) {
-    if (!result[sp.itemId]) {
-      result[sp.itemId] = { priceBreaks: [], fallbackUnitPrice: null };
-    }
-    const current = result[sp.itemId].fallbackUnitPrice;
-    if (sp.unitPrice != null && (current === null || sp.unitPrice < current)) {
-      result[sp.itemId].fallbackUnitPrice = sp.unitPrice;
-    }
-  }
-
-  // Add price breaks
+  const breaksByPart = new Map<string, SupplierPriceBreak[]>();
   for (const price of prices.data ?? []) {
-    const itemId = spToItem.get(price.supplierPartId);
-    if (itemId && result[itemId]) {
-      result[itemId].priceBreaks.push({
-        quantity: price.quantity,
-        unitPrice: price.unitPrice
-      });
-    }
+    const breaks = breaksByPart.get(price.supplierPartId) ?? [];
+    breaks.push({
+      quantity: price.quantity,
+      supplierUnitPrice: price.supplierUnitPrice
+    });
+    breaksByPart.set(price.supplierPartId, breaks);
   }
 
-  return result;
+  return buildSupplierPriceMap(
+    supplierParts.data.map((sp) => ({
+      itemId: sp.itemId,
+      currencyCode: sp.currencyCode,
+      conversionFactor: sp.conversionFactor,
+      supplierUnitPrice: sp.supplierUnitPrice,
+      priceBreaks: breaksByPart.get(sp.id) ?? []
+    })),
+    Object.fromEntries(
+      (rates.data ?? []).map((rate) => [rate.currencyCode, rate.rate])
+    ),
+    company.data?.baseCurrencyCode ?? "USD"
+  );
 }
 
 /**
- * Async price lookup across ALL suppliers for an item.
- * Delegates to getSupplierPriceBreaksForItems + lookupBuyPriceFromMap.
+ * Async price lookup across ALL suppliers for an item, in base currency per
+ * inventory unit. Delegates to getSupplierPriceBreaksForItems +
+ * lookupBuyPriceFromMap.
  *
  * Used in quote creation where the specific supplier isn't known.
  * @mcp read
@@ -6712,23 +6882,82 @@ export async function lookupBuyPrice(
 }
 
 /**
- * Fetch price breaks array for a specific supplier part.
- * Used by PO and Invoice forms to cache breaks in state.
+ * A supplier part's pricing for a purchase document: its price and breaks as
+ * the supplier quoted them (per purchase unit, in the part's currency), with
+ * that currency's CURRENT exchange rate, so `resolveSupplierPrice` can convert
+ * them into the document's currency. A part in the document's own currency
+ * needs no rate; a missing rate is an error, never par.
+ * @mcp read
+ */
+export async function getSupplierPartPricing(
+  client: SupabaseClient<Database>,
+  supplierPart: {
+    id: string;
+    companyId: string;
+    currencyCode: string | null;
+    supplierUnitPrice: number | null;
+  },
+  baseCurrencyCode: string,
+  documentCurrencyCode: string
+): Promise<
+  | { data: SupplierPartPricing; error: null }
+  | { data: null; error: { message: string } }
+> {
+  const currencyCode = supplierPartCurrency(
+    supplierPart.currencyCode,
+    baseCurrencyCode
+  );
+  const needsRate =
+    currencyCode !== baseCurrencyCode && currencyCode !== documentCurrencyCode;
+
+  const [priceBreaks, rate] = await Promise.all([
+    getSupplierPartPriceBreaks(client, supplierPart.id),
+    needsRate
+      ? client.rpc("get_exchange_rate", {
+          p_company_id: supplierPart.companyId,
+          p_currency_code: currencyCode
+        })
+      : Promise.resolve({ data: 1, error: null })
+  ]);
+
+  if (rate.error || !rate.data) {
+    return {
+      data: null,
+      error: {
+        message: rate.error?.message ?? `No exchange rate for ${currencyCode}`
+      }
+    };
+  }
+
+  return {
+    data: {
+      priceBreaks,
+      supplierUnitPrice: supplierPart.supplierUnitPrice,
+      currency: { currencyCode, exchangeRate: Number(rate.data) }
+    },
+    error: null
+  };
+}
+
+/**
+ * Fetch price breaks array for a specific supplier part, as the supplier
+ * quoted them: purchase quantity and price per purchase unit, in the supplier
+ * part's currency. Used by PO and Invoice forms to cache breaks in state.
  * @mcp read
  */
 export async function getSupplierPartPriceBreaks(
   client: SupabaseClient<Database>,
   supplierPartId: string
-): Promise<PriceBreak[]> {
+): Promise<SupplierPriceBreak[]> {
   const result = await client
     .from("supplierPartPrice")
-    .select("quantity, unitPrice")
+    .select("quantity, supplierUnitPrice")
     .eq("supplierPartId", supplierPartId)
     .order("quantity", { ascending: true });
 
   return (result.data ?? []).map((pb) => ({
     quantity: pb.quantity,
-    unitPrice: pb.unitPrice
+    supplierUnitPrice: pb.supplierUnitPrice
   }));
 }
 // =============================================================================
@@ -6934,8 +7163,7 @@ export async function deleteChangeNotice(
 // Stage transition — the single guarded writer (G8), a compare-and-swap (G2).
 // Forward-only (isAllowedChangeNoticeTransition).
 // -----------------------------------------------------------------------------
-/** @mcp update */
-export async function updateChangeNoticeStatus(
+async function setChangeNoticeStatus(
   client: SupabaseClient<Database>,
   update: {
     id: string;
@@ -6991,6 +7219,494 @@ export async function updateChangeNoticeStatus(
     };
   }
   return { data: result.data, error: null };
+}
+
+// Maps a notifying stage to its notification event. Only Start / Implementation
+// / Done notify; Draft / Engineering Complete are silent, so callers simply
+// don't invoke this for those stages.
+export const changeNoticeStageEvent: Record<string, NotificationEvent> = {
+  Start: NotificationEvent.ChangeNoticeStarted,
+  Implementation: NotificationEvent.ChangeNoticeImplementation,
+  Done: NotificationEvent.ChangeNoticeDone
+};
+
+// Notifies the people involved in the CO — its assignee plus every action-task
+// assignee — on a stage entry (best-effort). Deliberately NOT a company-wide
+// broadcast; the notify function dedupes and drops the acting user itself.
+export async function notifyChangeNoticeTransition(args: {
+  client: SupabaseClient<Database>;
+  event: NotificationEvent;
+  changeNoticeId: string;
+  companyId: string;
+  userId: string;
+}): Promise<void> {
+  try {
+    const [changeNotice, actionTasks] = await Promise.all([
+      args.client
+        .from("changeOrder")
+        .select("assignee")
+        .eq("id", args.changeNoticeId)
+        .eq("companyId", args.companyId)
+        .single(),
+      args.client
+        .from("changeOrderActionTask")
+        .select("assignee")
+        .eq("changeOrderId", args.changeNoticeId)
+        .eq("companyId", args.companyId)
+        .not("assignee", "is", null)
+    ]);
+
+    if (changeNotice.error) {
+      logger.error("Failed to resolve change notice for CO notification", {
+        error: changeNotice.error,
+        changeNoticeId: args.changeNoticeId,
+        companyId: args.companyId
+      });
+      return;
+    }
+
+    if (actionTasks.error) {
+      logger.error("Failed to resolve CO action-task assignees", {
+        error: actionTasks.error,
+        changeNoticeId: args.changeNoticeId,
+        companyId: args.companyId
+      });
+    }
+
+    const userIds = [
+      ...new Set(
+        [
+          changeNotice.data?.assignee,
+          ...(actionTasks.data ?? []).map((task) => task.assignee)
+        ].filter((id): id is string => !!id)
+      )
+    ];
+
+    if (userIds.length === 0) return;
+
+    const { trigger } = await import("@carbon/jobs");
+    await trigger("notify", {
+      event: args.event,
+      companyId: args.companyId,
+      documentId: args.changeNoticeId,
+      recipient: { type: "users", userIds },
+      from: args.userId
+    });
+  } catch (e) {
+    logger.error("Failed to trigger change notice notification", { error: e });
+  }
+}
+
+// =============================================================================
+// applyChangeNotice — the top-to-bottom "release", run on the Implementation →
+// Done transition (this function IS that transition). It materializes each
+// affected item's CO-staged end-state onto a NEW inactive revision, activates
+// it, then auto-writes the oldRev → newRev supersession (Q1/Q2/Q5).
+//
+// Atomicity (G2): createRevision + activateMethodVersion call the get-method /
+// convert operations, each of which commits its own transaction, so this CANNOT
+// be one Kysely transaction. The apply is therefore an idempotent, CAS-guarded orchestration:
+//   - PER-AFFECTED-ITEM idempotency: each changeOrderAffectedItem gets its
+//     created revision id stamped into `newItemId` at the END of its processing.
+//     A re-run skips any affected item whose `newItemId` is already set, so a
+//     partial failure re-run resumes at the first unprocessed item instead of
+//     re-creating revisions.
+//   - CO-LEVEL idempotency: the final flip to 'Done' is a compare-and-swap on
+//     status='Implementation', so a re-run can't double-transition the CO; only
+//     the closing status flip is transactional.
+// =============================================================================
+export async function applyChangeNotice(
+  client: SupabaseClient<Database>,
+  db: Kysely<KyselyDatabase>,
+  args: {
+    changeNoticeId: string;
+    userId: string;
+    companyId: string;
+  }
+): Promise<{ data: { id: string } | null; error: { message: string } | null }> {
+  const { changeNoticeId, userId, companyId } = args;
+
+  const cn = await client
+    .from("changeOrder")
+    .select("id, status")
+    .eq("id", changeNoticeId)
+    .eq("companyId", companyId)
+    .single();
+  if (cn.error || !cn.data) {
+    return { data: null, error: { message: "Change notice not found" } };
+  }
+  if (cn.data.status !== "Implementation") {
+    return {
+      data: null,
+      error: { message: "Change notice must be at Implementation to apply" }
+    };
+  }
+
+  // Load the affected items with change type + draft refs + cutover config.
+  // v2: the draft make method already holds the edited BOM/BOP; release just
+  // activates it (and reveals the new item for Revision/New Part). Idempotency
+  // is per-item inside releaseAffectedItem (skip once the draft is no longer
+  // CO-owned).
+  const affectedItems = await client
+    .from("changeOrderAffectedItem")
+    .select(
+      "id, itemId, changeType, draftMakeMethodId, baseMakeMethodId, newItemId, supersessionMode, discontinuationDate, successorEffectivityDate"
+    )
+    .eq("changeOrderId", changeNoticeId)
+    .eq("companyId", companyId)
+    .order("sortOrder", { ascending: true })
+    .order("createdAt", { ascending: true });
+  if (affectedItems.error) {
+    return { data: null, error: affectedItems.error };
+  }
+
+  // Release New Part (net-new) items first, so a parent assembly whose draft BOM
+  // references a new part resolves to an already-active item when its own method
+  // activates. Stable sort preserves the sortOrder/createdAt order within groups.
+  const ordered = [...(affectedItems.data ?? [])].sort(
+    (a, b) =>
+      (a.changeType === "New Part" ? 0 : 1) -
+      (b.changeType === "New Part" ? 0 : 1)
+  );
+
+  for (const affected of ordered) {
+    const result = await releaseAffectedItem(client, db, {
+      changeNoticeId,
+      companyId,
+      userId,
+      affected
+    });
+    if (result.error) return { data: null, error: result.error };
+  }
+
+  // Final compare-and-swap: Implementation → Done (the only transactional write).
+  try {
+    const updated = await db.transaction().execute(async (trx) => {
+      const res = await trx
+        .updateTable("changeOrder")
+        .set({ status: "Done", updatedBy: userId })
+        .where("id", "=", changeNoticeId)
+        .where("companyId", "=", companyId)
+        .where("status", "=", "Implementation")
+        .executeTakeFirst();
+      return Number(res.numUpdatedRows);
+    });
+    if (updated === 0) {
+      return {
+        data: null,
+        error: { message: "Change notice has already been applied" }
+      };
+    }
+  } catch (err) {
+    return {
+      data: null,
+      error: { message: err instanceof Error ? err.message : "Apply failed" }
+    };
+  }
+
+  return { data: { id: changeNoticeId }, error: null };
+}
+
+// -----------------------------------------------------------------------------
+// releaseAffectedItem (v2) — dispatch by change type. The CO-owned Draft make
+// method already holds the edited BOM/BOP, so release just:
+//   Version          → activate the Draft on the SAME item (prior Active →
+//                      Archived); no new item, no supersession.
+//   Revision         → activate the Draft + reveal the new revision item + auto
+//                      oldRev→newRev supersession.
+//   Replacement Part → activate the Draft + reveal the new part + auto
+//                      affected→new supersession.
+//   New Part         → activate the Draft + reveal the net-new part; NO
+//                      supersession (no predecessor).
+// Idempotent: once the Draft's changeOrderId is cleared it counts as released.
+// -----------------------------------------------------------------------------
+async function releaseAffectedItem(
+  client: SupabaseClient<Database>,
+  db: Kysely<KyselyDatabase>,
+  input: {
+    changeNoticeId: string;
+    companyId: string;
+    userId: string;
+    affected: {
+      id: string;
+      itemId: string;
+      changeType: Database["public"]["Enums"]["changeOrderChangeType"];
+      draftMakeMethodId: string | null;
+      baseMakeMethodId: string | null;
+      newItemId: string | null;
+      supersessionMode: Database["public"]["Enums"]["supersessionMode"] | null;
+      discontinuationDate: string | null;
+      successorEffectivityDate: string | null;
+    };
+  }
+): Promise<{ error: { message: string } | null }> {
+  const { changeNoticeId, companyId, userId, affected } = input;
+  const { changeType, draftMakeMethodId, newItemId } = affected;
+  const sourceItemId = affected.itemId;
+
+  if (!draftMakeMethodId) {
+    return { error: { message: "Affected item has no draft make method" } };
+  }
+
+  // Idempotency: a Draft still owned by this CO has not been released yet; once
+  // released we clear changeOrderId, so a re-run skips it.
+  const draft = await client
+    .from("makeMethod")
+    .select("changeOrderId")
+    .eq("id", draftMakeMethodId)
+    .eq("companyId", companyId)
+    .maybeSingle();
+  if (draft.error) return { error: draft.error };
+  if (!draft.data || !draft.data.changeOrderId) {
+    return { error: null };
+  }
+
+  // Activate the Draft method (Draft → Active; prior Active → Archived). A
+  // Version simply appends a new Active version and archives the prior one — the
+  // prior version's rows are preserved as method history, so there is nothing to
+  // merge even if another CO released a newer version in the meantime.
+  const activated = await activateMethodVersion(client, db, {
+    id: draftMakeMethodId,
+    companyId,
+    userId
+  });
+  if (activated.error) {
+    return { error: { message: "Failed to activate method" } };
+  }
+
+  // Reveal the new item for Revision / New Part (Version edits the same item).
+  if (newItemId) {
+    const reveal = await client
+      .from("item")
+      .update({
+        active: true,
+        changeOrderId: changeNoticeId,
+        updatedBy: userId,
+        updatedAt: new Date().toISOString()
+      })
+      .eq("id", newItemId)
+      .eq("companyId", companyId);
+    if (reveal.error) return { error: reveal.error };
+  }
+
+  // Auto supersession: Revision (oldRev→newRev) / Replacement Part (affected→new).
+  // Version edits the SAME item, and a net-new New Part has NO predecessor — so
+  // neither writes a supersession (they still reveal their item above). This runs
+  // BEFORE clearing the CO-ownership marker so a supersession failure leaves the
+  // draft still owned by the CO (changeOrderId set) — the item is re-attempted on
+  // retry instead of the CO silently completing without its required supersession.
+  // Re-runs are safe: activate/reveal are idempotent and upsertItemSupersession is
+  // an upsert.
+  if (
+    (changeType === "Revision" || changeType === "Replacement Part") &&
+    newItemId
+  ) {
+    const sup = await upsertItemSupersession(client, {
+      itemId: sourceItemId,
+      successorItemId: newItemId,
+      supersessionMode: normalizeSupersessionMode(affected.supersessionMode),
+      // Empty per-item dates mean "effective immediately at release" — the
+      // supersession redirect map treats a null successorEffectivityDate as
+      // always-effective. Cutover timing is driven purely per affected item now.
+      discontinuationDate: affected.discontinuationDate ?? undefined,
+      successorEffectivityDate: affected.successorEffectivityDate ?? undefined,
+      companyId,
+      createdBy: userId,
+      updatedBy: userId
+    });
+    if (sup.error) {
+      logger.error("Failed to write revision supersession", {
+        error: sup.error
+      });
+      return { error: sup.error };
+    }
+  }
+
+  // Clear CO ownership on the Draft — the FINAL, idempotency-marking step. Once
+  // cleared the draft is normal method history and a re-run skips this item.
+  const clear = await client
+    .from("makeMethod")
+    .update({ changeOrderId: null })
+    .eq("id", draftMakeMethodId)
+    .eq("companyId", companyId);
+  if (clear.error) return { error: clear.error };
+
+  return { error: null };
+}
+
+// Coerce a possibly-null DB supersession mode to a valid enum member, defaulting
+// to 'Consume First' (Q3 default) when unset/invalid.
+function normalizeSupersessionMode(
+  mode: string | null | undefined
+): Database["public"]["Enums"]["supersessionMode"] {
+  return (supersessionModes as readonly string[]).includes(mode ?? "")
+    ? (mode as Database["public"]["Enums"]["supersessionMode"])
+    : "Consume First";
+}
+
+// -----------------------------------------------------------------------------
+// transitionChangeNoticeStatus — a change notice's status change after the
+// approval gate, shared by the status route (items.server transitionChangeNotice,
+// which opens approval requests first) and the API/MCP tool below:
+//   - → Done IS the release: applyChangeNotice activates the drafts.
+//   - Every other forward move is the guarded compare-and-swap.
+//   - Cancelling, or advancing past the approval gate, withdraws pending
+//     approval requests (Kysely: the requests belong to the approvers, not the
+//     caller's RLS).
+//   - Entering Start / Implementation / Done notifies the people on the notice.
+// -----------------------------------------------------------------------------
+export async function transitionChangeNoticeStatus(
+  client: SupabaseClient<Database>,
+  db: Kysely<KyselyDatabase>,
+  args: {
+    id: string;
+    companyId: string;
+    userId: string;
+    fromStatus: (typeof changeNoticeStatus)[number];
+    toStatus: (typeof changeNoticeStatus)[number];
+    assignee?: string | null;
+  }
+): Promise<{
+  data: { id: string; status: (typeof changeNoticeStatus)[number] } | null;
+  error: { message: string } | null;
+}> {
+  const { id, companyId, userId, fromStatus, toStatus, assignee } = args;
+
+  if (toStatus === "Done") {
+    if (!isAllowedChangeNoticeTransition(fromStatus, toStatus)) {
+      return {
+        data: null,
+        error: {
+          message: `Cannot change status from ${fromStatus} to ${toStatus}`
+        }
+      };
+    }
+    const applied = await applyChangeNotice(client, db, {
+      changeNoticeId: id,
+      userId,
+      companyId
+    });
+    if (applied.error || !applied.data) {
+      return {
+        data: null,
+        error: {
+          message: `Failed to apply change notice: ${applied.error?.message ?? "unknown error"}`
+        }
+      };
+    }
+  } else {
+    const update = await setChangeNoticeStatus(client, {
+      id,
+      companyId,
+      fromStatus,
+      toStatus,
+      assignee,
+      updatedBy: userId
+    });
+    if (update.error || !update.data) {
+      return {
+        data: null,
+        error: {
+          message:
+            update.error?.message ?? "Failed to update change notice status"
+        }
+      };
+    }
+  }
+
+  if (
+    toStatus === "Cancelled" ||
+    (fromStatus === "Engineering Complete" && toStatus === "Implementation")
+  ) {
+    try {
+      await db
+        .updateTable("approvalRequest")
+        .set({
+          status: "Cancelled",
+          updatedBy: userId,
+          updatedAt: datetime.timestamp()
+        })
+        .where("documentType", "=", "changeOrder")
+        .where("documentId", "=", id)
+        .where("companyId", "=", companyId)
+        .where("status", "=", "Pending")
+        .execute();
+    } catch (e) {
+      logger.error("Failed to cancel change notice approval requests", {
+        companyId,
+        changeNoticeId: id,
+        error: e
+      });
+    }
+  }
+
+  if (changeNoticeNotifyStages.includes(toStatus)) {
+    await notifyChangeNoticeTransition({
+      client,
+      event: changeNoticeStageEvent[toStatus],
+      changeNoticeId: id,
+      companyId,
+      userId
+    });
+  }
+
+  return { data: { id, status: toStatus }, error: null };
+}
+
+/**
+ * Moves a change notice to another status, releasing it on Done.
+ * → Done activates its draft make methods and new revisions; cancelling withdraws pending
+ * approval requests; entering Start, Implementation or Done notifies the people
+ * on the notice. When the company has an enabled change-notice approval rule,
+ * Engineering Complete → Implementation is refused: approval is requested and
+ * decided in Carbon, and approving it performs the move.
+ * @mcp update
+ */
+export async function updateChangeNoticeStatus(
+  client: SupabaseClient<Database>,
+  db: Kysely<KyselyDatabase>,
+  update: {
+    id: string;
+    companyId: string;
+    fromStatus: (typeof changeNoticeStatus)[number];
+    toStatus: (typeof changeNoticeStatus)[number];
+    assignee?: string | null;
+    updatedBy: string;
+  }
+): Promise<{
+  data: { id: string; status: (typeof changeNoticeStatus)[number] } | null;
+  error: { message: string } | null;
+}> {
+  const { updatedBy, ...rest } = update;
+
+  if (
+    rest.fromStatus === "Engineering Complete" &&
+    rest.toStatus === "Implementation"
+  ) {
+    // Kysely, not the caller's client: approval rules are readable only with
+    // settings_view, and a rule the caller cannot see must still gate.
+    const rule = await db
+      .selectFrom("approvalRule")
+      .select("id")
+      .where("documentType", "=", "changeOrder")
+      .where("companyId", "=", rest.companyId)
+      .where("enabled", "=", true)
+      .executeTakeFirst();
+    if (rule) {
+      return {
+        data: null,
+        error: {
+          message:
+            "Moving this change notice to Implementation needs approval. Submit it for approval in Carbon; approving it moves the status."
+        }
+      };
+    }
+  }
+
+  return transitionChangeNoticeStatus(client, db, {
+    ...rest,
+    userId: updatedBy
+  });
 }
 
 // -----------------------------------------------------------------------------
@@ -7271,7 +7987,7 @@ export async function mintPlaceholderPart(
 //   Revision → new inactive revision item + its Draft method (attrs/docs).
 //   New Part → new inactive part number (new readableId) + copied Draft method.
 // All three keep the user client (the release path uses the same client for the
-// same privileged method helpers — see applyChangeNotice / items.server).
+// same privileged method helpers — see applyChangeNotice).
 // =============================================================================
 
 // Mint the next readableId for a CO-derived New Part, following the SAME numbering
@@ -7437,7 +8153,7 @@ export async function createChangeNoticeDraftMethod(
       }
       // 23505 = unique_violation (makeMethod_unique_itemId_version); a parallel
       // CO grabbed this number first — recompute the next free version + retry.
-      if (res.error?.code === "23505") {
+      if (isUniqueViolation(res.error)) {
         const latest = await getActiveMakeMethodId(client, itemId, companyId);
         nextVersion = (latest?.maxVersion ?? nextVersion) + 1;
         continue;
@@ -9468,6 +10184,268 @@ export async function getChangeNoticeDiff(
   }
 
   return { data: { items }, error: null };
+}
+
+/**
+ * Create a presigned upload URL for a CAD model (STEP or another supported
+ * format). First step of the two-step model upload: PUT the file bytes to the
+ * returned `signedUrl`, then call `insertModelUpload` with the returned `modelId`,
+ * `path` and the file's size in bytes. The file is staged in the `temp-staging`
+ * bucket, as the browser upload does, so models up to 2.5 GB are accepted.
+ * @mcp create — the non-browser counterpart of the CAD model dropzone
+ */
+export async function createModelUploadUrl(
+  client: SupabaseClient<Database>,
+  args: { companyId: string; name: string }
+) {
+  const extension = args.name.split(".").pop()?.toLowerCase() ?? "";
+  if (!supportedModelTypes.includes(extension)) {
+    return {
+      data: null,
+      error: {
+        message: `Unsupported model file "${args.name}": use ${supportedModelTypes.join(", ")}`
+      }
+    };
+  }
+  const modelId = nanoid();
+  const path = `${args.companyId}/models/${modelId}.${extension}`;
+  const signed = await storage(client)
+    .from(TEMP_STAGING_BUCKET)
+    .createSignedUploadUrl(path, { upsert: true });
+  if (signed.error) return { data: null, error: signed.error };
+  return { data: { ...signed.data, modelId, path }, error: null };
+}
+
+const modelUploadTargets = [
+  "item",
+  "job",
+  "salesRfqLine",
+  "quoteLine",
+  "salesOrderLine"
+] as const;
+
+/**
+ * Record a CAD model uploaded with `createModelUploadUrl`, as the CAD model
+ * dropzone does, and make it the model of the records named: an item, a job, a
+ * sales RFQ line, a quote line and/or a sales order line (a line and its item
+ * together, as the dropzone does). With none the model is only recorded; pass
+ * its id as `modelUploadId` to `upsertPart` or `upsertJob` later. Starts the optimisation job, which also renders the thumbnail. Set
+ * `convert` for a STEP file whose assembly structure is needed (assembly
+ * instructions, step slides).
+ * @mcp create — second step of the model upload
+ */
+export async function insertModelUpload(
+  client: SupabaseClient<Database>,
+  args: {
+    companyId: string;
+    createdBy: string;
+    modelId: string;
+    /** The `path` returned by `createModelUploadUrl`. */
+    path: string;
+    /** The file name, shown in the viewer. */
+    name: string;
+    /** The file's size in bytes. */
+    size: number;
+    itemId?: string;
+    jobId?: string;
+    salesRfqLineId?: string;
+    quoteLineId?: string;
+    salesOrderLineId?: string;
+    /** Convert a STEP file into an assembly (GLB + graph) now, not on first use. */
+    convert?: boolean;
+  }
+) {
+  const { companyId, createdBy, modelId, path, name, size } = args;
+  // The path comes from the caller: it must be the one minted for this model,
+  // inside this tenant's storage prefix.
+  if (
+    !path.startsWith(`${companyId}/models/${modelId}.`) ||
+    isUnsafeStoragePath(path)
+  ) {
+    return { data: null, error: { message: "Invalid model path" } };
+  }
+
+  const ids = {
+    item: args.itemId,
+    job: args.jobId,
+    salesRfqLine: args.salesRfqLineId,
+    quoteLine: args.quoteLineId,
+    salesOrderLine: args.salesOrderLineId
+  };
+  const targets = modelUploadTargets.flatMap((table) => {
+    const id = ids[table];
+    return id ? [{ table, id }] : [];
+  });
+
+  // Check the records first, so a wrong id does not leave an unattached model.
+  const found = await Promise.all(
+    targets.map(({ table, id }) =>
+      client
+        .from(table)
+        .select("id")
+        .eq("id", id)
+        .eq("companyId", companyId)
+        .maybeSingle()
+    )
+  );
+  for (const [index, result] of found.entries()) {
+    if (result.error) return { data: null, error: result.error };
+    if (!result.data) {
+      return {
+        data: null,
+        error: { message: `${targets[index]!.table} not found` }
+      };
+    }
+  }
+
+  const inserted = await client.from("modelUpload").insert({
+    id: modelId,
+    modelPath: path,
+    name,
+    size,
+    // Frozen as-uploaded bytes: `size` is later overwritten with the compacted
+    // (.zst) stored size, but the viewer's reduction badge compares the original.
+    originalSize: size,
+    // Frozen as-uploaded path: `modelPath` is later repointed at the compacted
+    // artifact (STEP → `.xbf.zst`), but downloads must serve the original bytes.
+    // Mesh compaction nulls this again (its `.zst` decompresses to the original).
+    originalPath: path,
+    companyId,
+    createdBy
+  });
+  if (inserted.error) return { data: null, error: inserted.error };
+
+  const linked = await Promise.all(
+    targets.map(({ table, id }) =>
+      client
+        .from(table)
+        .update({ modelUploadId: modelId })
+        .eq("id", id)
+        .eq("companyId", companyId)
+        .select("id")
+        .maybeSingle()
+    )
+  );
+  const failed = linked.findIndex((result) => result.error || !result.data);
+  const failedTable = failed === -1 ? null : targets[failed]!.table;
+  if (failedTable) {
+    logger.error("Failed to attach a model upload", {
+      companyId,
+      modelUploadId: modelId,
+      table: failedTable,
+      error: linked[failed]!.error
+    });
+  }
+
+  const { trigger } = await import("@carbon/jobs");
+  const isStep = [".step", ".stp"].some((ext) =>
+    path.toLowerCase().endsWith(ext)
+  );
+  if (args.convert && isStep) {
+    // Skipped by the job when no assembler is configured; the viewer then
+    // parses the raw model.
+    try {
+      await trigger("assembly-convert", {
+        companyId,
+        modelUploadId: modelId,
+        userId: createdBy
+      });
+    } catch (e) {
+      logger.error("Failed to start model conversion", {
+        companyId,
+        modelUploadId: modelId,
+        error: e
+      });
+    }
+  }
+  // Optimises a mesh model into a compact GLB and renders the thumbnail. The
+  // job derives the format from the stored file and skips other inputs.
+  try {
+    await trigger("model-optimize", {
+      modelUploadId: modelId,
+      companyId,
+      userId: createdBy
+    });
+  } catch (e) {
+    logger.error("Failed to start model optimisation", {
+      companyId,
+      modelUploadId: modelId,
+      error: e
+    });
+  }
+
+  if (failedTable) {
+    // The model row stands (and is processed); only the link is missing.
+    return {
+      data: null,
+      error: linked[failed]!.error ?? {
+        message: `The model ${modelId} was saved but could not be attached to the ${failedTable}`
+      }
+    };
+  }
+  return { data: { modelUploadId: modelId }, error: null };
+}
+
+const thumbnailExtensions = ["png", "jpg", "jpeg", "webp"];
+
+/**
+ * Create a presigned upload URL for an item's own thumbnail image (PNG, JPEG or
+ * WebP). PUT the bytes to `signedUrl`, then call `updateItemThumbnail` with the
+ * returned `path`. An item thumbnail is shown in place of the one rendered from
+ * its model.
+ * @mcp create — the non-browser counterpart of the thumbnail upload
+ */
+export async function createItemThumbnailUploadUrl(
+  client: SupabaseClient<Database>,
+  args: { companyId: string; itemId: string; name: string }
+) {
+  const extension = args.name.split(".").pop()?.toLowerCase() ?? "";
+  if (!thumbnailExtensions.includes(extension)) {
+    return {
+      data: null,
+      error: {
+        message: `Unsupported thumbnail "${args.name}": use ${thumbnailExtensions.join(", ")}`
+      }
+    };
+  }
+  const path = `${args.companyId}/thumbnails/${args.itemId}/${nanoid()}.${extension}`;
+  const signed = await storage(client)
+    .company(args.companyId)
+    .createSignedUploadUrl(path, { upsert: true });
+  if (signed.error) return { data: null, error: signed.error };
+  return { data: { ...signed.data, path }, error: null };
+}
+
+/**
+ * Set an item's thumbnail to an image uploaded with
+ * `createItemThumbnailUploadUrl`, or clear it (`thumbnailPath: null`) to show
+ * the one rendered from its model.
+ * @mcp update
+ */
+export async function updateItemThumbnail(
+  client: SupabaseClient<Database>,
+  args: {
+    companyId: string;
+    itemId: string;
+    thumbnailPath: string | null;
+    updatedBy: string;
+  }
+) {
+  const { companyId, itemId, thumbnailPath, updatedBy } = args;
+  if (
+    thumbnailPath !== null &&
+    (!thumbnailPath.startsWith(`${companyId}/thumbnails/${itemId}/`) ||
+      isUnsafeStoragePath(thumbnailPath))
+  ) {
+    return { data: null, error: { message: "Invalid thumbnail path" } };
+  }
+  return client
+    .from("item")
+    .update({ thumbnailPath, updatedBy })
+    .eq("id", itemId)
+    .eq("companyId", companyId)
+    .select("id, thumbnailPath")
+    .single();
 }
 
 /**

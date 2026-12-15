@@ -133,7 +133,7 @@ const Boolean = forwardRef<HTMLInputElement, FormBooleanProps>(
             <LabelWithHelp termId={termId}>{label}</LabelWithHelp>
           </FormLabel>
         )}
-        <HStack>
+        <HStack className="max-md:-ml-1">
           {isChecked ? (
             <input type="hidden" name={name} value="on" readOnly />
           ) : null}

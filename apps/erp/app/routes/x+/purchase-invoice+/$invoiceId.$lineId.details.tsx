@@ -7,11 +7,12 @@ import { requirePermissions } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
 import type { JSONContent } from "@carbon/react";
+import { RecordOutlet } from "@carbon/react";
 import { getItemReadableId, redirect } from "@carbon/utils";
 import { useLingui } from "@lingui/react/macro";
 import { Fragment } from "react/jsx-runtime";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { Outlet, useLoaderData, useParams } from "react-router";
+import { useLoaderData, useParams } from "react-router";
 import { DeferredFiles } from "~/components";
 import {
   getPurchaseInvoice,
@@ -166,6 +167,9 @@ export default function EditPurchaseInvoiceLineRoute() {
     taxPercent: purchaseInvoiceLine?.taxPercent ?? 0,
     assetReadableId: (purchaseInvoiceLine as any)?.assetReadableId ?? "",
     assetName: (purchaseInvoiceLine as any)?.assetName ?? "",
+    leaseId: purchaseInvoiceLine?.leaseId ?? "",
+    leasePaymentId: purchaseInvoiceLine?.leasePaymentId ?? "",
+    leaseReadableId: purchaseInvoiceLine?.leaseReadableId ?? "",
     ...getCustomFields(purchaseInvoiceLine?.customFields)
   };
 
@@ -202,7 +206,7 @@ export default function EditPurchaseInvoiceLineRoute() {
         )}
       </DeferredFiles>
 
-      <Outlet />
+      <RecordOutlet />
     </Fragment>
   );
 }

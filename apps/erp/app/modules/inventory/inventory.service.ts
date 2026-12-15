@@ -9,17 +9,19 @@ import {
   type LinesideClaim,
   linesideCredit
 } from "@carbon/database/picked-consumption";
+import { expandSerialTrackedLines } from "@carbon/database/stock-transfer";
 import { consumableInWholeAssemblies } from "@carbon/database/supersession-pick";
 import { storage } from "@carbon/files";
+import { getLogger } from "@carbon/logger";
 import { type ServerFnInput, serverFns } from "@carbon/server-functions";
 import type { TrackedEntityAttributes } from "@carbon/utils";
 import { async, datetime, getErrorMessage } from "@carbon/utils";
 import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
 import { nanoid } from "nanoid";
 import type { z } from "zod";
-import { getNextSequence } from "~/modules/settings";
+import { getNextSequence } from "~/modules/settings/settings.service";
 import type { StorageItem } from "~/types";
-import type { GenericQueryFilters } from "~/utils/query";
+import type { Filter, GenericQueryFilters } from "~/utils/query";
 import {
   LIST_COUNT,
   setGenericQueryFilters,
@@ -57,6 +59,8 @@ import {
   resolvePickTarget,
   splitConsumeFirstPick
 } from "./supersession-pick";
+
+const logger = getLogger("erp", "inventory");
 
 /** @mcp delete */
 export async function deleteBatchProperty(
@@ -427,7 +431,14 @@ export async function getInventoryValuationTieOut(
 // Posted on the tie-out's as-of date — the tie-out only counts journals with
 // postingDate <= asOfDate, so a today-dated journal could never resolve a
 // backdated variance. Posting may still be rejected if that period is Closed.
-/** @mcp create */
+/**
+ * Creates a draft GL journal that clears the inventory valuation variance.
+ *
+ * Gated on accounting, as the Reconcile screen is: it writes a journal, not
+ * inventory.
+ * @mcp create
+ * @mcp permission accounting:create
+ */
 export async function createInventoryReconciliationJournal(
   client: SupabaseClient<Database>,
   db: Kysely<KyselyDatabase>,
@@ -568,6 +579,20 @@ export async function getKanban(
 }
 
 /** @mcp read */
+export async function getKanbanProjectedQuantities(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  kanbanIds: string[]
+) {
+  // Projected quantity at each armed Transfer kanban's To storage unit:
+  // on-hand plus the outstanding quantity of open transfers into it.
+  return client.rpc("get_kanban_projected_quantities", {
+    company_id: companyId,
+    kanban_ids: kanbanIds
+  });
+}
+
+/** @mcp read */
 export async function getStockTransfer(
   client: SupabaseClient<Database>,
   stockTransferId: string
@@ -642,7 +667,23 @@ export async function getStockTransfers(
     query = query.eq("locationId", args.locationId);
   }
 
-  query = setGenericQueryFilters(query, args, [
+  // "source" is derived: Kanban means the transfer has a kanbanId, Manual
+  // means it has none. There is no source column, so translate it into a
+  // kanbanId null test and keep it out of the generic column filters.
+  const sourceFilters: Filter[] = [];
+  const columnFilters: Filter[] = [];
+  for (const filter of args.filters ?? []) {
+    (filter.column === "source" ? sourceFilters : columnFilters).push(filter);
+  }
+  for (const filter of sourceFilters) {
+    if (filter.value === "Kanban") {
+      query = query.not("kanbanId", "is", null);
+    } else if (filter.value === "Manual") {
+      query = query.is("kanbanId", null);
+    }
+  }
+
+  query = setGenericQueryFilters(query, { ...args, filters: columnFilters }, [
     { column: "stockTransferId", ascending: false }
   ]);
   return query;
@@ -727,6 +768,59 @@ export async function getReceiptLines(
   receiptId: string
 ) {
   return client.from("receiptLines").select("*").eq("receiptId", receiptId);
+}
+
+/**
+ * The documents around a receipt that its own row doesn't name: the purchase
+ * invoices raised against its supplier interaction (the PO's, so every
+ * receipt of that order shares them), and — for a customer return — the
+ * customer it came back from.
+ * @mcp read
+ */
+export async function getReceiptRelatedItems(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  supplierInteractionId: string | null,
+  salesReturnOrderId: string | null
+) {
+  const [invoices, salesReturnOrder] = await Promise.all([
+    supplierInteractionId
+      ? client
+          .from("purchaseInvoice")
+          .select("id, invoiceId, status")
+          .eq("supplierInteractionId", supplierInteractionId)
+          .eq("companyId", companyId)
+          .order("createdAt")
+      : null,
+    salesReturnOrderId
+      ? client
+          .from("salesReturnOrder")
+          .select("customerId")
+          .eq("id", salesReturnOrderId)
+          .eq("companyId", companyId)
+          .maybeSingle()
+      : null
+  ]);
+
+  if (invoices?.error) {
+    logger.error("Failed to get receipt purchase invoices", {
+      companyId,
+      supplierInteractionId,
+      error: invoices.error
+    });
+  }
+  if (salesReturnOrder?.error) {
+    logger.error("Failed to get receipt sales return order", {
+      companyId,
+      salesReturnOrderId,
+      error: salesReturnOrder.error
+    });
+  }
+
+  return {
+    invoices: invoices?.data ?? [],
+    customerId: salesReturnOrder?.data?.customerId ?? null
+  };
 }
 
 /** @mcp read */
@@ -892,6 +986,8 @@ export async function getAvailableTrackedEntities(
     excludeLineside?: boolean;
     excludeAllocated?: boolean;
     excludeLineId?: string | null;
+    /** Only lots in this bin; `id: null` is the unassigned bin. */
+    inStorageUnit?: { id: string | null };
   }
 ) {
   return client.rpc("get_available_tracked_entities", {
@@ -900,7 +996,9 @@ export async function getAvailableTrackedEntities(
     p_location_id: args.locationId,
     p_exclude_lineside: args.excludeLineside ?? false,
     p_exclude_allocated: args.excludeAllocated ?? false,
-    p_exclude_line_id: args.excludeLineId ?? undefined
+    p_exclude_line_id: args.excludeLineId ?? undefined,
+    p_filter_storage_unit: args.inStorageUnit !== undefined,
+    p_storage_unit_id: args.inStorageUnit?.id ?? undefined
   });
 }
 
@@ -1783,7 +1881,15 @@ export async function getShipmentRelatedItems(
     .from("salesOrder")
     .select("*")
     .eq("id", sourceDocumentId)
-    .single();
+    .maybeSingle();
+
+  if (salesOrder.error) {
+    logger.error("Failed to get shipment sales order", {
+      shipmentId,
+      sourceDocumentId,
+      error: salesOrder.error
+    });
+  }
 
   const invoices = await client
     .from("salesInvoice")
@@ -1793,6 +1899,13 @@ export async function getShipmentRelatedItems(
         salesOrder.data?.opportunityId ?? ""
       }`
     );
+
+  if (invoices.error) {
+    logger.error("Failed to get shipment sales invoices", {
+      shipmentId,
+      error: invoices.error
+    });
+  }
 
   return {
     invoices: invoices.data ?? []
@@ -1810,6 +1923,50 @@ export async function getShipmentTracking(
     .select("*")
     .eq("attributes ->> Shipment", shipmentId)
     .eq("companyId", companyId);
+}
+
+/** @mcp read */
+export async function getRentalShipmentLines(
+  client: SupabaseClient<Database>,
+  shipmentId: string,
+  companyId: string
+) {
+  return (
+    client
+      .from("shipmentFixedAssetLine")
+      .select(
+        "id, shipped, meter, rentalAgreementLineId, rentalAgreementLine!shipmentFixedAssetLine_rentalAgreementLineId_fkey(id, status, lessorClassification, fixedAsset(id, fixedAssetId, name, serialNumber), item(name, readableIdWithRevision, thumbnailPath, type), trackedEntity(readableId))"
+      )
+      .eq("shipmentId", shipmentId)
+      .eq("companyId", companyId)
+      .not("rentalAgreementLineId", "is", null)
+      // A document's units are inserted in one statement and share a createdAt;
+      // without a tie-breaker an update reorders them.
+      .order("createdAt")
+      .order("id")
+  );
+}
+
+/** @mcp read */
+export async function getRentalReceiptLines(
+  client: SupabaseClient<Database>,
+  receiptId: string,
+  companyId: string
+) {
+  return (
+    client
+      .from("receiptFixedAssetLine")
+      .select(
+        "id, received, meter, notes, takeOutOfService, outOfServiceReason, residualDestination, rentalAgreementLineId, rentalAgreementLine!receiptFixedAssetLine_rentalAgreementLineId_fkey(id, status, lessorClassification, fixedAsset(id, fixedAssetId, name, serialNumber), item(name, readableIdWithRevision, thumbnailPath, type), trackedEntity(readableId))"
+      )
+      .eq("receiptId", receiptId)
+      .eq("companyId", companyId)
+      .not("rentalAgreementLineId", "is", null)
+      // A document's units are inserted in one statement and share a createdAt;
+      // without a tie-breaker an update reorders them.
+      .order("createdAt")
+      .order("id")
+  );
 }
 
 /** @mcp read */
@@ -1889,6 +2046,42 @@ export async function getShippingTermsList(
     .eq("companyId", companyId)
     .eq("active", true)
     .order("name", { ascending: true });
+}
+
+/** What each serial unit of an item on hand would leave stock at — the
+ *  `preview-serial-unit-costs` server function, valued the way a shipment or
+ *  a capitalization would relieve it. Keyed by tracked entity id. */
+export async function getSerialUnitCosts(
+  client: SupabaseClient<Database>,
+  db: Kysely<KyselyDatabase>,
+  args: {
+    companyId: string;
+    userId: string;
+    itemId: string;
+    locationId?: string | null;
+  }
+) {
+  const { companyId, userId, ...input } = args;
+  return serverFns
+    .as({ client, db, companyId, userId })
+    .invoke("preview-serial-unit-costs", input);
+}
+
+/** Recost one serial unit in stock — the `recost-serial-unit` server
+ *  function: re-books the unit's layer at `unitCost` and posts the
+ *  difference against the offset account. Requires accounting update. */
+export async function recostSerialUnit(
+  client: SupabaseClient<Database>,
+  db: Kysely<KyselyDatabase>,
+  args: ServerFnInput<"recost-serial-unit"> & {
+    companyId: string;
+    userId: string;
+  }
+) {
+  const { companyId, userId, ...input } = args;
+  return serverFns
+    .as({ client, db, companyId, userId })
+    .invoke("recost-serial-unit", input);
 }
 
 // Merge >=2 same-item Available lots into ONE new entity (fresh id, summed
@@ -2118,6 +2311,55 @@ export async function getWarehouseTransfer(
     .single();
 }
 
+/**
+ * The documents a warehouse transfer has raised: the shipments that send it
+ * out of the source location and the receipts that take it in at the
+ * destination.
+ * @mcp read
+ */
+export async function getWarehouseTransferRelatedItems(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  transferId: string
+) {
+  const [shipments, receipts] = await Promise.all([
+    client
+      .from("shipment")
+      .select("id, shipmentId, status")
+      .eq("sourceDocument", "Outbound Transfer")
+      .eq("sourceDocumentId", transferId)
+      .eq("companyId", companyId)
+      .order("createdAt"),
+    client
+      .from("receipt")
+      .select("id, receiptId, status")
+      .eq("sourceDocument", "Inbound Transfer")
+      .eq("sourceDocumentId", transferId)
+      .eq("companyId", companyId)
+      .order("createdAt")
+  ]);
+
+  if (shipments.error) {
+    logger.error("Failed to get warehouse transfer shipments", {
+      companyId,
+      transferId,
+      error: shipments.error
+    });
+  }
+  if (receipts.error) {
+    logger.error("Failed to get warehouse transfer receipts", {
+      companyId,
+      transferId,
+      error: receipts.error
+    });
+  }
+
+  return {
+    shipments: shipments.data ?? [],
+    receipts: receipts.data ?? []
+  };
+}
+
 /** @mcp read */
 export async function getWarehouseTransferLine(
   client: SupabaseClient<Database>,
@@ -2150,8 +2392,8 @@ export async function getWarehouseTransferLines(
 // Thin wrapper over the post-inventory-adjustment server function — the single
 // write path for manual adjustments (shared with MES). The server function owns
 // Set Quantity resolution, storage-unit transfers, serial/batch stock-target
-// resolution, tracked-entity updates, cost layers, and GL posting (only when
-// companySettings.accountingEnabled) in one transaction.
+// resolution, tracked-entity updates, cost layers, and GL posting (Provisional
+// before the accounting cutover) in one transaction.
 /**
  * @mcp create
  * @mcp audit createdBy
@@ -2729,22 +2971,43 @@ export async function upsertKanban(
       })
     | (Omit<z.infer<typeof kanbanValidator>, "id"> & {
         id: string;
+        companyId: string;
         updatedBy: string;
         customFields?: Json;
       })
 ) {
   // kanban has no customFields column.
   const { customFields: _customFields, ...row } = kanban;
+  // zod omits a blank optional field, so a plain spread would keep the old
+  // level on update. Write null when the field is blank or the kanban is not
+  // a Transfer kanban.
+  // The same goes for the From storage unit, which only a Transfer kanban uses:
+  // switching a kanban to Buy or Make must not keep a stale source bin.
+  const isTransfer = row.replenishmentSystem === "Transfer";
+  const replenishmentLevel = isTransfer
+    ? (row.replenishmentLevel ?? null)
+    : null;
+  const fromStorageUnitId = isTransfer ? (row.fromStorageUnitId ?? null) : null;
   if ("createdBy" in row) {
-    return client.from("kanban").insert(row).select("id").single();
+    return client
+      .from("kanban")
+      .insert({ ...row, replenishmentLevel, fromStorageUnitId })
+      .select("id")
+      .single();
   }
+  // Scoped by company, not left to RLS: the update names its row by id, and a
+  // user can belong to several companies.
+  const { companyId, ...update } = row;
   return client
     .from("kanban")
     .update({
-      ...sanitize(row),
+      ...sanitize(update),
+      replenishmentLevel,
+      fromStorageUnitId,
       updatedAt: datetime.timestamp()
     })
     .eq("id", row.id)
+    .eq("companyId", companyId)
     .select("id")
     .single();
 }
@@ -3419,6 +3682,41 @@ export async function getPickingListLines(
     .eq("pickingListId", pickingListId)
     .order("jobOperationId")
     .order("itemId");
+}
+
+/**
+ * The documents around a picking list that its own row doesn't name: the
+ * jobs its lines pick for, with their status.
+ * @mcp read
+ */
+export async function getPickingListRelatedItems(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  pickingListId: string
+) {
+  const jobs = await client
+    .from("job")
+    .select("id, jobId, status, itemId, pickingListLine!inner(pickingListId)")
+    .eq("pickingListLine.pickingListId", pickingListId)
+    .eq("companyId", companyId)
+    .order("jobId");
+
+  if (jobs.error) {
+    logger.error("Failed to get picking list jobs", {
+      companyId,
+      pickingListId,
+      error: jobs.error
+    });
+  }
+
+  return {
+    jobs: (jobs.data ?? []).map(({ id, jobId, status, itemId }) => ({
+      id,
+      jobId,
+      status,
+      itemId
+    }))
+  };
 }
 
 /**
@@ -4718,6 +5016,19 @@ export async function insertStockTransfer(
 }> {
   const { locationId, lines, companyId, createdBy, customFields } = input;
 
+  // Before the sequence, so a refused line does not use up a transfer number.
+  let linesWithExpandedSerialTracking: typeof lines;
+  try {
+    linesWithExpandedSerialTracking = expandSerialTrackedLines(lines);
+  } catch (err) {
+    return {
+      data: null,
+      error: {
+        message: getErrorMessage(err, "Failed to prepare stock transfer lines")
+      }
+    };
+  }
+
   let stockTransferId = input.stockTransferId;
   if (!stockTransferId) {
     const sequence = await client.rpc("get_next_sequence", {
@@ -4732,26 +5043,6 @@ export async function insertStockTransfer(
     }
     stockTransferId = sequence.data;
   }
-
-  const linesWithExpandedSerialTracking = lines.reduce<typeof lines>(
-    (acc, line) => {
-      if (line.quantity && !Number.isInteger(line.quantity)) {
-        return acc;
-      }
-      if (line.requiresSerialTracking && line.quantity && line.quantity > 1) {
-        acc.push(
-          ...Array.from({ length: line.quantity }, () => ({
-            ...line,
-            quantity: 1
-          }))
-        );
-      } else {
-        acc.push(line);
-      }
-      return acc;
-    },
-    []
-  );
 
   const createTransfer = await client
     .from("stockTransfer")

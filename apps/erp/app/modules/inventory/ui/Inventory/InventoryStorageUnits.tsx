@@ -11,6 +11,7 @@ import {
   ValidatedForm
 } from "@carbon/form";
 import { LabelDownloadModal } from "@carbon/printing/ui";
+import { useAction, useLoaderQuery } from "@carbon/query";
 import {
   Button,
   Card,
@@ -18,8 +19,13 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-  Copy,
   cn,
+  copyToClipboard,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuIcon,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   HStack,
   IconButton,
   InputGroup,
@@ -31,22 +37,22 @@ import {
   ModalHeader,
   ModalTitle,
   Input as SearchInput,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
   toast,
   useDisclosure,
   VStack
 } from "@carbon/react";
-import { groupBy, round } from "@carbon/utils";
+import { groupBy, INPUT_FORMAT, round } from "@carbon/utils";
 import { getLocalTimeZone, parseDate, today } from "@internationalized/date";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { nanoid } from "nanoid";
 import { Fragment, useCallback, useMemo, useState } from "react";
 import {
+  LuBuilding2,
   LuCheck,
   LuChevronDown,
   LuChevronRight,
+  LuCoins,
+  LuEllipsisVertical,
   LuNetwork,
   LuPencil,
   LuPrinter,
@@ -56,18 +62,37 @@ import {
 import { Link, Outlet, useFetcher } from "react-router";
 import type { z } from "zod";
 import { DateTime } from "~/components";
-import { Input, Location, Select, TextArea } from "~/components/Form";
+import {
+  Account,
+  Input,
+  Location,
+  Number as NumberInput,
+  Select,
+  TextArea
+} from "~/components/Form";
 import ScrapReason from "~/components/Form/ScrapReason";
 import StorageUnit from "~/components/Form/StorageUnit";
 import { useUnitOfMeasure } from "~/components/Form/UnitOfMeasure";
-import { usePermissions, usePrinting, useQuantityFormatter } from "~/hooks";
+import { PhoneActionBar } from "~/components/Layout/Mobile/ChromeSlots";
+import {
+  useCompanyToday,
+  useCurrencyDecimals,
+  usePermissions,
+  usePrinting,
+  useQuantityFormatter,
+  useUser
+} from "~/hooks";
+import { useCurrencyFormatter } from "~/hooks/useCurrencyFormatter";
 import type {
   ItemStorageUnitQuantities,
   itemTrackingTypes,
   pickMethodValidator
 } from "~/modules/items";
 import { path } from "~/utils/path";
-import { inventoryAdjustmentValidator } from "../../inventory.models";
+import {
+  inventoryAdjustmentValidator,
+  serialUnitRecostValidator
+} from "../../inventory.models";
 
 type InventoryStorageUnitsProps = {
   pickMethod: z.infer<typeof pickMethodValidator>;
@@ -80,6 +105,8 @@ type InventoryStorageUnitsProps = {
   } | null;
   trackedEntityExpirations: Record<string, string | null>;
   storageUnits: { value: string; label: string }[];
+  /** The inventory quantities page: phones show a bottom bar. */
+  variant?: "quantity";
 };
 
 const InventoryStorageUnits = ({
@@ -89,10 +116,12 @@ const InventoryStorageUnits = ({
   itemShelfLife,
   trackedEntityExpirations,
   pickMethod,
-  storageUnits
+  storageUnits,
+  variant
 }: InventoryStorageUnitsProps) => {
   const permissions = usePermissions();
   const { t } = useLingui();
+  const isQuantity = variant === "quantity";
   const adjustmentModal = useDisclosure();
   const ruleViolations = useRuleViolations({
     action: path.to.inventoryItemAdjustment(pickMethod.itemId),
@@ -289,6 +318,56 @@ const InventoryStorageUnits = ({
     }
   };
 
+  // A serialized unit can leave stock as a fixed asset (Dr asset / Cr Finished
+  // Goods at its carrying cost). The capitalize route reads the unit from the
+  // search params; the posting itself needs `create: accounting`.
+  const canCapitalize = permissions.can("create", "accounting");
+
+  // What each serial unit would leave stock at — the cost a shipment or a
+  // capitalization would relieve. Inventory value is accounting data, so it
+  // is only read for someone who can view accounting.
+  const canViewCost = isSerial && permissions.can("view", "accounting");
+  const { data: serialCosts } = useLoaderQuery<{
+    costs: Record<string, number>;
+    costingMethod: string | null;
+    retainedEarningsAccountId: string | null;
+  }>(
+    canViewCost
+      ? path.to.api.itemSerialCosts(pickMethod.itemId, locationId)
+      : null
+  );
+  const costFormatter = useCurrencyFormatter({ rate: true });
+
+  // Recosting one unit puts a number of the user's own on the books, so it
+  // takes accounting update; only a FIFO / LIFO unit carries its own layer.
+  const canRecost =
+    canViewCost &&
+    permissions.can("update", "accounting") &&
+    (serialCosts?.costingMethod === "FIFO" ||
+      serialCosts?.costingMethod === "LIFO");
+  const { company } = useUser();
+  const currencyDecimals = useCurrencyDecimals(company.baseCurrencyCode);
+  const companyToday = useCompanyToday();
+  const retainedEarningsAccountId = serialCosts?.retainedEarningsAccountId;
+  const [recostItem, setRecostItem] =
+    useState<ItemStorageUnitQuantities | null>(null);
+  const recostFetcher = useAction({
+    onSuccess: () => setRecostItem(null)
+  });
+  const unitCostOf = (item: ItemStorageUnitQuantities) =>
+    item.trackedEntityId ? serialCosts?.costs[item.trackedEntityId] : undefined;
+  const capitalizeHref = (item: ItemStorageUnitQuantities) => {
+    const params = new URLSearchParams({
+      itemId: pickMethod.itemId,
+      trackedEntityId: item.trackedEntityId,
+      locationId
+    });
+    // A unit in no bin has a null storageUnitId; URLSearchParams would send it
+    // as the string "null", which then fails the itemLedger bin FK.
+    if (item.storageUnitId) params.set("storageUnitId", item.storageUnitId);
+    return `${path.to.fixedAssetCapitalize}?${params}`;
+  };
+
   const handleConfirmPrint = () => {
     if (!pendingPrintEntityId || !selectedPrinterId) return;
     printFetcher.submit(
@@ -337,6 +416,22 @@ const InventoryStorageUnits = ({
     </span>
   );
 
+  // A unit carried at nothing is the one to recost before it ships or is
+  // capitalized, so it reads amber.
+  const renderUnitCost = (item: ItemStorageUnitQuantities) => {
+    const cost = unitCostOf(item);
+    if (cost === undefined) return null;
+    return cost > 0 ? (
+      <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+        {costFormatter.format(cost)}
+      </span>
+    ) : (
+      <span className="shrink-0 text-xs text-amber-600 dark:text-amber-400">
+        <Trans>No cost</Trans>
+      </span>
+    );
+  };
+
   const renderTracking = (
     item: ItemStorageUnitQuantities,
     expiration: string | null | undefined
@@ -351,6 +446,7 @@ const InventoryStorageUnits = ({
           <Trans>Untracked</Trans>
         </span>
       )}
+      {renderUnitCost(item)}
       {expiration && (
         <span
           className={cn("shrink-0 text-xs", expirationClassName(expiration))}
@@ -363,65 +459,84 @@ const InventoryStorageUnits = ({
     </span>
   );
 
+  // One trigger per row; the actions live in its menu.
   const renderActions = (item: ItemStorageUnitQuantities) => (
     <HStack
       spacing={0}
-      className="justify-end opacity-0 transition-opacity duration-150 ease-out group-hover/row:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+      className="justify-end opacity-0 transition-opacity duration-150 ease-out group-hover/row:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100"
     >
-      {item.trackedEntityId && (
-        <Copy
-          icon={<LuQrCode />}
-          text={item.trackedEntityId}
-          withTextInTooltip
-        />
-      )}
-      {item.trackedEntityId && (
-        <IconButton
-          aria-label={t`Print Label`}
-          title={t`Print Label`}
-          variant="ghost"
-          size="sm"
-          icon={<LuPrinter />}
-          onClick={() => handlePrintLabel(item.trackedEntityId!)}
-        />
-      )}
-      {item.trackedEntityId && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <IconButton
-              asChild
-              aria-label={t`View traceability`}
-              title={t`View traceability`}
-              variant="ghost"
-              size="sm"
-              icon={<LuNetwork />}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <IconButton
+            aria-label={t`Actions`}
+            variant="ghost"
+            size="sm"
+            icon={<LuEllipsisVertical />}
+          />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {item.trackedEntityId && (
+            <DropdownMenuItem
+              onSelect={async () => {
+                // Only confirm a copy that happened.
+                if (await copyToClipboard(item.trackedEntityId!)) {
+                  toast.success(t`Copied ID to clipboard`);
+                }
+              }}
             >
+              <DropdownMenuIcon icon={<LuQrCode />} />
+              <Trans>Copy ID</Trans>
+            </DropdownMenuItem>
+          )}
+          {item.trackedEntityId && (
+            <DropdownMenuItem
+              onSelect={() => handlePrintLabel(item.trackedEntityId!)}
+            >
+              <DropdownMenuIcon icon={<LuPrinter />} />
+              <Trans>Print Label</Trans>
+            </DropdownMenuItem>
+          )}
+          {item.trackedEntityId && (
+            <DropdownMenuItem asChild>
               <Link
                 to={`${path.to.traceabilityGraph}?trackedEntityId=${item.trackedEntityId}`}
                 onClick={(e) => e.stopPropagation()}
-              />
-            </IconButton>
-          </TooltipTrigger>
-          <TooltipContent>
-            <Trans>View traceability</Trans>
-          </TooltipContent>
-        </Tooltip>
-      )}
-      <IconButton
-        aria-label={t`Update Quantity`}
-        title={t`Update Quantity`}
-        variant="ghost"
-        size="sm"
-        icon={<LuPencil />}
-        onClick={() =>
-          openAdjustmentModal(
-            item.storageUnitId,
-            item.trackedEntityId,
-            item.readableId,
-            item.quantity
-          )
-        }
-      />
+              >
+                <DropdownMenuIcon icon={<LuNetwork />} />
+                <Trans>View traceability</Trans>
+              </Link>
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            onSelect={() =>
+              openAdjustmentModal(
+                item.storageUnitId,
+                item.trackedEntityId,
+                item.readableId,
+                item.quantity
+              )
+            }
+          >
+            <DropdownMenuIcon icon={<LuPencil />} />
+            <Trans>Update Quantity</Trans>
+          </DropdownMenuItem>
+          {item.trackedEntityId && canRecost && (
+            <DropdownMenuItem onSelect={() => setRecostItem(item)}>
+              <DropdownMenuIcon icon={<LuCoins />} />
+              <Trans>Recost</Trans>
+            </DropdownMenuItem>
+          )}
+          {/* A fixed asset is one serialized unit; a batch row is many. */}
+          {item.trackedEntityId && isSerial && canCapitalize && (
+            <DropdownMenuItem asChild>
+              <Link to={capitalizeHref(item)}>
+                <DropdownMenuIcon icon={<LuBuilding2 />} />
+                <Trans>Capitalize as Fixed Asset</Trans>
+              </Link>
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </HStack>
   );
 
@@ -469,7 +584,11 @@ const InventoryStorageUnits = ({
                   />
                 </InputGroup>
               )}
-              <Button onClick={() => openAdjustmentModal()}>
+              {/* Quantities page, phones: the action is in the bottom bar. */}
+              <Button
+                className={isQuantity ? "max-md:hidden" : undefined}
+                onClick={() => openAdjustmentModal()}
+              >
                 <Trans>Update Inventory</Trans>
               </Button>
             </HStack>
@@ -583,6 +702,78 @@ const InventoryStorageUnits = ({
           </div>
         </CardContent>
       </Card>
+      {isQuantity ? (
+        <PhoneActionBar>
+          <Button
+            size="lg"
+            className="w-full"
+            onClick={() => openAdjustmentModal()}
+          >
+            <Trans>Update Inventory</Trans>
+          </Button>
+        </PhoneActionBar>
+      ) : null}
+      {recostItem?.trackedEntityId && (
+        <Modal
+          open
+          onOpenChange={(open) => {
+            if (!open) setRecostItem(null);
+          }}
+        >
+          <ModalContent>
+            <ValidatedForm
+              method="post"
+              validator={serialUnitRecostValidator}
+              action={path.to.inventoryItemRecost(pickMethod.itemId)}
+              fetcher={recostFetcher}
+              defaultValues={{
+                trackedEntityId: recostItem.trackedEntityId,
+                unitCost: unitCostOf(recostItem) ?? 0,
+                offsetAccountId: retainedEarningsAccountId ?? "",
+                postingDate: companyToday
+              }}
+            >
+              <ModalHeader>
+                <ModalTitle>
+                  <Trans>Recost {recostItem.readableId ?? ""}</Trans>
+                </ModalTitle>
+              </ModalHeader>
+              <ModalBody>
+                <Hidden name="trackedEntityId" />
+                <VStack spacing={4}>
+                  <p className="text-sm text-muted-foreground">
+                    <Trans>
+                      Sets what this unit is carried at in inventory. The
+                      difference is booked between inventory and the account the
+                      cost was spent from: Retained Earnings for an earlier
+                      year, or this year's labor or material expense.
+                    </Trans>
+                  </p>
+                  <NumberInput
+                    name="unitCost"
+                    label={t`Unit Cost`}
+                    minValue={0}
+                    formatOptions={INPUT_FORMAT.rate(
+                      company.baseCurrencyCode,
+                      currencyDecimals
+                    )}
+                  />
+                  <Account name="offsetAccountId" label={t`Offset Account`} />
+                  <DatePicker name="postingDate" label={t`Posting Date`} />
+                </VStack>
+              </ModalBody>
+              <ModalFooter>
+                <Button variant="secondary" onClick={() => setRecostItem(null)}>
+                  <Trans>Cancel</Trans>
+                </Button>
+                <Submit>
+                  <Trans>Recost</Trans>
+                </Submit>
+              </ModalFooter>
+            </ValidatedForm>
+          </ModalContent>
+        </Modal>
+      )}
       {adjustmentModal.isOpen && (
         <Modal
           open

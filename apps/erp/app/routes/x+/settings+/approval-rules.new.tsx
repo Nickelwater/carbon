@@ -39,7 +39,8 @@ export async function loader({ request }: LoaderFunctionArgs) {
     typeParam === "purchaseOrder" ||
     typeParam === "qualityDocument" ||
     typeParam === "supplier" ||
-    typeParam === "inspectionDocument"
+    typeParam === "inspectionDocument" ||
+    typeParam === "changeOrder"
       ? typeParam
       : null;
 

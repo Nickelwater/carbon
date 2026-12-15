@@ -2,6 +2,12 @@
 
 exports[`server function permissions > match the reviewed manifest 1`] = `
 {
+  "activate-accounting": {
+    "update": "accounting",
+  },
+  "apply-account-import": {
+    "update": "accounting",
+  },
   "assign-serial-numbers": {
     "update": "production",
   },
@@ -70,6 +76,9 @@ exports[`server function permissions > match the reviewed manifest 1`] = `
       "receiptFromPurchaseOrder": {
         "create": "inventory",
       },
+      "receiptFromRentalAgreement": {
+        "create": "inventory",
+      },
       "receiptFromSalesReturnOrder": {
         "create": "inventory",
       },
@@ -88,6 +97,9 @@ exports[`server function permissions > match the reviewed manifest 1`] = `
       "shipmentFromPurchaseReturnOrder": {
         "create": "inventory",
       },
+      "shipmentFromRentalAgreement": {
+        "create": "inventory",
+      },
       "shipmentFromSalesOrder": {
         "create": "inventory",
       },
@@ -104,6 +116,18 @@ exports[`server function permissions > match the reviewed manifest 1`] = `
         "create": "inventory",
       },
     },
+  },
+  "create-contract-invoices": {
+    "create": "invoicing",
+    "update": "sales",
+  },
+  "create-lease-invoices": {
+    "create": "invoicing",
+    "update": "purchasing",
+  },
+  "create-rental-invoices": {
+    "create": "invoicing",
+    "update": "sales",
   },
   "finalize-purchasing-rfq": {
     "create": "purchasing",
@@ -266,14 +290,52 @@ exports[`server function permissions > match the reviewed manifest 1`] = `
       },
     },
   },
+  "journal-legacy-documents": {
+    "update": "accounting",
+  },
+  "kanban-replenish": {
+    "by": "mode",
+    "rules": {
+      "level": "system",
+      "scan": {
+        "create": "inventory",
+      },
+    },
+  },
+  "post-asset-transfer": {
+    "by": "type",
+    "rules": {
+      "adjustCost": {
+        "update": "accounting",
+      },
+      "attachJob": {
+        "create": "accounting",
+      },
+      "capitalize": {
+        "create": "accounting",
+      },
+      "capitalizeCip": {
+        "create": "accounting",
+      },
+      "return": {
+        "create": "accounting",
+      },
+    },
+  },
   "post-charge": {
     "update": "invoicing",
+  },
+  "post-customer-contract": {
+    "update": "sales",
   },
   "post-inventory-adjustment": {
     "update": "inventory",
   },
   "post-inventory-count": {
     "update": "inventory",
+  },
+  "post-lease": {
+    "update": "purchasing",
   },
   "post-maintenance-event": {
     "update": "resources",
@@ -300,6 +362,9 @@ exports[`server function permissions > match the reviewed manifest 1`] = `
   "post-reimbursement": {
     "update": "invoicing",
   },
+  "post-rental-agreement": {
+    "update": "sales",
+  },
   "post-sales-invoice": {
     "update": "invoicing",
   },
@@ -307,8 +372,26 @@ exports[`server function permissions > match the reviewed manifest 1`] = `
     "update": "inventory",
   },
   "post-stock-transfer": {},
+  "preview-asset-capitalization": {
+    "view": "accounting",
+  },
+  "preview-revenue-recognition-run": {
+    "view": "accounting",
+  },
+  "preview-serial-unit-costs": {
+    "view": "accounting",
+  },
+  "propose-revenue-recognition-run": {
+    "create": "accounting",
+  },
   "recalculate": {
     "update": "production",
+  },
+  "recalculate-revenue-recognition-run": {
+    "update": "accounting",
+  },
+  "recost-serial-unit": {
+    "update": "accounting",
   },
   "reschedule": {
     "update": "production",

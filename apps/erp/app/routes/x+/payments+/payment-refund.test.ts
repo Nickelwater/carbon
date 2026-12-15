@@ -52,6 +52,11 @@ vi.mock("~/modules/invoicing", () => ({
   getOpenPurchaseInvoicesForSupplier: h.purchase,
   getAvailableOnAccountCreditSources: h.funding,
   getStagedCreditsForPayment: h.staged,
+  getOpenReimbursementsForEmployee: vi.fn(async () => ({
+    data: [],
+    error: null
+  })),
+  getSettlementRelatedItems: vi.fn(async () => ({})),
   isPaymentLocked: vi.fn(),
   PaymentApplications: vi.fn(),
   PaymentApplyTable: vi.fn(),
@@ -59,6 +64,14 @@ vi.mock("~/modules/invoicing", () => ({
   AvailableCreditsTable: vi.fn(),
   paymentValidator: {},
   upsertPayment: vi.fn()
+}));
+vi.mock("~/modules/invoicing/invoicing.server", () => ({
+  checkDepositDocument: vi.fn(async () => null),
+  getDepositDocuments: vi.fn(async () => [])
+}));
+vi.mock("~/components/DocumentPage", () => ({
+  DocumentPage: vi.fn(),
+  DocumentSidebar: vi.fn()
 }));
 
 import { loader } from "./$paymentId";
@@ -97,30 +110,33 @@ beforeEach(() => {
 it.each([
   ["Disbursement", "customerId", "sales"],
   ["Receipt", "supplierId", "purchase"]
-])("loads memo refund targets for %s %s", async (paymentType, partyKey, side) => {
-  h.payment = { ...h.payment, paymentType, [partyKey]: "party" };
-  const result = await loader({
-    request: new Request("http://localhost/x/payments/refund"),
-    params: { paymentId: "refund" },
-    context: {}
-  } as never);
-  expect(result.openInvoices).toEqual([
-    expect.objectContaining({
-      id: "memo",
-      invoiceId: "CM1",
-      balance: 40,
-      remainingDocument: 44
-    })
-  ]);
-  expect(h.credits).toHaveBeenCalledWith(
-    "client",
-    "company",
-    { side, [partyKey]: "party" },
-    "refund",
-    "EUR"
-  );
-  expect(h.sales).not.toHaveBeenCalled();
-  expect(h.purchase).not.toHaveBeenCalled();
-  expect(h.funding).not.toHaveBeenCalled();
-  expect(h.staged).not.toHaveBeenCalled();
-});
+])(
+  "loads memo refund targets for %s %s",
+  async (paymentType, partyKey, side) => {
+    h.payment = { ...h.payment, paymentType, [partyKey]: "party" };
+    const result = await loader({
+      request: new Request("http://localhost/x/payments/refund"),
+      params: { paymentId: "refund" },
+      context: {}
+    } as never);
+    expect(result.openInvoices).toEqual([
+      expect.objectContaining({
+        id: "memo",
+        invoiceId: "CM1",
+        balance: 40,
+        remainingDocument: 44
+      })
+    ]);
+    expect(h.credits).toHaveBeenCalledWith(
+      "client",
+      "company",
+      { side, [partyKey]: "party" },
+      "refund",
+      "EUR"
+    );
+    expect(h.sales).not.toHaveBeenCalled();
+    expect(h.purchase).not.toHaveBeenCalled();
+    expect(h.funding).not.toHaveBeenCalled();
+    expect(h.staged).not.toHaveBeenCalled();
+  }
+);

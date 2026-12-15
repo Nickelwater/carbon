@@ -13,9 +13,14 @@ import type { ServerFnError } from "./errors";
 import type { ServerFnContext } from "./server-fn-context";
 
 const registry = {
+  "activate-accounting": () => import("./activate-accounting"),
+  "apply-account-import": () => import("./apply-account-import"),
   "assign-serial-numbers": () => import("./assign-serial-numbers"),
   "batch-operations": () => import("./batch-operations"),
   "close-job": () => import("./close-job"),
+  "create-contract-invoices": () => import("./create-contract-invoices"),
+  "create-lease-invoices": () => import("./create-lease-invoices"),
+  "create-rental-invoices": () => import("./create-rental-invoices"),
   convert: () => import("./convert"),
   "correct-stock-movement": () => import("./correct-stock-movement"),
   create: () => import("./create"),
@@ -24,9 +29,14 @@ const registry = {
   "get-method": () => import("./get-method"),
   "import-csv": () => import("./import-csv"),
   issue: () => import("./issue"),
+  "journal-legacy-documents": () => import("./journal-legacy-documents"),
+  "kanban-replenish": () => import("./kanban-replenish"),
+  "post-asset-transfer": () => import("./post-asset-transfer"),
   "post-charge": () => import("./post-charge"),
+  "post-customer-contract": () => import("./post-customer-contract"),
   "post-inventory-adjustment": () => import("./post-inventory-adjustment"),
   "post-inventory-count": () => import("./post-inventory-count"),
+  "post-lease": () => import("./post-lease"),
   "post-maintenance-event": () => import("./post-maintenance-event"),
   "post-memo": () => import("./post-memo"),
   "post-nonconformance": () => import("./post-nonconformance"),
@@ -36,10 +46,21 @@ const registry = {
   "post-purchase-invoice": () => import("./post-purchase-invoice"),
   "post-receipt": () => import("./post-receipt"),
   "post-reimbursement": () => import("./post-reimbursement"),
+  "post-rental-agreement": () => import("./post-rental-agreement"),
   "post-sales-invoice": () => import("./post-sales-invoice"),
   "post-shipment": () => import("./post-shipment"),
   "post-stock-transfer": () => import("./post-stock-transfer"),
+  "preview-asset-capitalization": () =>
+    import("./preview-asset-capitalization"),
+  "preview-revenue-recognition-run": () =>
+    import("./preview-revenue-recognition-run"),
+  "preview-serial-unit-costs": () => import("./preview-serial-unit-costs"),
+  "propose-revenue-recognition-run": () =>
+    import("./propose-revenue-recognition-run"),
   recalculate: () => import("./recalculate"),
+  "recost-serial-unit": () => import("./recost-serial-unit"),
+  "recalculate-revenue-recognition-run": () =>
+    import("./recalculate-revenue-recognition-run"),
   reschedule: () => import("./reschedule"),
   "seed-company": () => import("./seed-company"),
   sync: () => import("./sync"),

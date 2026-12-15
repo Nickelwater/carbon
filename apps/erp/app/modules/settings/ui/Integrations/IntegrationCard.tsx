@@ -4,6 +4,8 @@
 
 import type { Integration } from "@carbon/ee";
 import { isIntegrationWhitelisted } from "@carbon/ee/plan";
+import { getLogger } from "@carbon/logger";
+import { useRevalidator } from "@carbon/query";
 import {
   Badge,
   Button,
@@ -13,15 +15,23 @@ import {
   CardHeader,
   CardTitle,
   cn,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  toast,
   useRouteData
 } from "@carbon/react";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { LuLock } from "react-icons/lu";
 import { Link, useFetcher, useNavigate } from "react-router";
 import { usePlanGate } from "~/hooks/usePlanGate";
+import { getIntegrationError } from "~/modules/settings/integration-errors";
+import { isOAuthPopupResult } from "~/modules/settings/oauth-popup";
 import { path } from "~/utils/path";
 import { InstallModeDialog } from "./InstallModeDialog";
+
+const logger = getLogger("erp", "settings", "integrations");
 
 /** Mirrors `IntegrationHealthStatus` in settings.server (not importable here). */
 type IntegrationHealthStatus =
@@ -34,6 +44,8 @@ export type IntegrationHealth = {
   id: string;
   active: boolean;
   health: IntegrationHealthStatus;
+  /** Why the last check failed, when the integration says. */
+  healthReason?: string | null;
   /**
    * Which install mode this one is in, resolved SERVER-side.
    *
@@ -52,6 +64,8 @@ export function IntegrationCard({
 }) {
   const fetcher = useFetcher<{}>();
   const navigate = useNavigate();
+  const revalidator = useRevalidator();
+  const { i18n } = useLingui();
 
   // The declared mode this install is in, if any. Undefined for every
   // integration without modes, which then keeps its own description.
@@ -79,11 +93,14 @@ export function IntegrationCard({
   // refusal as a failed install — and it names the incumbent, so the next step
   // is obvious.
   const providerRole = (
-    integration as { providerRole?: "accounting" | "spend" }
+    integration as { providerRole?: "accounting" | "spend" | "oee" }
   ).providerRole;
-  const roleIncumbent = providerRole
-    ? (routeData?.activeRoles?.[providerRole] ?? null)
-    : null;
+  // Several OEE providers may be active at once (the database exempts the
+  // role), so an active one is never an incumbent.
+  const roleIncumbent =
+    providerRole && providerRole !== "oee"
+      ? (routeData?.activeRoles?.[providerRole] ?? null)
+      : null;
   const modes =
     (
       integration as {
@@ -117,6 +134,32 @@ export function IntegrationCard({
   const conflictsWith =
     roleIncumbent && roleIncumbent !== integration.id ? roleIncumbent : null;
 
+  // An OAuth callback that ran inside the popup `onClientInstall` opened posts
+  // its outcome here and closes the popup (see oauth-popup.server.ts).
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (!isOAuthPopupResult(event.data)) return;
+      if (event.data.integration !== integration.id) return;
+
+      if (event.data.ok) {
+        revalidator.revalidate();
+        return;
+      }
+
+      const failure = getIntegrationError(integration.id, event.data.error);
+      if (failure) {
+        toast.error(i18n._(failure.title), {
+          id: `${integration.id}:${event.data.error}`,
+          description: i18n._(failure.description)
+        });
+      }
+    };
+
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [integration.id, revalidator, i18n]);
+
   const handleInstall = async () => {
     if ("oauth" in integration && integration.oauth) {
       // An integration declaring install MODES needs that question answered
@@ -132,7 +175,15 @@ export function IntegrationCard({
     } else if (integration.settings.some((setting) => setting.required)) {
       navigate(path.to.integration(integration.id));
     } else if (integration.onClientInstall) {
-      await integration.onClientInstall?.();
+      try {
+        await integration.onClientInstall();
+      } catch (error) {
+        logger.error("Client install failed", {
+          integration: integration.id,
+          error
+        });
+        toast.error(`Couldn't start the ${integration.name} connection`);
+      }
     } else {
       const formData = new FormData();
       fetcher.submit(formData, {
@@ -237,7 +288,10 @@ export function IntegrationCard({
           </span>
         )}
         {installed && integration.active && (
-          <StatusBadge status={installed.health} />
+          <StatusBadge
+            status={installed.health}
+            reason={installed.healthReason}
+          />
         )}
       </CardFooter>
       {showModeDialog && (
@@ -252,7 +306,13 @@ export function IntegrationCard({
   );
 }
 
-const StatusBadge = ({ status }: { status: IntegrationHealthStatus }) => {
+const StatusBadge = ({
+  status,
+  reason
+}: {
+  status: IntegrationHealthStatus;
+  reason?: string | null;
+}) => {
   const { t } = useLingui();
 
   const colors = {
@@ -270,16 +330,16 @@ const StatusBadge = ({ status }: { status: IntegrationHealthStatus }) => {
   } as const;
 
   const labels = {
-    healthy: t`healthy`,
-    unhealthy: t`unhealthy`,
-    inactive: t`inactive`,
+    healthy: t`Healthy`,
+    unhealthy: t`Unhealthy`,
+    inactive: t`Inactive`,
     // Connected, but the accounting sync switch is off — a new connection
     // still being set up, or one switched off since.
-    "sync-off": t`sync off`
+    "sync-off": t`Sync Off`
   } as const;
 
   const ping = colors[status] || "text-gray-400";
-  return (
+  const badge = (
     <Badge
       variant={badgeVariants[status]}
       className="flex items-center mr-auto gap-x-2 py-0.5"
@@ -300,5 +360,13 @@ const StatusBadge = ({ status }: { status: IntegrationHealthStatus }) => {
       </span>
       {labels[status]}
     </Badge>
+  );
+
+  if (!reason) return badge;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{badge}</TooltipTrigger>
+      <TooltipContent className="max-w-xs">{reason}</TooltipContent>
+    </Tooltip>
   );
 };

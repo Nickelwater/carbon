@@ -7,6 +7,7 @@ import {
   clientOnlyAlias,
   devServerLanServerConfig,
   linguiWithoutIdQuery,
+  precompressedAssets,
   stackActivity,
 } from "@carbon/dev/vite";
 import { reactRouter } from "@react-router/dev/vite";
@@ -21,18 +22,16 @@ export default defineConfig(({ command, mode, isSsrBuild }) => {
   applyDotenvToProcessEnv(mode, import.meta.dirname);
 
   /**
-   * SSR dependencies that must be bundled into the server output rather than
-   * left as bare `import`s. Applied to BOTH `ssr.noExternal` (honored by the
-   * dev server and the plain `react-router build`) and
-   * `environments.ssr.resolve.noExternal`.
+   * Dev-server SSR dependencies that must be inlined rather than left as bare
+   * `import`s. A production build inlines every dependency (see the ERP's
+   * vite.config.ts for why). Applied to BOTH `ssr` and
+   * `environments.ssr.resolve`.
    *
    * The second location is not redundant: with `future.v8_viteEnvironmentApi`
    * enabled, the Vercel preset builds each route group as a named server-bundle
    * environment (`ssr_bundle_*`), and React Router's server-bundle environment
    * resolver merges `viteUserConfig.environments.ssr` — NOT the top-level `ssr`
-   * config. Without this, `zustand` (default-imported by @react-three/fiber,
-   * see below) is externalized in the Vercel Lambda and crashes the function on
-   * cold start with "does not provide an export named 'default'".
+   * config.
    */
   const ssrNoExternal = [
     "react-dropzone",
@@ -55,7 +54,22 @@ export default defineConfig(({ command, mode, isSsrBuild }) => {
      * Bundling it lets each importer keep its own version.
      */
     "zustand",
+    /**
+     * @carbon/react imports each avatar style's JSON with a dynamic import().
+     * Externalized, Node loads that JSON natively and refuses it without an
+     * import attribute (ERR_IMPORT_ATTRIBUTE_MISSING), so /file/avatar fails.
+     * The attribute cannot go in the source: Vite passes it to the browser,
+     * which then rejects the JSON it serves as JavaScript. Bundled, Vite turns
+     * the JSON into a module on both sides.
+     */
+    "@dicebear/styles",
   ];
+
+  const nativeExternal = ["@napi-rs/canvas", "pdfjs-dist"];
+  const ssrResolve =
+    command === "build"
+      ? { noExternal: true as const, external: nativeExternal }
+      : { noExternal: ssrNoExternal, external: nativeExternal };
 
   return {
     // ASSETS_URL bakes a CDN asset base into the client build (Dockerfile
@@ -93,15 +107,18 @@ export default defineConfig(({ command, mode, isSsrBuild }) => {
     define: {
       global: "globalThis",
     },
-    ssr: {
-      external: ["@napi-rs/canvas", "pdfjs-dist"],
-      noExternal: ssrNoExternal,
-    },
+    ssr: ssrResolve,
     environments: {
       ssr: {
-        resolve: {
-          noExternal: ssrNoExternal,
-        },
+        resolve: ssrResolve,
+        // Bundled CommonJS that reads __dirname/__filename (yoga-layout under
+        // react-pdf, libheif) runs in ES module output, where neither exists.
+        ...(command === "build" && {
+          define: {
+            __dirname: "import.meta.dirname",
+            __filename: "import.meta.filename",
+          },
+        }),
       },
     },
     optimizeDeps: {
@@ -138,6 +155,7 @@ export default defineConfig(({ command, mode, isSsrBuild }) => {
       tailwindcss(),
       linguiWithoutIdQuery(lingui({ macroTransform: true })),
       reactRouter(),
+      precompressedAssets({ command, mode }),
       // react-aria ships strings for ~34 locales; keep the ones the app translates.
       optimizeLocales.vite({ locales: getConfig().locales }),
       // unpdf's bundled PDF.js engine is a dead lazy chunk in the browser, which

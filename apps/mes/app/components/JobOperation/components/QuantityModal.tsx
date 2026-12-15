@@ -46,6 +46,7 @@ import type {
   ProductionEvent,
   ProductionQuantity
 } from "~/services/types";
+import { OriginInput } from "~/utils/origin";
 import { path } from "~/utils/path";
 import ScrapReason from "./ScrapReason";
 
@@ -86,6 +87,7 @@ export function QuantityModal({
   onClose: () => void;
 }) {
   const { t } = useLingui();
+  // The action's redirect keeps the page the operation was opened from.
   const fetcher = useAction<ProductionQuantity>({
     onSettled: () => {
       if (submitted.current) {
@@ -135,7 +137,7 @@ export function QuantityModal({
     scrap: t`Log scrap for ${operation.itemReadableId}`,
     rework: t`Log rework for ${operation.itemReadableId}`,
     complete: t`Log completed for ${operation.itemReadableId}`,
-    finish: t`Finish ${operation.itemReadableId}`
+    finish: t`Mark ${operation.itemReadableId} as Done`
   };
 
   // operationQuantity is Math.ceil'd upstream (recalculate/get-method), so a 1.5-unit
@@ -155,7 +157,7 @@ export function QuantityModal({
     complete: trackCycles
       ? t`Select how many cycles to log as complete`
       : t`Select a completion quantity`,
-    finish: t`Are you sure you want to finish this operation? This will end all active production events for this operation.`
+    finish: t`Are you sure you want to mark this operation as done? This will end all active production events for this operation.`
   };
 
   const actionMap = {
@@ -169,7 +171,7 @@ export function QuantityModal({
     scrap: t`Log Scrap`,
     rework: t`Log Rework`,
     complete: t`Log Completed`,
-    finish: isOperationComplete ? t`Finish` : t`Finish Anyways`
+    finish: isOperationComplete ? t`Mark as Done` : t`Mark as Done Anyways`
   };
 
   const validatorMap = {
@@ -252,6 +254,7 @@ export function QuantityModal({
             <Hidden name="laborProductionEventId" />
             <Hidden name="machineProductionEventId" />
             {trackCycles && <Hidden name="quantityUnit" value="cycles" />}
+            <OriginInput />
             <VStack spacing={2}>
               {trackCycles && type === "complete" && (
                 <p className="text-sm text-muted-foreground">

@@ -8,12 +8,17 @@ import type { Database, Json } from "@carbon/database";
 import {
   getIntegrationConfigById,
   getIntegrationIdsByRole,
+  type IntegrationHealthcheckResult,
   type IntegrationID,
   resolveIntegrationSecrets,
   splitSecrets
 } from "@carbon/ee";
 import { isAccountingSyncEnabled } from "@carbon/ee/accounting";
 import { getIntegrationServerHooks } from "@carbon/ee/hooks.server";
+import {
+  isOnshapeOAuthIntegrationId,
+  patchOnshapeSettings
+} from "@carbon/ee/onshape.server";
 import { patchRampSettings } from "@carbon/ee/ramp.server";
 import { redis } from "@carbon/kv";
 import { getLogger } from "@carbon/logger";
@@ -21,6 +26,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { z } from "zod";
 import type { Integration } from "~/modules/settings/types";
 import { sanitize } from "~/utils/supabase";
+import { oeeDevicesCacheKey } from "./oee-devices-cache";
 import type { customFieldValidator } from "./settings.models";
 
 const INTEGRATION_CACHE_TTL = 3600;
@@ -79,8 +85,15 @@ export async function clearCompanyIntegrationCache(
   const cacheKey = `integrations:${companyId}`;
 
   try {
-    // Clear both old and new key formats
-    await redis.del(cacheKey, `json:${cacheKey}`);
+    // Clear both old and new key formats, and the OEE device lists: a new API
+    // key or environment can name different stations.
+    await redis.del(
+      cacheKey,
+      `json:${cacheKey}`,
+      ...getIntegrationIdsByRole("oee").map((integrationId) =>
+        oeeDevicesCacheKey(companyId, integrationId)
+      )
+    );
   } catch (error) {
     logger.error("Redis cache invalidation error", { error });
   }
@@ -366,6 +379,32 @@ export async function upsertCompanyIntegration(
     }
   }
 
+  // The Onshape rows are shared with the token refresh, the OAuth callback and
+  // the panel's property map, so a settings save patches only its own keys.
+  if (isOnshapeOAuthIntegrationId(update.id)) {
+    try {
+      const data = await patchOnshapeSettings(
+        getCarbonServiceRole(),
+        update.companyId,
+        update.id,
+        {
+          metadata: update.metadata as Record<string, unknown>,
+          active: update.active,
+          updatedBy: update.updatedBy
+        }
+      );
+      await clearCompanyIntegrationCache(update.companyId);
+      return { data, error: null };
+    } catch (error) {
+      logger.error("Failed to patch Onshape settings", {
+        error,
+        companyId: update.companyId,
+        integrationId: update.id
+      });
+      return { data: null, error };
+    }
+  }
+
   // Split secret material out of the metadata: only the non-secret config is
   // written to the column; the secrets go to Supabase Vault. The row is upserted
   // FIRST (so it exists), then the vault RPC stamps `secretRef` onto it.
@@ -477,6 +516,12 @@ export type IntegrationHealthStatus =
   | "inactive"
   | "sync-off";
 
+type IntegrationHealthFields = {
+  health: IntegrationHealthStatus;
+  /** Why an unhealthy check failed, when the integration says. */
+  healthReason: string | null;
+};
+
 /**
  * Connection health, plus `sync-off` for an accounting integration whose
  * connection works but whose sync switch is off (a new connection still being
@@ -486,7 +531,7 @@ export type IntegrationHealthStatus =
 export async function getIntegrationHealth(
   companyId: string,
   integration: Integration
-): Promise<Integration & { health: IntegrationHealthStatus }> {
+): Promise<Integration & IntegrationHealthFields> {
   const result = await getConnectionHealth(companyId, integration);
   if (
     result.health === "healthy" &&
@@ -503,11 +548,15 @@ export async function getIntegrationHealth(
 async function getConnectionHealth(
   companyId: string,
   integration: Integration
-): Promise<Integration & { health: "healthy" | "unhealthy" | "inactive" }> {
+): Promise<
+  Integration &
+    IntegrationHealthFields & { health: "healthy" | "unhealthy" | "inactive" }
+> {
   if (!integration.active) {
     return {
       ...integration,
-      health: "inactive"
+      health: "inactive",
+      healthReason: null
     };
   }
 
@@ -518,7 +567,8 @@ async function getConnectionHealth(
   if (!healthcheck) {
     return {
       ...integration,
-      health: "healthy"
+      health: "healthy",
+      healthReason: null
     };
   }
 
@@ -530,7 +580,8 @@ async function getConnectionHealth(
   if (cached === "1") {
     return {
       ...integration,
-      health: "healthy"
+      health: "healthy",
+      healthReason: null
     };
   }
 
@@ -553,22 +604,26 @@ async function getConnectionHealth(
   } catch {
     return {
       ...integration,
-      health: "unhealthy"
+      health: "unhealthy",
+      healthReason: null
     };
   }
 
-  const status = await (
+  const result = await (
     healthcheck as (
       companyId: string,
       metadata: Record<string, any>
-    ) => Promise<boolean>
+    ) => Promise<boolean | IntegrationHealthcheckResult>
   )(companyId, resolvedMetadata);
+  const healthy = typeof result === "boolean" ? result : result.healthy;
+  const reason = typeof result === "boolean" ? null : (result.reason ?? null);
 
-  await redis.set(key, status ? "1" : "0", "EX", INTEGRATION_CACHE_TTL * 5); // Cache for 5 minutes
+  await redis.set(key, healthy ? "1" : "0", "EX", INTEGRATION_CACHE_TTL * 5); // Cache for 5 hours
 
   return {
     ...integration,
-    health: status ? "healthy" : "unhealthy"
+    health: healthy ? "healthy" : "unhealthy",
+    healthReason: healthy ? null : reason
   };
 }
 
@@ -622,6 +677,21 @@ export async function updateIntegrationMetadata(
         metadata: metadata as Record<string, unknown>,
         updatedBy
       });
+      await clearCompanyIntegrationCache(companyId);
+      return { data, error: null };
+    } catch (error) {
+      return { data: null, error };
+    }
+  }
+
+  if (isOnshapeOAuthIntegrationId(integrationId)) {
+    try {
+      const data = await patchOnshapeSettings(
+        getCarbonServiceRole(),
+        companyId,
+        integrationId,
+        { metadata: metadata as Record<string, unknown>, updatedBy }
+      );
       await clearCompanyIntegrationCache(companyId);
       return { data, error: null };
     } catch (error) {

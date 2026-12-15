@@ -66,10 +66,32 @@ export async function action({ request }: ActionFunctionArgs) {
     currentShipment.data.locationId !== d.locationId ||
     (currentShipment.data.customerId ?? "") !== (d.customerId ?? "");
 
+  const sourceChanged =
+    currentShipment.data.sourceDocument !== d.sourceDocument ||
+    currentShipment.data.sourceDocumentId !== d.sourceDocumentId;
+  const isRental =
+    currentShipment.data.sourceDocument === "Rental Agreement" ||
+    d.sourceDocument === "Rental Agreement";
+  if (isRental && sourceChanged) {
+    return data(
+      {},
+      await flash(
+        request,
+        error(
+          null,
+          "A rental shipment keeps its rental agreement. Create it from the agreement."
+        )
+      )
+    );
+  }
+
+  // Sales-order shipments collect lines from several orders, so a customer
+  // or location change must not rebuild them from one source document.
   const shouldRebuildFromSourceDocument =
     shipmentDataHasChanged &&
     !!d.sourceDocumentId &&
-    d.sourceDocument !== "Sales Order";
+    d.sourceDocument !== "Sales Order" &&
+    !isRental;
 
   if (shouldRebuildFromSourceDocument) {
     const sourceDocumentId = d.sourceDocumentId as string;
@@ -276,7 +298,8 @@ export default function ShipmentDetailsRoute() {
     sourceDocument: (routeData.shipment.sourceDocument ?? "Sales Order") as
       | "Sales Order"
       | "Purchase Order"
-      | "Outbound Transfer",
+      | "Outbound Transfer"
+      | "Rental Agreement",
     sourceDocumentId: routeData.shipment.sourceDocumentId ?? undefined,
     sourceDocumentReadableId:
       routeData.shipment.sourceDocumentReadableId ?? undefined,

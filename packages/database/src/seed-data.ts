@@ -559,6 +559,60 @@ export const sequences = [
     next: 0,
     size: 6,
     step: 1
+  },
+  {
+    table: "revenueRecognitionRun",
+    name: "Revenue Recognition Run",
+    prefix: "RR",
+    suffix: null,
+    next: 0,
+    size: 6,
+    step: 1
+  },
+  {
+    table: "fixedAssetTransfer",
+    name: "Fixed Asset Transfer",
+    prefix: "FAT",
+    suffix: null,
+    next: 0,
+    size: 6,
+    step: 1
+  },
+  {
+    table: "rentalAgreement",
+    name: "Rental Agreement",
+    prefix: "RA",
+    suffix: null,
+    next: 0,
+    size: 6,
+    step: 1
+  },
+  {
+    table: "lease",
+    name: "Lease",
+    prefix: "LSE",
+    suffix: null,
+    next: 0,
+    size: 6,
+    step: 1
+  },
+  {
+    table: "leaseRun",
+    name: "Lease Run",
+    prefix: "LR",
+    suffix: null,
+    next: 0,
+    size: 6,
+    step: 1
+  },
+  {
+    table: "customerContract",
+    name: "Contract",
+    prefix: "CON",
+    suffix: null,
+    next: 0,
+    size: 6,
+    step: 1
   }
 ] as const;
 
@@ -810,9 +864,33 @@ export const accounts = [
     createdBy: "system"
   },
   {
+    key: "1145",
+    number: "1145",
+    name: "Contract Assets",
+    isGroup: false,
+    parentKey: "receivables",
+    accountType: "Other Current Asset",
+    incomeBalance: "Balance Sheet",
+    class: "Asset",
+    consolidatedRate: "Current",
+    createdBy: "system"
+  },
+  {
     key: "1150",
     number: "1150",
     name: "Supplier Prepayments",
+    isGroup: false,
+    parentKey: "receivables",
+    accountType: "Other Current Asset",
+    incomeBalance: "Balance Sheet",
+    class: "Asset",
+    consolidatedRate: "Current",
+    createdBy: "system"
+  },
+  {
+    key: "1160",
+    number: "1160",
+    name: "Net Investment in Leases",
     isGroup: false,
     parentKey: "receivables",
     accountType: "Other Current Asset",
@@ -969,6 +1047,42 @@ export const accounts = [
     consolidatedRate: "Current",
     createdBy: "system"
   },
+  {
+    key: "1370",
+    number: "1370",
+    name: "Rental Fleet",
+    isGroup: false,
+    parentKey: "ppe",
+    accountType: "Fixed Asset",
+    incomeBalance: "Balance Sheet",
+    class: "Asset",
+    consolidatedRate: "Current",
+    createdBy: "system"
+  },
+  {
+    key: "1380",
+    number: "1380",
+    name: "Accumulated Depreciation – Rental Fleet",
+    isGroup: false,
+    parentKey: "ppe",
+    accountType: "Accumulated Depreciation",
+    incomeBalance: "Balance Sheet",
+    class: "Asset",
+    consolidatedRate: "Current",
+    createdBy: "system"
+  },
+  {
+    key: "1390",
+    number: "1390",
+    name: "Construction in Progress",
+    isGroup: false,
+    parentKey: "ppe",
+    accountType: "Fixed Asset",
+    incomeBalance: "Balance Sheet",
+    class: "Asset",
+    consolidatedRate: "Current",
+    createdBy: "system"
+  },
 
   // Other Assets
   {
@@ -1023,6 +1137,30 @@ export const accounts = [
     key: "1440",
     number: "1440",
     name: "Deferred Tax Assets",
+    isGroup: false,
+    parentKey: "other-assets",
+    accountType: "Other Asset",
+    incomeBalance: "Balance Sheet",
+    class: "Asset",
+    consolidatedRate: "Current",
+    createdBy: "system"
+  },
+  {
+    key: "1450",
+    number: "1450",
+    name: "Right-of-Use Assets",
+    isGroup: false,
+    parentKey: "other-assets",
+    accountType: "Other Asset",
+    incomeBalance: "Balance Sheet",
+    class: "Asset",
+    consolidatedRate: "Current",
+    createdBy: "system"
+  },
+  {
+    key: "1460",
+    number: "1460",
+    name: "Accumulated Amortization – Right-of-Use Assets",
     isGroup: false,
     parentKey: "other-assets",
     accountType: "Other Asset",
@@ -1281,6 +1419,18 @@ export const accounts = [
     consolidatedRate: "Current",
     createdBy: "system"
   },
+  {
+    key: "2440",
+    number: "2440",
+    name: "Lease Liabilities",
+    isGroup: false,
+    parentKey: "long-term-liabilities",
+    accountType: "Long Term Liability",
+    incomeBalance: "Balance Sheet",
+    class: "Liability",
+    consolidatedRate: "Current",
+    createdBy: "system"
+  },
 
   // ─── 3000-3999: EQUITY ───
   {
@@ -1338,6 +1488,20 @@ export const accounts = [
     isGroup: false,
     parentKey: "equity",
     accountType: "Equity - Close",
+    incomeBalance: "Balance Sheet",
+    class: "Equity",
+    consolidatedRate: "Historical",
+    createdBy: "system"
+  },
+  {
+    // The opening journal of the accounting cutover offsets every open item
+    // and trial balance line here; it must total zero before the enable.
+    key: "3400",
+    number: "3400",
+    name: "Migration Clearing",
+    isGroup: false,
+    parentKey: "equity",
+    accountType: "Equity - No Close",
     incomeBalance: "Balance Sheet",
     class: "Equity",
     consolidatedRate: "Historical",
@@ -1435,6 +1599,30 @@ export const accounts = [
     createdBy: "system"
   },
   {
+    key: "4060",
+    number: "4060",
+    name: "Rental Income",
+    isGroup: false,
+    parentKey: "revenue",
+    accountType: "Income",
+    incomeBalance: "Income Statement",
+    class: "Revenue",
+    consolidatedRate: "Average",
+    createdBy: "system"
+  },
+  {
+    key: "4070",
+    number: "4070",
+    name: "Lease Revenue",
+    isGroup: false,
+    parentKey: "revenue",
+    accountType: "Income",
+    incomeBalance: "Income Statement",
+    class: "Revenue",
+    consolidatedRate: "Average",
+    createdBy: "system"
+  },
+  {
     key: "4900",
     number: "4900",
     name: "Sales Returns",
@@ -1500,6 +1688,18 @@ export const accounts = [
     key: "4140",
     number: "4140",
     name: "Gain on Disposal",
+    isGroup: false,
+    parentKey: "other-income",
+    accountType: "Other Income",
+    incomeBalance: "Income Statement",
+    class: "Revenue",
+    consolidatedRate: "Average",
+    createdBy: "system"
+  },
+  {
+    key: "4150",
+    number: "4150",
+    name: "Interest Income – Leases",
     isGroup: false,
     parentKey: "other-income",
     accountType: "Other Income",
@@ -1852,6 +2052,30 @@ export const accounts = [
     consolidatedRate: "Average",
     createdBy: "system"
   },
+  {
+    key: "6130",
+    number: "6130",
+    name: "Variable Lease Expense",
+    isGroup: false,
+    parentKey: "operating-expenses",
+    accountType: "Expense",
+    incomeBalance: "Income Statement",
+    class: "Expense",
+    consolidatedRate: "Average",
+    createdBy: "system"
+  },
+  {
+    key: "6140",
+    number: "6140",
+    name: "Operating Lease Expense",
+    isGroup: false,
+    parentKey: "operating-expenses",
+    accountType: "Expense",
+    incomeBalance: "Income Statement",
+    class: "Expense",
+    consolidatedRate: "Average",
+    createdBy: "system"
+  },
 
   // Depreciation & Amortization
   {
@@ -1890,6 +2114,18 @@ export const accounts = [
     consolidatedRate: "Average",
     createdBy: "system"
   },
+  {
+    key: "6330",
+    number: "6330",
+    name: "Amortization – Right-of-Use Assets",
+    isGroup: false,
+    parentKey: "depreciation",
+    accountType: "Other Expense",
+    incomeBalance: "Income Statement",
+    class: "Expense",
+    consolidatedRate: "Average",
+    createdBy: "system"
+  },
 
   // ─── 7000-7999: OTHER / NON-OPERATING EXPENSES ───
   {
@@ -1908,6 +2144,18 @@ export const accounts = [
     key: "7010",
     number: "7010",
     name: "Interest Expense",
+    isGroup: false,
+    parentKey: "other-expenses",
+    accountType: "Other Expense",
+    incomeBalance: "Income Statement",
+    class: "Expense",
+    consolidatedRate: "Average",
+    createdBy: "system"
+  },
+  {
+    key: "7020",
+    number: "7020",
+    name: "Interest Expense – Leases",
     isGroup: false,
     parentKey: "other-expenses",
     accountType: "Other Expense",
@@ -2038,13 +2286,27 @@ export const accountDefaults = {
   purchaseTaxPayableAccount: "2220",
   reverseChargeSalesTaxPayableAccount: "2230",
   retainedEarningsAccount: "3100",
+  migrationClearingAccount: "3400",
   currencyTranslationAccount: "3200",
   customerWriteOffAccount: "6050",
   supplierWriteOffAccount: "4130",
   realizedExchangeGainAccount: "4120",
   realizedExchangeLossAccount: "7060",
   deferredTaxLiabilityAccountId: "2420",
-  deferredTaxExpenseAccountId: "7090"
+  deferredTaxExpenseAccountId: "7090",
+  deferredRevenueAccount: "2160",
+  contractAssetAccount: "1145",
+  rentalIncomeAccount: "4060",
+  leaseRevenueAccount: "4070",
+  leaseInterestIncomeAccount: "4150",
+  netInvestmentInLeasesAccount: "1160",
+  rightOfUseAssetAccount: "1450",
+  accumulatedRightOfUseAmortizationAccount: "1460",
+  leaseLiabilityAccount: "2440",
+  operatingLeaseExpenseAccount: "6140",
+  variableLeaseExpenseAccount: "6130",
+  rightOfUseAmortizationExpenseAccount: "6330",
+  leaseInterestExpenseAccount: "7020"
 } as const;
 
 export const fixedAssetClasses = [
@@ -2059,7 +2321,8 @@ export const fixedAssetClasses = [
     writeOffAccount: "6320",
     writeDownAccount: "6320",
     gainOnDisposalAccount: "4140",
-    lossOnDisposalAccount: "6320"
+    lossOnDisposalAccount: "6320",
+    isConstructionInProgress: false
   },
   {
     name: "Machinery & Equipment",
@@ -2072,7 +2335,8 @@ export const fixedAssetClasses = [
     writeOffAccount: "6320",
     writeDownAccount: "6320",
     gainOnDisposalAccount: "4140",
-    lossOnDisposalAccount: "6320"
+    lossOnDisposalAccount: "6320",
+    isConstructionInProgress: false
   },
   {
     name: "Vehicles",
@@ -2085,7 +2349,40 @@ export const fixedAssetClasses = [
     writeOffAccount: "6320",
     writeDownAccount: "6320",
     gainOnDisposalAccount: "4140",
-    lossOnDisposalAccount: "6320"
+    lossOnDisposalAccount: "6320",
+    isConstructionInProgress: false
+  },
+  {
+    // Built or bought units rented out under operating leases: their own
+    // balance-sheet line, depreciated whether or not on rent.
+    name: "Rental Fleet",
+    depreciationMethod: "Straight Line" as const,
+    usefulLifeMonths: 60,
+    residualValuePercent: 20,
+    assetAccount: "1370",
+    accumulatedDepreciationAccount: "1380",
+    depreciationExpenseAccount: "6310",
+    writeOffAccount: "6320",
+    writeDownAccount: "6320",
+    gainOnDisposalAccount: "4140",
+    lossOnDisposalAccount: "6320",
+    isConstructionInProgress: false
+  },
+  {
+    // Self-constructed assets accumulate cost here until placed in service;
+    // never depreciated (its depreciation accounts are conventional fillers).
+    name: "Construction in Progress",
+    depreciationMethod: "Straight Line" as const,
+    usefulLifeMonths: 120,
+    residualValuePercent: 0,
+    assetAccount: "1390",
+    accumulatedDepreciationAccount: "1330",
+    depreciationExpenseAccount: "6310",
+    writeOffAccount: "6320",
+    writeDownAccount: "6320",
+    gainOnDisposalAccount: "4140",
+    lossOnDisposalAccount: "6320",
+    isConstructionInProgress: true
   }
 ];
 
@@ -2137,6 +2434,26 @@ export const periodCloseTaskDefinitions = [
     taskType: "Auto",
     autoCheckKey: "draft-depreciation",
     sortOrder: 4,
+    required: true,
+    severity: "Warning",
+    active: true,
+    isSystem: true
+  },
+  {
+    name: "Recognize revenue for the period",
+    taskType: "Auto",
+    autoCheckKey: "unposted-revenue-schedules",
+    sortOrder: 5,
+    required: true,
+    severity: "Warning",
+    active: true,
+    isSystem: true
+  },
+  {
+    name: "Post lease journals",
+    taskType: "Auto",
+    autoCheckKey: "unposted-lease-schedules",
+    sortOrder: 5,
     required: true,
     severity: "Warning",
     active: true,

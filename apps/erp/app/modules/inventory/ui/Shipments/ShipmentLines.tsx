@@ -44,6 +44,7 @@ import {
 } from "@carbon/react";
 import type { TrackedEntityAttributes } from "@carbon/utils";
 import {
+  distinctItemText,
   getItemReadableId,
   getShipmentBatchTrackingsForLine
 } from "@carbon/utils";
@@ -84,6 +85,7 @@ import { useDateFormatter, useRouteData, useUser } from "~/hooks";
 import type {
   getBatchNumbersForItem,
   getSerialNumbersForItem,
+  RentalShipmentLine,
   Shipment,
   ShipmentLine,
   ShipmentLineTracking,
@@ -104,6 +106,7 @@ import type { action as shipmentLinesUpdateAction } from "~/routes/x+/shipment+/
 import { useItems } from "~/stores";
 import type { Item } from "~/stores/items";
 import { path } from "~/utils/path";
+import { RentalUnitRow } from "./RentalUnitRow";
 
 type AvailableShipmentLine = {
   id: string | null;
@@ -247,6 +250,7 @@ const ShipmentLines = ({
       shipped: boolean;
       serialNumber: string | null;
     }[];
+    rentalLines: RentalShipmentLine[];
   }>(path.to.shipment(shipmentId));
 
   const [batchAssignmentsByLineId, setBatchAssignmentsByLineId] = useState<
@@ -683,6 +687,7 @@ const ShipmentLines = ({
   const isPosted = routeData?.shipment?.status === "Posted";
   const isVoided = routeData?.shipment?.status === "Voided";
   const isReadOnly = isPosted || isVoided;
+  const isRental = routeData?.shipment?.sourceDocument === "Rental Agreement";
 
   const canAddLine =
     sourceDocument === "Sales Order" &&
@@ -802,127 +807,129 @@ const ShipmentLines = ({
 
   return (
     <>
-      <Card>
-        <HStack className="w-full justify-between">
-          <CardHeader>
-            <CardTitle>
-              <Trans>Shipment Lines</Trans>
-            </CardTitle>
-          </CardHeader>
-          {canAddLine && (
-            <CardAction>
-              <Button
-                leftIcon={<LuCirclePlus />}
-                variant="secondary"
-                onClick={addLineDisclosure.onOpen}
-                isLoading={addLineFetcher.state !== "idle"}
-              >
-                Add shipment line
-              </Button>
-            </CardAction>
-          )}
-        </HStack>
-
-        <CardContent>
-          <div className="border rounded-lg overflow-hidden">
-            {shipmentLines.length === 0 ? (
-              <Empty className="py-6" />
-            ) : (
-              <table className="w-full table-fixed border-separate border-spacing-0">
-                <ShipmentLineColgroup
-                  showSalesOrderColumns={hasSalesOrderColumns}
-                />
-                <thead className="bg-muted/20 text-xs text-muted-foreground">
-                  <tr className="border-b">
-                    <th className="py-2.5 pl-6 pr-3 text-left font-medium align-bottom">
-                      <Trans>Item</Trans>
-                    </th>
-                    {hasSalesOrderColumns ? (
-                      <>
-                        <th className="py-2.5 px-2 text-left font-medium align-bottom">
-                          <Trans>SO</Trans>
-                        </th>
-                        <th className="py-2.5 px-2 text-left font-medium align-bottom">
-                          <Trans>Line</Trans>
-                        </th>
-                        <th className="py-2.5 px-2 text-left font-medium align-bottom">
-                          <Trans>Promised</Trans>
-                        </th>
-                      </>
-                    ) : null}
-                    <th className="py-2.5 px-2 text-left font-medium align-bottom">
-                      <Trans>Shipped</Trans>
-                    </th>
-                    <th className="py-2.5 px-2 text-left font-medium align-bottom">
-                      <Trans>Ordered</Trans>
-                    </th>
-                    <th className="py-2.5 px-2 text-left font-medium align-bottom">
-                      <Trans>Outstanding</Trans>
-                    </th>
-                    <th className="py-2.5 pr-6 pl-2 text-right font-medium align-bottom" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {shipmentLines
-                    .map((line) => ({
-                      ...line,
-                      itemReadableId:
-                        getItemReadableId(items, line.itemId) ?? ""
-                    }))
-                    .sort((a, b) =>
-                      a.itemReadableId.localeCompare(b.itemReadableId)
-                    )
-                    .map((line, index) => {
-                      return (
-                        <ShipmentLineItem
-                          key={line.id}
-                          line={line}
-                          shipment={routeData?.shipment}
-                          shipmentLines={shipmentLines}
-                          liveOnHandByItemId={liveOnHandByItemId}
-                          showSalesOrderColumns={hasSalesOrderColumns}
-                          columnCount={shipmentLineColumnCount}
-                          hasTrackingLabel={
-                            routeData?.shipmentLineTracking?.some((t) => {
-                              const attributes =
-                                t.attributes as TrackedEntityAttributes;
-                              return attributes["Shipment Line"] === line.id;
-                            }) ?? false
-                          }
-                          isReadOnly={isReadOnly}
-                          onUpdate={onUpdateShipmentLine}
-                          className={
-                            index === shipmentLines.length - 1
-                              ? "border-none"
-                              : ""
-                          }
-                          serialNumbers={serialNumbersByLineId[line.id!] || []}
-                          onSerialNumbersChange={(newSerialNumbers) => {
-                            setSerialNumbersByLineId((prev) => ({
-                              ...prev,
-                              [line.id!]: newSerialNumbers
-                            }));
-                          }}
-                          batchAssignments={
-                            batchAssignmentsByLineId[line.id!] ?? [
-                              { index: 0, batchNumber: "", quantity: 0 }
-                            ]
-                          }
-                          onBatchAssignmentsChange={(assignments) => {
-                            setBatchAssignmentsByLineId((prev) => ({
-                              ...prev,
-                              [line.id!]: assignments
-                            }));
-                          }}
-                        />
-                      );
-                    })}
-                </tbody>
-              </table>
+      {!isRental && (
+        <Card>
+          <HStack className="w-full justify-between">
+            <CardHeader>
+              <CardTitle>
+                <Trans>Shipment Lines</Trans>
+              </CardTitle>
+            </CardHeader>
+            {canAddLine && (
+              <CardAction>
+                <Button
+                  leftIcon={<LuCirclePlus />}
+                  variant="secondary"
+                  onClick={addLineDisclosure.onOpen}
+                  isLoading={addLineFetcher.state !== "idle"}
+                >
+                  Add shipment line
+                </Button>
+              </CardAction>
             )}
-          </div>
-        </CardContent>
-      </Card>
+          </HStack>
+
+          <CardContent>
+            <div className="border rounded-lg overflow-hidden">
+              {shipmentLines.length === 0 ? (
+                <Empty className="py-6" />
+              ) : (
+                <table className="w-full table-fixed border-separate border-spacing-0">
+                  <ShipmentLineColgroup
+                    showSalesOrderColumns={hasSalesOrderColumns}
+                  />
+                  <thead className="bg-muted/20 text-xs text-muted-foreground">
+                    <tr className="border-b">
+                      <th className="py-2.5 pl-6 pr-3 text-left font-medium align-bottom">
+                        <Trans>Item</Trans>
+                      </th>
+                      {hasSalesOrderColumns ? (
+                        <>
+                          <th className="py-2.5 px-2 text-left font-medium align-bottom">
+                            <Trans>SO</Trans>
+                          </th>
+                          <th className="py-2.5 px-2 text-left font-medium align-bottom">
+                            <Trans>Line</Trans>
+                          </th>
+                          <th className="py-2.5 px-2 text-left font-medium align-bottom">
+                            <Trans>Promised</Trans>
+                          </th>
+                        </>
+                      ) : null}
+                      <th className="py-2.5 px-2 text-left font-medium align-bottom">
+                        <Trans>Shipped</Trans>
+                      </th>
+                      <th className="py-2.5 px-2 text-left font-medium align-bottom">
+                        <Trans>Ordered</Trans>
+                      </th>
+                      <th className="py-2.5 px-2 text-left font-medium align-bottom">
+                        <Trans>Outstanding</Trans>
+                      </th>
+                      <th className="py-2.5 pr-6 pl-2 text-right font-medium align-bottom" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shipmentLines
+                      .map((line) => ({
+                        ...line,
+                        itemReadableId:
+                          getItemReadableId(items, line.itemId) ?? ""
+                      }))
+                      .sort((a, b) =>
+                        a.itemReadableId.localeCompare(b.itemReadableId)
+                      )
+                      .map((line, index) => {
+                        return (
+                          <ShipmentLineItem
+                            key={line.id}
+                            line={line}
+                            shipment={routeData?.shipment}
+                            shipmentLines={shipmentLines}
+                            liveOnHandByItemId={liveOnHandByItemId}
+                            showSalesOrderColumns={hasSalesOrderColumns}
+                            columnCount={shipmentLineColumnCount}
+                            hasTrackingLabel={
+                              routeData?.shipmentLineTracking?.some((t) => {
+                                const attributes =
+                                  t.attributes as TrackedEntityAttributes;
+                                return attributes["Shipment Line"] === line.id;
+                              }) ?? false
+                            }
+                            isReadOnly={isReadOnly}
+                            onUpdate={onUpdateShipmentLine}
+                            className={
+                              index === shipmentLines.length - 1
+                                ? "border-none"
+                                : ""
+                            }
+                            serialNumbers={serialNumbersByLineId[line.id!] || []}
+                            onSerialNumbersChange={(newSerialNumbers) => {
+                              setSerialNumbersByLineId((prev) => ({
+                                ...prev,
+                                [line.id!]: newSerialNumbers
+                              }));
+                            }}
+                            batchAssignments={
+                              batchAssignmentsByLineId[line.id!] ?? [
+                                { index: 0, batchNumber: "", quantity: 0 }
+                              ]
+                            }
+                            onBatchAssignmentsChange={(assignments) => {
+                              setBatchAssignmentsByLineId((prev) => ({
+                                ...prev,
+                                [line.id!]: assignments
+                              }));
+                            }}
+                          />
+                        );
+                      })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Modal
         open={addLineDisclosure.isOpen}
@@ -1146,6 +1153,35 @@ const ShipmentLines = ({
           </CardContent>
         </Card>
       )}
+      {isRental && (
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <Trans>Rental Units</Trans>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="border rounded-lg">
+              {(routeData?.rentalLines ?? []).length === 0 ? (
+                <Empty className="py-6" />
+              ) : (
+                routeData!.rentalLines.map((line, index) => (
+                  <ShipmentRentalLineItem
+                    key={line.id}
+                    line={line}
+                    isReadOnly={isReadOnly}
+                    className={
+                      index < routeData!.rentalLines.length - 1
+                        ? "border-b"
+                        : ""
+                    }
+                  />
+                ))
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
       <Outlet />
     </>
   );
@@ -1184,7 +1220,12 @@ function ShipmentFixedAssetLineItem({
   };
 
   return (
-    <div className={cn("flex items-center gap-4 p-6", className)}>
+    <div
+      className={cn(
+        "flex items-center gap-4 p-6 max-md:flex-wrap max-md:p-4",
+        className
+      )}
+    >
       <Checkbox
         isChecked={line.shipped}
         disabled={isReadOnly}
@@ -1206,13 +1247,50 @@ function ShipmentFixedAssetLineItem({
         placeholder="Serial Number"
         value={serialNumber}
         isDisabled={isReadOnly}
-        className="w-48"
+        className="w-48 max-md:w-full"
         onChange={(e) => setSerialNumber(e.target.value)}
         onBlur={() => {
           if (serialNumber !== (line.serialNumber ?? "")) {
             updateField("serialNumber", serialNumber);
           }
         }}
+      />
+    </div>
+  );
+}
+
+function ShipmentRentalLineItem({
+  line,
+  isReadOnly,
+  className
+}: {
+  line: RentalShipmentLine;
+  isReadOnly: boolean;
+  className?: string;
+}) {
+  const { t } = useLingui();
+  const fetcher = useFetcher();
+
+  const updateField = (field: string, value: string) => {
+    const formData = new FormData();
+    formData.append("id", line.id);
+    formData.append("field", field);
+    formData.append("value", value);
+    fetcher.submit(formData, {
+      method: "post",
+      action: path.to.shipmentFixedAssetLineUpdate
+    });
+  };
+
+  return (
+    <div className={cn("@container p-6", className)}>
+      <RentalUnitRow
+        line={line}
+        checked={line.shipped}
+        checkedLabel={t`Shipped`}
+        isReadOnly={isReadOnly}
+        onCheckedChange={(checked) => updateField("shipped", String(checked))}
+        onMeterChange={(meter) => updateField("meter", meter)}
       />
     </div>
   );
@@ -1293,6 +1371,7 @@ function ShipmentLineItem({
       ?.quantity ?? 0;
 
   // Check if shipped quantity exceeds job quantity for job fulfillments
+  const isJobFulfillment = line.fulfillment?.type === "Job";
   const isJobOverShipped =
     !isReadOnly &&
     line.fulfillment?.type === "Job" &&
@@ -1370,9 +1449,11 @@ function ShipmentLineItem({
                 <span className="text-sm font-medium truncate block w-full">
                   {item?.readableIdWithRevision}
                 </span>
-                <span className="text-xs text-muted-foreground truncate block w-full">
-                  {item?.name}
-                </span>
+                {distinctItemText(item?.readableIdWithRevision, item?.name) && (
+                  <span className="text-xs text-muted-foreground truncate block w-full">
+                    {item?.name}
+                  </span>
+                )}
               </div>
               <div className="mt-2">
                 <Enumerable
@@ -1448,8 +1529,7 @@ function ShipmentLineItem({
                   )}
                   isDisabled={
                     isReadOnly ||
-                    (line.fulfillment?.type === "Job" &&
-                      (line.requiresSerialTracking ?? false))
+                    (isJobFulfillment && (line.requiresSerialTracking ?? false))
                   }
                   size="sm"
                   min={0}
@@ -1873,7 +1953,7 @@ function BatchForm({
   };
 
   return (
-    <div className="flex flex-col gap-6 w-full p-6 border rounded-lg">
+    <div className="flex flex-col gap-6 w-full p-6 border rounded-lg max-md:gap-4 max-md:p-4">
       <div className="flex justify-between items-center gap-4">
         <Heading size="h4">Tracking Number</Heading>
         {hasTrackingLabel && (
@@ -2184,7 +2264,7 @@ function SerialForm({
   );
 
   return (
-    <div className="flex flex-col gap-6 p-6 border rounded-lg">
+    <div className="flex flex-col gap-6 p-6 border rounded-lg max-md:gap-4 max-md:p-4">
       <div className="flex justify-between items-center gap-4">
         <Heading size="h4">Tracking Numbers</Heading>
         {hasTrackingLabel && (
@@ -2209,7 +2289,7 @@ function SerialForm({
         )}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-x-4 gap-y-3">
+      <div className="grid grid-cols-1 @min-[42rem]:grid-cols-3 gap-x-4 gap-y-3">
         {serialNumbers.map((serialNumber, index) => {
           // Check if the serial number is valid and in the list
           const resolvedSerial = serialNumber.id

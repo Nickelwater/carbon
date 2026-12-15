@@ -3,6 +3,7 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import type { Database } from "@carbon/database";
+import { distinctItemText } from "@carbon/utils";
 
 function formatCustomerPartNumber(
   line: Database["public"]["Views"]["salesOrderLines"]["Row"]
@@ -42,7 +43,9 @@ export function getLineDescriptionDetails(
       return line?.description;
     case "Comment":
     default:
-      return line?.description ?? "";
+      // A service's readable id is its name — don't print it twice. The
+      // customer part number is already the title when one is set.
+      return distinctItemText(line?.itemReadableId, line?.description) ?? "";
   }
 }
 

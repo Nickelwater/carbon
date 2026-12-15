@@ -14,20 +14,16 @@ import {
   IconButton,
   MENU_ITEM_SHORTCUTS,
   PrefetchLink,
-  ShortcutKey,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
   useDisclosure,
-  useShortcutKeyMap,
   VStack
 } from "@carbon/react";
-import { getItemReadableId } from "@carbon/utils";
+import { distinctItemText, getItemReadableId } from "@carbon/utils";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import {
   LuCirclePlus,
   LuEllipsisVertical,
+  LuKeyRound,
   LuSettings2,
   LuTrash
 } from "react-icons/lu";
@@ -58,6 +54,7 @@ import type { SalesInvoiceLineDisplayDetails } from "../../invoicing.service";
 import type { SalesInvoice, SalesInvoiceLine } from "../../types";
 import DeleteSalesInvoiceLine from "./DeleteSalesInvoiceLine";
 import SalesInvoiceLineForm from "./SalesInvoiceLineForm";
+import { useRentalLineTypeLabel } from "./useRentalLineTypeLabel";
 
 export default function SalesInvoiceExplorer() {
   const { defaults } = useUser();
@@ -82,6 +79,7 @@ export default function SalesInvoiceExplorer() {
     unitOfMeasureCode: "",
     taxPercent: 0,
     unitPrice: 0,
+    discountPercent: 0,
     shippingCost: 0,
     addOnCost: 0,
     nonTaxableAddOnCost: 0,
@@ -106,17 +104,6 @@ export default function SalesInvoiceExplorer() {
     setDeleteLine(null);
     deleteLineDisclosure.onClose();
   };
-
-  const newButtonRef = useRef<HTMLButtonElement>(null);
-  useShortcutKeyMap([
-    {
-      shortcut: EXPLORER_SHORTCUTS.addLine,
-      action: (event: KeyboardEvent) => {
-        event.stopPropagation();
-        newButtonRef.current?.click();
-      }
-    }
-  ]);
 
   const lines = salesInvoiceData?.salesInvoiceLines ?? [];
   const lineDisplayDetails = salesInvoiceData?.invoiceLineDisplayDetails ?? {};
@@ -193,33 +180,16 @@ export default function SalesInvoiceExplorer() {
             />
           ) : (
             <>
-              <Tooltip>
-                <TooltipTrigger className="flex-1">
-                  <Button
-                    ref={newButtonRef}
-                    className="w-full"
-                    isDisabled={
-                      isDisabled || !permissions.can("update", "sales")
-                    }
-                    leftIcon={<LuCirclePlus />}
-                    variant="secondary"
-                    onClick={newSalesInvoiceLineDisclosure.onOpen}
-                  >
-                    <Trans>Add Line Item</Trans>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <HStack>
-                    <span>
-                      <Trans>New Line Item</Trans>
-                    </span>
-                    <ShortcutKey
-                      shortcut={EXPLORER_SHORTCUTS.addLine}
-                      variant="small"
-                    />
-                  </HStack>
-                </TooltipContent>
-              </Tooltip>
+              <Button
+                className="flex-1"
+                shortcut={EXPLORER_SHORTCUTS.addLine}
+                isDisabled={isDisabled || !permissions.can("update", "sales")}
+                leftIcon={<LuCirclePlus />}
+                variant="secondary"
+                onClick={newSalesInvoiceLineDisclosure.onOpen}
+              >
+                <Trans>Add Line Item</Trans>
+              </Button>
               {canReorder && lines.length > 0 && (
                 <IconButton
                   aria-label="Reorder lines"
@@ -255,16 +225,21 @@ function SalesInvoiceLineDetails({
   details?: SalesInvoiceLineDisplayDetails;
 }) {
   const [items] = useItems();
+  const rentalLineTypeLabel = useRentalLineTypeLabel();
   const isFixedAsset = line.invoiceLineType === "Fixed Asset";
+  const isRental = line.invoiceLineType === "Rental";
+  const readableId = getItemReadableId(items, line.itemId) ?? "";
 
-  const internalPartNumber = isFixedAsset
-    ? (line as { assetReadableId?: string | null }).assetReadableId ||
-      "Fixed Asset"
-    : (getItemReadableId(items, line.itemId) ?? "");
+  const internalPartNumber = isRental
+    ? rentalLineTypeLabel(line.rentalLineType)
+    : isFixedAsset
+      ? (line as { assetReadableId?: string | null }).assetReadableId ||
+        "Fixed Asset"
+      : readableId;
 
   const description = isFixedAsset
     ? (line as { assetName?: string | null }).assetName || line.description
-    : line.description;
+    : distinctItemText(readableId, line.description);
 
   return (
     <VStack spacing={0} className="min-w-0">
@@ -327,6 +302,7 @@ function SalesInvoiceLineItem({
   if (!invoiceId) throw new Error("Could not find invoiceId");
   const permissions = usePermissions();
   const location = useOptimisticLocation();
+  const isRental = line.invoiceLineType === "Rental";
 
   const isSelected =
     location.pathname === path.to.salesInvoiceLine(invoiceId, line.id!);
@@ -344,7 +320,13 @@ function SalesInvoiceLineItem({
           )}
         >
           <HStack spacing={2} className="flex-grow min-w-0 pr-10">
-            <ItemThumbnail thumbnailPath={line.thumbnailPath} type="Part" />
+            {isRental ? (
+              <div className="bg-muted rounded-lg flex items-center justify-center flex-shrink-0 w-10 h-10 p-1.5">
+                <LuKeyRound className="w-5 h-5 text-muted-foreground" />
+              </div>
+            ) : (
+              <ItemThumbnail thumbnailPath={line.thumbnailPath} type="Part" />
+            )}
             <SalesInvoiceLineDetails line={line} details={details} />
           </HStack>
           <div className="absolute right-2">
@@ -352,7 +334,7 @@ function SalesInvoiceLineItem({
               <DropdownMenuTrigger asChild>
                 <IconButton
                   aria-label={t`More`}
-                  className="opacity-0 group-hover:opacity-100 group-active:opacity-100 data-[state=open]:opacity-100"
+                  className="md:opacity-0 group-hover:opacity-100 group-active:opacity-100 data-[state=open]:opacity-100"
                   icon={<LuEllipsisVertical />}
                   variant="solid"
                   onClick={(e) => e.stopPropagation()}

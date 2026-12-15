@@ -3,6 +3,12 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import type { Database } from "@carbon/database";
+import type {
+  BuyPriceBreak,
+  CurrencyRate,
+  SupplierPriceBreak,
+  SupplierPriceMap
+} from "@carbon/database/supplier-part-price";
 import { textToTiptap } from "@carbon/utils";
 import { z } from "zod";
 import { zfd } from "zod-form-data";
@@ -217,16 +223,23 @@ export type OperationType = (typeof operationTypes)[number];
 // inspectionDocumentId. Writes go through this so a stale pointer can't survive
 // a type change (sanitize() only nullifies present-undefined keys — it never
 // clears an omitted field). See .ai/specs/2026-07-21-operation-instruction-sources.md.
+// The same holds for the work center: Outside Processing runs at the supplier,
+// and a work center left over from an in-house type put the operation on the
+// MES Work Centers board.
 export function normalizeOperationSourceIds<
   T extends {
     operationType?: string;
     procedureId?: string | null;
     assemblyInstructionId?: string | null;
     inspectionDocumentId?: string | null;
+    workCenterId?: string | null;
   }
 >(operation: T): T {
   return {
     ...operation,
+    ...(operation.operationType === "Outside Processing"
+      ? { workCenterId: null }
+      : {}),
     procedureId:
       operation.operationType === "Process"
         ? operation.procedureId || null
@@ -518,15 +531,17 @@ export const standardFactorType = [
 
 export const operationTimeBasisType = ["Piece", "Cycle"] as const;
 
-export type PriceBreak = {
-  quantity: number;
-  unitPrice: number;
-};
+/** A costing break: inventory quantity, base-currency price per inventory unit. */
+export type PriceBreak = BuyPriceBreak;
 
-export type SupplierPriceMap = Record<
-  string,
-  {
-    priceBreaks: PriceBreak[];
-    fallbackUnitPrice: number | null;
-  }
->;
+export type { SupplierPriceMap };
+
+/**
+ * A supplier part's pricing as the supplier quoted it — per purchase unit, in
+ * `currency.currencyCode` — with that currency's current rate.
+ */
+export type SupplierPartPricing = {
+  priceBreaks: SupplierPriceBreak[];
+  supplierUnitPrice: number | null;
+  currency: CurrencyRate;
+};

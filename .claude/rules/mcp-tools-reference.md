@@ -28,7 +28,13 @@ catalogSearch, toolMetadata }`.
 > root task `//#generate:mcp`. `postinstall` runs that task, and the `typecheck`,
 > `build` and `test` of the two packages that read the manifest — `erp` and `docs`
 > (`apps/erp/turbo.json`, `docs/turbo.json`) — depend on it, so a fresh clone
-> regenerates it before anything imports it. The task is CACHED: its `inputs` in
+> regenerates it before anything imports it. The `postinstall` half is for
+> local development only (`react-router dev`, the editor and a bare `vitest` bypass
+> turbo). Under `CI` it is skipped, because the generator needs about 3 GB and most CI
+> installs never read the manifest: there the turbo dependency is the only producer,
+> so a CI step that reads the manifest outside turbo must run `//#generate:mcp`
+> itself, as `check:workflow-catalog` does. The root `Dockerfile` installs with
+> `CI=1`. Vercel is exempt (`VERCEL` set) and keeps generating on install. The task is CACHED: its `inputs` in
 > `turbo.json` are every `.ts` file under `apps/erp/app/modules`, the app's
 > `types` and `utils`, the generated DB types, the two `mcp-*` lib files,
 > `scripts/lib`, and the `src` of each package a `*.models.ts` imports. With none
@@ -250,8 +256,13 @@ dispatcher (`apps/erp/app/routes/api+/inngest.ts`). There is no separate
 - `callOperation` resolves the manifest entry (`operationsByName`) and runs the
   real oRPC procedure via server-side `call()` — gate middleware included, so an
   **API-key** caller is scope-checked per operation (403 when the key lacks
-  `<module>_<action>` for the company). OAuth-connector and in-process
-  (`authKind: "session"`) callers skip the scope gate; RLS/role bounds them.
+  `<module>_<action>` for the company). An **OAuth-connector** caller is gated
+  the same way, on scopes built from its user's live permissions in the token's
+  company (`scopesFromPermissions`, `base.server.ts`). RLS cannot bound it: a
+  service handed `db` writes through the direct connection, which bypasses RLS,
+  so before this a connector token for a user with no accounting permission
+  could write GL journals. Only the in-process workflow engine
+  (`authKind: "session"`) skips the gate.
 - The service registry lives at `api+/v1+/lib/registry.server.ts` (the 15 module
   namespaces); the arg assembly lives in `api+/v1+/lib/dispatch.server.ts`.
 - **Input is validated** against the operation's own schema before dispatch.
@@ -452,7 +463,7 @@ exports into the same module namespace), and writes `apps/erp/app/routes/api+/mc
   | Line | Meaning |
   |---|---|
   | `@mcp <verb> [destructive]` | Required, exactly once. No such line → not a tool, reads included. Text after it is a note. |
-  | `@mcp permission <module>:<action>[+<action>]` | Only when the gate is not the tool's own module + its verb's action (`getApiKeys` → `users:update`). |
+  | `@mcp permission <module>:<action>[+<action>]` | Only when the gate is not the tool's own module + its verb's action (`getApiKeys` → `users:update`). REQUIRED when the ERP route doing the same thing requires a different module: a supplier bank account is `accounting`, not `purchasing`; a return-order credit is `invoicing`. Pinned in `apps/erp/test/mcp-tool-permissions.test.ts` (`OVERRIDES`). |
   | `@mcp audit <field>[, <field>]` | Only when the verb's audit fields are wrong for intent the schema cannot express (a ledger insert takes `createdBy` alone). Stated in full; `companyId` is always added. |
   | `@mcp key <table> <column>[=<field>], …` | The row an upsert updates when it exists (below). Several lines are alternatives. |
 
@@ -727,6 +738,14 @@ the model context or the MCP dispatch.
   passes). The `carbon-key` API-key path is not a Supabase JWT (`auth.uid()` is null),
   so the `private` bucket's storage RLS will refuse the signed-URL mint — same class
   of limitation as the blocked note-table tools. OAuth is the supported path.
+
+**CAD models** follow the same two steps with their own pair:
+`items_createModelUploadUrl` (`{ name }` → `{ signedUrl, token, path, modelId }`,
+signed into the `temp-staging` bucket, 2.5 GB) and `items_insertModelUpload`
+(`{ modelId, path, name, size, itemId?, jobId?, salesRfqLineId?, quoteLineId?,
+salesOrderLineId?, convert? }`). The `temp-staging` storage policies read the key's
+scopes (`parts_create` / `parts_update`), so an API key with those scopes can mint
+the URL and upload — unlike the document pair above, which signs into a company bucket.
 
 ## Gotchas
 

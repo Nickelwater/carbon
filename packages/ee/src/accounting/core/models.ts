@@ -2,7 +2,7 @@
 // Carbon Enterprise file, licensed only under the Carbon Commercial License
 // (packages/ee/LICENSE). Not AGPL. Running, modifying, or copying it beyond those terms requires a commercial license.
 
-import type { Database } from "@carbon/database";
+import { Constants, type Database } from "@carbon/database";
 import z from "zod";
 import type {
   AccountingEntity,
@@ -533,6 +533,37 @@ export const POSTING_POLICY: Record<
   "Asset Disposal": {
     representation: "journal",
     defaultEnabled: true,
+    defaultGranularity: "individual"
+  },
+  // Off by default like the returns types above: a new journal type must never
+  // start pushing to a customer's external ledger unasked (plan decision 1,
+  // `.ai/plans/implemented/2026-09-22-revenue-recognition-rentals-and-contracts.md` Part I).
+  "Revenue Recognition": {
+    representation: "journal",
+    defaultEnabled: false,
+    defaultGranularity: "individual"
+  },
+  // Inventory ↔ fixed-asset transfers and job completions to an asset. Off by
+  // default for the same reason as 'Revenue Recognition'.
+  "Asset Transfer": {
+    representation: "journal",
+    defaultEnabled: false,
+    defaultGranularity: "individual"
+  },
+  // One-off lease journals: a sales-type lease's commencement and end of
+  // term, and a lessee lease's commencement or opening balance, modification,
+  // termination, purchase and cancel. Off by default for the same reason as
+  // 'Revenue Recognition'.
+  Lease: {
+    representation: "journal",
+    defaultEnabled: false,
+    defaultGranularity: "individual"
+  },
+  // Lease runs (lessee interest and amortization, rental deferrals, accruals
+  // and sales-type interest). Off by default, as 'Revenue Recognition'.
+  "Lease Run": {
+    representation: "journal",
+    defaultEnabled: false,
     defaultGranularity: "individual"
   },
   "Non-Conformance": {
@@ -1249,10 +1280,17 @@ export const SalesInvoiceLineSchema = z.object({
   // not every provider selects it; push this to any payload that declares a
   // currency code, since unitPrice above is base.
   convertedUnitPrice: withNullable(z.number()).optional(),
+  // Line discount, a FRACTION in [0, 1] (the column's CHECK). It discounts the
+  // merchandise (quantity × unitPrice) only — add-ons and shipping are never
+  // discounted — and applies equally to `unitPrice` and `convertedUnitPrice`,
+  // which are both LIST prices. Absent means 0: lines mapped back from a
+  // provider carry its net price already.
+  discountPercent: z.number().min(0).max(1).optional(),
   shippingCost: z.number().default(0),
   addOnCost: z.number().default(0),
   nonTaxableAddOnCost: z.number().default(0),
   taxPercent: z.number(),
+  // Merchandise net of the line discount, in base currency.
   lineAmount: z.number()
 });
 
@@ -1491,7 +1529,7 @@ export const JournalEntrySchema = z.object({
   journalEntryId: z.string(),
   description: withNullable(z.string()),
   postingDate: z.string(), // YYYY-MM-DD
-  status: z.enum(["Draft", "Posted", "Reversed"]),
+  status: z.enum(Constants.public.Enums.journalEntryStatus),
   sourceType: withNullable(z.string()), // journalEntrySourceType enum value
   reversalOfId: withNullable(z.string()),
   reversedById: withNullable(z.string()),

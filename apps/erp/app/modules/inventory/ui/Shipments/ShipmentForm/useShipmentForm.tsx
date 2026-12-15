@@ -129,6 +129,10 @@ export default function useShipmentForm({
             }
           });
         break;
+      case "Rental Agreement":
+        // Created from the agreement; the initial option already holds its
+        // readable id, and the source cannot change.
+        break;
       default:
         setSourceDocuments([]);
     }

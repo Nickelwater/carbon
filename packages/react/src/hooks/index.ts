@@ -11,7 +11,6 @@ import useHydrated from "./useHydrated";
 import { useIdle } from "./useIdle";
 import useInitialDimensions from "./useInitialDimenions";
 import { useInterval } from "./useInterval";
-import useIsMobile from "./useIsMobile";
 import { useIsomorphicLayoutEffect } from "./useIsomorphicLayoutEffect";
 import { useKeyboardWedge } from "./useKeyboardWedge";
 import useLocalStorage from "./useLocalStorage";
@@ -33,22 +32,22 @@ import { useShortcutSequence } from "./useShortcutSequence";
 import useThrottle from "./useThrottle";
 import { useUrlParams } from "./useUrlParams";
 
+export type { Shortcut, ShortcutDefinition };
 export {
   getSystemMode,
+  useCloseRoute,
   useDebounce,
   useDisclosure,
   useEdition,
   useEscape,
   useHydrated,
+  useIdle,
   useInitialDimensions,
   useInterval,
-  useIsMobile,
   useIsomorphicLayoutEffect,
   useKeyboardWedge,
   useLocalStorage,
   useMode,
-  useCloseRoute,
-  useIdle,
   useModePreference,
   useMount,
   useNProgress,
@@ -63,5 +62,3 @@ export {
   useThrottle,
   useUrlParams
 };
-
-export type { Shortcut, ShortcutDefinition };
