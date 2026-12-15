@@ -10,8 +10,8 @@ import {
 } from "@carbon/lib/sales-invoice-document.server";
 import { getPreferenceHeaders } from "@carbon/utils";
 import type { LoaderFunctionArgs } from "react-router";
-import { resolveSalesInvoiceCustomerReferences } from "~/modules/invoicing";
-import { getSalesOrdersByIds } from "~/modules/sales";
+import { resolveSalesInvoiceCustomerReferences } from "~/modules/invoicing/invoicing.service";
+import { getSalesOrdersByIds } from "~/modules/sales/sales.service";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
   const { client, companyId, companyGroupId } = await requirePermissions(
@@ -42,9 +42,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     new Set(
       (pdfProps.salesInvoiceLines ?? [])
         .map((line) => line.salesOrderId)
-        .filter((salesOrderId): salesOrderId is string =>
-          Boolean(salesOrderId)
-        )
+        .filter((salesOrderId): salesOrderId is string => Boolean(salesOrderId))
     )
   );
 

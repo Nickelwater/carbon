@@ -5,8 +5,8 @@ import { trigger } from "@carbon/jobs";
 import { NotificationEvent } from "@carbon/notifications";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ActionFunctionArgs } from "react-router";
-import { rewireSamplingPlansToActiveInspectionDocument } from "~/modules/quality";
 import { inspectionDocumentStatus } from "~/modules/production/production.models";
+import { rewireSamplingPlansToActiveInspectionDocument } from "~/modules/quality/quality.service";
 import {
   canApproveRequest,
   createApprovalRequest,
@@ -15,7 +15,7 @@ import {
   getLatestApprovalRequestForDocument,
   hasPendingApproval,
   isApprovalRequired
-} from "~/modules/shared";
+} from "~/modules/shared/shared.service";
 
 type DocRow = { id: string; status: string | null };
 

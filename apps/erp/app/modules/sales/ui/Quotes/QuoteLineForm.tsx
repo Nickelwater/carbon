@@ -40,12 +40,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 import { BsThreeDotsVertical } from "react-icons/bs";
 import { LuCircleArrowUp, LuTrash } from "react-icons/lu";
-import {
-  Link,
-  useNavigation,
-  useParams,
-  useSubmit
-} from "react-router";
+import { Link, useNavigation, useParams, useSubmit } from "react-router";
 import type { z } from "zod";
 import { MethodIcon, MethodItemTypeIcon } from "~/components";
 import { ConfiguratorModal } from "~/components/Configurator/ConfiguratorForm";
@@ -75,8 +70,8 @@ import type {
   ConfigurationParameterGroup
 } from "~/modules/items/types";
 import { getLinkToItemDetails } from "~/modules/items/ui/Item/ItemForm";
-import type { ItemType } from "~/modules/shared";
-import { itemType, methodType } from "~/modules/shared";
+import { itemType, methodType } from "~/modules/shared/shared.models";
+import type { ItemType } from "~/modules/shared/types";
 import type { action } from "~/routes/x+/quote+/$quoteId.new";
 import { useItems } from "~/stores";
 import { path } from "~/utils/path";

@@ -9,7 +9,7 @@ import { VStack } from "@carbon/react";
 import { msg } from "@lingui/core/macro";
 import type { LoaderFunctionArgs } from "react-router";
 import { Outlet, redirect, useLoaderData } from "react-router";
-import { getInboundInspections } from "~/modules/quality";
+import { getInboundInspections } from "~/modules/quality/quality.service";
 import InboundInspectionsTable from "~/modules/quality/ui/InboundInspections/InboundInspectionsTable";
 import type { Handle } from "~/utils/handle";
 import { path } from "~/utils/path";

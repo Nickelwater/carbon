@@ -4,8 +4,11 @@ import { labelSizes } from "@carbon/utils";
 import { renderToStream } from "@react-pdf/renderer";
 import type { LoaderFunctionArgs } from "react-router";
 import { loadShippingLabelItems } from "~/modules/inventory/shipping-label.server";
-import { getCompany, getDocumentTemplateConfig } from "~/modules/settings";
-import { resolveLabelLogo } from "~/modules/settings/labelLogo.server";
+import {
+  getCompany,
+  getDocumentTemplateConfig,
+  resolveLabelLogo
+} from "~/modules/settings/settings.service";
 
 const DEFAULT_SHIPPING_LABEL_SIZE = "label4x6";
 

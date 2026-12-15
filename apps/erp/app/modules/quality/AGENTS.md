@@ -35,8 +35,8 @@ Non-conformances (issues/NCRs), corrective/preventive actions (CAPAs), gauge man
 ## Validation Commands
 
 ```bash
-pnpm --filter @carbon/erp typecheck
-pnpm --filter @carbon/erp test
+pnpm exec turbo run typecheck --filter=erp --concurrency=1   # the package is "erp", not "@carbon/erp"
+pnpm --filter erp test
 ```
 
 ## Key Data Model
@@ -63,13 +63,35 @@ pnpm --filter @carbon/erp test
 | `qualityDocument` / `qualityDocumentStep` | Versioned SOPs. The document body is the editor content; `qualityDocumentStep` rows remain in the schema but have no authoring UI (the steps sidebar was removed) |
 | `riskRegister` / `riskRegisters` (view) | Risk/opportunity tracking by source |
 
+## Operations (`quality.server.ts`)
+
+Each operation is one `defineServiceFn` const in `quality.server.ts`. A route calls it through `carbon(request)` as `api.quality.<name>(input)` and makes no other write; the API and MCP publish the ones tagged `@mcp` as `quality_<name>`. Every check the route used to make is in the function.
+
+| Operation | Route | What it holds |
+|---|---|---|
+| `createIssue` | `x+/issue+/new.tsx` | Every referenced record must be the company's; tracked entities from the query string are linked; a job-operation issue links the operation's lot to its disposition row; tasks are created (a failure deletes the issue); integrations are told; `changeOrderId` links the issue onto the change notice (a failed link is `warning`) |
+| `updateIssueField` | `x+/issue+/update.tsx` | Refused on a closed issue; `requiredActionIds` / `approvalRequirements` reconcile the tasks |
+| `setIssueStatus` / `completeIssue` | `$id.status.tsx`, `$id.close.tsx` | Start and reopen only (reopen refused once the dispositions posted inventory); the issue must be the company's, and the write is scoped to it; close is `closeIssue`, which posts the dispositions |
+| `draftIssueSupplierReturn` | `$id.supplier-return.tsx` | `purchasing` create; idempotent per covered quantity, deletes the draft on a part-way failure |
+| `createIssueAssociation` | `$id.association.new.tsx` | Refused on a closed issue or one of another company; an item, customer, supplier or tracked entity must be the company's; an inspection links its whole lot under the issue lock |
+| `updateIssueItemField` | `item+/update.tsx` | Disposition from the picker's subset; quantity is a compare-and-set |
+| `setIssueTaskStatus` / `setIssueTaskSupplier`, `setIssueActionDueDate` / `reorderIssueActionTasks` | `task.$id.status.tsx`, `task.supplier.tsx`, `action.$id.due-date.tsx`, `action-tasks.order.tsx` | The supplier must be the company's; a reorder takes the tasks of one issue and writes them with `updateSortOrder` |
+| `rejectInspection` | `x+/inspection+/$id.reject.tsx` | Receipt lots only; the non-tracked write-off posts before any issue opens; the issue's disposition row takes the lot as Scrap |
+| `saveInspectionDocument` / `setInspectionDocumentDrawingNumber` | `x+/inspection-document+/$id.save.tsx`, `$id.update-name.tsx` | Legacy balloons need anchors; `pdfUrl` must be a safe key in the company's folder (its `/file/preview/private/` form or the bare key); the default sampling rule is saved before the atomic RPC |
+| `updateQualityDocumentField` / `decideQualityDocumentApproval` / `seedQualityDocuments` | `x+/quality-document+/update.tsx`, `$id.tsx`, `api+/quality.documents.seed.ts` | Activating opens approval requests when a rule applies; Archived / Draft withdraw a pending one |
+| `createRisk` / `updateRisk` | `x+/quality+/risks.new.tsx`, `risks.$id.tsx` | The assignee is notified; create is gated on company membership (the table's RLS limits it to employees) and is not published |
+| `setScarTaskStatus` / `updateScarTaskNotes` | `share+/scar.$id.tsx` | `system` only: the route builds the context from the share link (`scarLinkContext`); the issue must be open and the task the supplier's |
+| `updateIssueWorkflowField` | `x+/issue-workflow+/update.tsx` | Gated on `production` update, as the route was; not published |
+
+The building blocks they call (`updateIssueStatus`, `updateIssueTaskStatus`, `upsertRisk`) are in `quality.service.ts` and are never tools. The published `updateIssue`, `createQualityDocument` and `updateQualityDocument` write only their listed fields and never `status`: an issue moves through `setIssueStatus` / `completeIssue` (and `updateIssue` refuses a closed one), a quality document through its approvals (`updateQualityDocumentField`). Gauge activate / deactivate need `quality` update and delete, a calibration record or issue workflow update create and update (the old route's gate and the row's policy). `insertIssue` is its own published service function because a workflow action calls it (`quality_insertIssue`).
+
 ## Key Service Functions
 
 - `getIssue` / `getIssues` — NCR reads; `getIssues` reads `issues` view with computed `containmentStatus`
 - `getIssueAssociations` / `getIssueItems` / `getIssueReviewers` — NCR details and associations
 - `getIssueWorkflow` / `getIssueActionTasks` / `getIssueApprovalTasks` — workflow state
-- `updateIssueStatus` / `updateIssueTaskStatus` — status transitions
-- `closeIssue` (quality-disposition.server.ts, NOT quality.server.ts) — blocked while a linked supplier return is open; the 'Return to Supplier' write-off is reduced by shipped-via-return coverage, and return-shipped entities stay Consumed (not flipped Rejected). The `x+/issue+/$id.supplier-return.tsx` action drafts the linked `purchaseReturnOrder` (idempotent, supplier auto-resolution)
+- `updateIssueStatus` / `updateIssueTaskStatus` — the bare status writes under `setIssueStatus` / `setIssueTaskStatus`
+- `closeIssue` (`quality.service.ts`) — blocked while a linked supplier return is open; the 'Return to Supplier' write-off is reduced by shipped-via-return coverage, and return-shipped entities stay Consumed (not flipped Rejected). `draftIssueSupplierReturn` drafts the linked `purchaseReturnOrder` (idempotent, supplier auto-resolution)
 - `getInspectionDocument` / `getBalloons` / `getInspectionFeatures` / `getInspectionPlan` — drawing-inspection reads, including the fork's versioning support (`quality.service.ts`); plan authoring also uses `getInspectionDocuments`, `upsertInspectionDocument`, `deleteInspectionDocument`, `saveInspectionDocumentAtomic`; editor UI in `ui/InspectionDocument/`, list at `/x/quality/inspection-plans`; the editor autosaves — merge logic in `ui/InspectionDocument/autosave.ts`
 - `getInboundInspection` / `getInboundInspections` / `getInboundInspectionLotTrackedEntities` — legacy-shaped reads over the generic `inspection` tables (kept as the public/MCP names for stability)
 - `getInspection` / `getInspections` (status + source + `type: "Inbound" | "Lot" | "InProcess"` filters) / `getInspectionTrackedEntities` — inspections
@@ -79,18 +101,18 @@ pnpm --filter @carbon/erp test
 - `dispositionInboundInspection` / `upsertInboundInspectionSample` (quality.server.ts) — fork's batch-lot + Phase 3.5 dependency-gated disposition/sampling
 - `recordInProcessInspectionSample` / `waiveInspectionDependency` (quality.server.ts) — in-process sample recording and dependency waiver
 - `recordInspectionGauge` / `getRecentInspectionGauges` (quality.server.ts) — gauge selection during inspection execution
-- `upsertInspectionSample` / `dispositionInspection` / `upsertInspectionMeasurement` / `reconcileInspectionSamplingPlans` / `changeInspectionDocument` / `valuateMeasurement` (quality.server.ts) — thin wrappers over the shared transactional engine in `@carbon/database/quality` (shared with the MES inspection routes); quality.server.ts also holds plan-editor server-only helpers (legacy save-payload translation, balloon-region vision)
+- `upsertInspectionSample` / `dispositionInspection` / `upsertInspectionMeasurement` / `reconcileInspectionSamplingPlans` / `changeInspectionDocument` / `valuateMeasurement` (quality.server.ts) — thin wrappers over the shared transactional engine in `@carbon/database/quality` (shared with the MES inspection routes); `quality.server.ts` also holds the legacy save-payload translation. The same engine wrappers in `quality.service.ts` take the caller's `db` (a route's `getDatabaseClient()`, a service function's `ctx.asSystem.pg`). Balloon-region vision lives in `quality.service.ts`, which the analyze route imports.
 - `getGauge` / `getGauges` / `getGaugeCalibrationRecords` — gauge management
-- `getRisk` / `getRisks` / `upsertRisk` / `updateRiskStatus` — risk register
+- `getRisk` / `getRisks` / `upsertRisk` — risk register (`upsertRisk` is the bare write under `createRisk` / `updateRisk`)
 - `getQualityDocument` / `getQualityDocumentSteps` — versioned SOPs
 - `getQualityActions` — corrective/preventive action reads
 
 ## Key Exports
 
 ```typescript
-import { getIssue, getIssues, upsertRisk, isIssueLocked } from "~/modules/quality";
-import { nonConformanceStatus, riskSource, disposition } from "~/modules/quality";
-import { inspectionDocumentValidator, riskRegisterValidator } from "~/modules/quality";
+import { getIssue, getIssues, upsertRisk } from "~/modules/quality/quality.service";
+import { isIssueLocked, nonConformanceStatus, riskSource, disposition } from "~/modules/quality/quality.models";
+import { inspectionDocumentValidator, riskRegisterValidator } from "~/modules/quality/quality.models";
 ```
 
 ## Related Modules

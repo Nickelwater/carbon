@@ -4,6 +4,7 @@
 
 import { useCarbon } from "@carbon/auth";
 import { Number as FormNumber, Submit, ValidatedForm } from "@carbon/form";
+import { useAction } from "@carbon/query";
 import {
   Button,
   Card,
@@ -38,7 +39,6 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
-  toast,
   useDisclosure,
   VStack
 } from "@carbon/react";
@@ -82,26 +82,34 @@ import { useStorageUnits } from "~/components/Form/StorageUnit";
 import { useUnitOfMeasure } from "~/components/Form/UnitOfMeasure";
 import { ConfirmDelete } from "~/components/Modals";
 import { useDateFormatter, useRouteData, useUser } from "~/hooks";
+import { splitValidator } from "~/modules/inventory/inventory.models";
 import type {
   getBatchNumbersForItem,
-  getSerialNumbersForItem,
+  getSerialNumbersForItem
+} from "~/modules/inventory/inventory.service";
+import {
+  getAvailableSalesOrderLinesForCustomer,
+  getLiveInventoryQuantitiesAtLocation,
+  shipmentLineRequiresInventoryCheck
+} from "~/modules/inventory/inventory.service";
+import type {
   RentalShipmentLine,
   Shipment,
   ShipmentLine,
   ShipmentLineTracking,
   ShipmentSourceDocument
-} from "~/modules/inventory";
-import {
-  getAvailableSalesOrderLinesForCustomer,
-  getLiveInventoryQuantitiesAtLocation,
-  shipmentLineRequiresInventoryCheck,
-  splitValidator
-} from "~/modules/inventory";
-import { getCustomer, getCustomerPartsForCustomer } from "~/modules/sales";
+} from "~/modules/inventory/types";
 import { formatSalesOrderLineNumber } from "~/modules/sales/sales.models";
-import type { CustomerPartMapping } from "~/modules/sales/ui/SalesOrder/contractCustomerPartLabelLogic";
-import { customerPartNumberLabel } from "~/modules/sales/ui/SalesOrder/contractCustomerPartLabelLogic";
+import {
+  getCustomer,
+  getCustomerPartsForCustomer
+} from "~/modules/sales/sales.service";
+import {
+  type CustomerPartMapping,
+  customerPartNumberLabel
+} from "~/modules/sales/ui/SalesOrder/contractCustomerPartLabelLogic";
 import type { action as shipmentLinesAddAction } from "~/routes/x+/shipment+/lines.add";
+import type { action as shipmentLinesSplitAction } from "~/routes/x+/shipment+/lines.split";
 import type { action as shipmentLinesUpdateAction } from "~/routes/x+/shipment+/lines.update";
 import { useItems } from "~/stores";
 import type { Item } from "~/stores/items";
@@ -225,7 +233,7 @@ const ShipmentLines = ({
   const { carbon } = useCarbon();
   const { company } = useUser();
 
-  const fetcher = useFetcher<typeof shipmentLinesUpdateAction>();
+  const fetcher = useAction<typeof shipmentLinesUpdateAction>();
   const addLineFetcher = useFetcher<typeof shipmentLinesAddAction>();
   const addLineDisclosure = useDisclosure();
   const [items] = useItems();
@@ -556,8 +564,7 @@ const ShipmentLines = ({
   }, [routeData?.shipmentLines]);
 
   useEffect(() => {
-    if (fetcher.data?.error?.message) {
-      toast.error(fetcher.data.error.message);
+    if (fetcher.data?.error) {
       setOptimisticLineUpdates({});
     }
   }, [fetcher.data]);
@@ -779,8 +786,7 @@ const ShipmentLines = ({
   const someLinesSelected =
     selectableAvailableLines.some((line) =>
       selectedLineIds.has(availableLineSelectionId(line))
-    ) &&
-    !allLinesSelected;
+    ) && !allLinesSelected;
 
   const toggleAllLines = () => {
     setSelectedLineIds((prev) => {
@@ -902,7 +908,9 @@ const ShipmentLines = ({
                                 ? "border-none"
                                 : ""
                             }
-                            serialNumbers={serialNumbersByLineId[line.id!] || []}
+                            serialNumbers={
+                              serialNumbersByLineId[line.id!] || []
+                            }
                             onSerialNumbersChange={(newSerialNumbers) => {
                               setSerialNumbersByLineId((prev) => ({
                                 ...prev,
@@ -1205,7 +1213,7 @@ function ShipmentFixedAssetLineItem({
   isReadOnly: boolean;
   className?: string;
 }) {
-  const fetcher = useFetcher();
+  const fetcher = useAction();
   const [serialNumber, setSerialNumber] = useState(line.serialNumber ?? "");
 
   const updateField = (field: string, value: string) => {
@@ -1269,7 +1277,7 @@ function ShipmentRentalLineItem({
   className?: string;
 }) {
   const { t } = useLingui();
-  const fetcher = useFetcher();
+  const fetcher = useAction();
 
   const updateField = (field: string, value: string) => {
     const formData = new FormData();
@@ -1821,7 +1829,8 @@ function BatchForm({
       return;
     }
 
-    const attributes = (batchNumber as { attributes?: TrackedEntityAttributes }).attributes;
+    const attributes = (batchNumber as { attributes?: TrackedEntityAttributes })
+      .attributes;
     if (
       attributes?.["Shipment Line"] &&
       attributes["Shipment Line"] !== line.id &&
@@ -1909,14 +1918,16 @@ function BatchForm({
         body: formData
       });
 
-      if (!response.ok) {
-        const responseData = await response.json().catch(() => null);
+      const responseData = await response.json().catch(() => null);
+      const message =
+        responseData?.error?.message ??
+        (typeof responseData?.error === "string" ? responseData.error : null) ??
+        responseData?.message ??
+        (!response.ok ? "Failed to assign batch" : null);
+      if (message) {
         setErrors((prev) => ({
           ...prev,
-          [row.index]:
-            responseData?.message ??
-            responseData?.error ??
-            "Failed to assign batch"
+          [row.index]: message
         }));
         return;
       }
@@ -2210,7 +2221,12 @@ function SerialForm({
           }
         );
 
-        if (response.ok) {
+        // The operation's result, `{ data, error }`; a refused form is a 422.
+        const result: { error: { message: string } | null } | null = response.ok
+          ? await response.json()
+          : null;
+
+        if (result && !result.error) {
           // Clear error if submission was successful
           setErrors((prev) => {
             const newErrors = { ...prev };
@@ -2218,9 +2234,8 @@ function SerialForm({
             return newErrors;
           });
         } else {
-          const responseData = await response.json();
           const errorMessage =
-            responseData.message || "Failed to track serial number";
+            result?.error?.message || "Failed to track serial number";
 
           setErrors((prev) => ({
             ...prev,
@@ -2379,13 +2394,9 @@ function SplitShipmentLineModal({
   onClose: () => void;
 }) {
   const { t } = useLingui();
-  const fetcher = useFetcher<{ success: boolean }>();
-  useEffect(() => {
-    if (fetcher.data?.success) {
-      onClose();
-    }
-  }, [fetcher.data?.success, onClose]);
-
+  const fetcher = useAction<typeof shipmentLinesSplitAction>({
+    onSuccess: onClose
+  });
   return (
     <Modal open onOpenChange={onClose}>
       <ModalContent>

@@ -21,17 +21,17 @@ import type {
 import { useLoaderData } from "react-router";
 import { getUnitOfMeasuresList } from "~/modules/items/items.service";
 import { inspectionDocumentApprovalValidator } from "~/modules/production/production.models";
-import InspectionDocumentHeader from "~/modules/quality/ui/InspectionDocument/InspectionDocumentHeader";
 import {
   getBalloons,
   getGaugeTypesList,
   getInspectionDocument,
   getInspectionDocumentVersions,
   getInspectionFeatures
-} from "~/modules/quality";
+} from "~/modules/quality/quality.service";
 import type { InspectionDocumentContent } from "~/modules/quality/types";
+import InspectionDocumentHeader from "~/modules/quality/ui/InspectionDocument/InspectionDocumentHeader";
 import type { SamplingRule } from "~/modules/quality/ui/InspectionDocument/SamplingRuleModal";
-import { getCompanySettings } from "~/modules/settings";
+import { getCompanySettings } from "~/modules/settings/settings.service";
 import {
   approveRequest,
   canApproveRequest,
@@ -39,7 +39,7 @@ import {
   getLatestApprovalRequestForDocument,
   isApprovalRequired,
   rejectRequest
-} from "~/modules/shared";
+} from "~/modules/shared/shared.service";
 import { getDatabaseClient } from "~/services/database.server";
 import type { BreadcrumbSegment, Handle } from "~/utils/handle";
 import { path } from "~/utils/path";

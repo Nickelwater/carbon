@@ -4,7 +4,8 @@ import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import type { ActionFunctionArgs } from "react-router";
 import { redirect } from "react-router";
-import { getQuoteLines, promoteQuotePartToItem } from "~/modules/sales";
+import { promoteQuotePartToItem } from "~/modules/sales/sales.service";
+import { getQuoteLines } from "~/modules/sales/sales.utils";
 import { path } from "~/utils/path";
 
 export async function action({ request, params }: ActionFunctionArgs) {

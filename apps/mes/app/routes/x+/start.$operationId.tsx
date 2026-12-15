@@ -327,7 +327,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     startEvent.data && "endedEventIds" in startEvent.data
       ? [...startEvent.data.endedEventIds]
       : [];
-  await postEndedProductionEvents(serviceRole, db, {
+  await postEndedProductionEvents(serviceRole, {
     companyId,
     userId,
     ids: ended

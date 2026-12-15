@@ -4,7 +4,7 @@ import { flash } from "@carbon/auth/session.server";
 import type { LoaderFunctionArgs } from "react-router";
 import { redirect, useLoaderData } from "react-router";
 import invariant from "tiny-invariant";
-import { getInProcessInspection } from "~/modules/quality";
+import { getInProcessInspection } from "~/modules/quality/quality.service";
 import InProcessInspectionDetail from "~/modules/quality/ui/InProcessInspections/InProcessInspectionDetail";
 import { path } from "~/utils/path";
 

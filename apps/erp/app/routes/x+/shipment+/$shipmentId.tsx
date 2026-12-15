@@ -17,15 +17,18 @@ import {
   getRentalShipmentLines,
   getShipment,
   getShipmentLines,
-  getShipmentRelatedItems,
-  getShipmentTracking,
-  type RentalShipmentLine
-} from "~/modules/inventory";
+  getShipmentRelatedItems
+} from "~/modules/inventory/inventory.service";
+import { getShipmentTracking } from "~/modules/inventory/inventory.utils";
+import type { RentalShipmentLine } from "~/modules/inventory/types";
 import {
   ShipmentDocuments,
   ShipmentHeader
 } from "~/modules/inventory/ui/Shipments";
-import { getCustomer, getCustomerPartsForCustomer } from "~/modules/sales";
+import {
+  getCustomer,
+  getCustomerPartsForCustomer
+} from "~/modules/sales/sales.service";
 import { detailBreadcrumb, type Handle } from "~/utils/handle";
 import { path } from "~/utils/path";
 

@@ -51,6 +51,10 @@ msgstr "{0} Активных"
 msgid "{0} ago"
 msgstr "{0} назад"
 
+#. placeholder {0}: batchFacts.customers.length
+msgid "{0} customers"
+msgstr ""
+
 #. placeholder {0}: qty.targetCycleCount
 msgid "{0} cycles"
 msgstr ""
@@ -63,9 +67,19 @@ msgstr "{0} не имеет номера партии. Установите ег
 msgid "{0} In-Process run(s) open"
 msgstr ""
 
+#. placeholder {0}: batchFacts.items.length
+msgid "{0} items"
+msgstr ""
+
+#. placeholder {0}: (batch.operations ?? []).length
+msgid "{0} jobs"
+msgstr ""
+
 #. placeholder {0}: issuedLines.length
+#. placeholder {0}: operation.quantityComplete
 #. placeholder {0}: serialIndex + 1
 #. placeholder {1}: operation.operationQuantity
+#. placeholder {1}: operation.targetQuantity
 #. placeholder {1}: trackedLines.length
 msgid "{0} of {1}"
 msgstr "{0} из {1}"
@@ -97,6 +111,11 @@ msgstr "{0} зарегистрировано"
 msgid "{0} running"
 msgstr "{0} выполняется"
 
+#. placeholder {0}: operation.jobReadableId
+#. placeholder {1}: batch.readableId
+msgid "{0} runs in batch {1}"
+msgstr ""
+
 #. placeholder {0}: item.quantityScrapped
 msgid "{0} Scrapped"
 msgstr "{0} Списано"
@@ -105,9 +124,6 @@ msgid "{completed} of {quantity}"
 msgstr "{completed} из {quantity}"
 
 msgid "{completedCycleCount} of {targetCycleCount} cycles"
-msgstr ""
-
-msgid "{completedParts} of {targetParts}"
 msgstr ""
 
 msgid "{completedParts} of {targetParts} parts ({partsPerCycle} per cycle)"
@@ -119,10 +135,11 @@ msgstr "{completions} пройденных единиц будут заверш�
 msgid "{fails} sampled failure(s) are recorded and will NOT be completed — resolve them from the actions menu."
 msgstr "{fails} записанных отказов будут НЕ завершены — разрешите их из меню действий."
 
-msgid "{partsPerCycle} parts per cycle · {targetCycleCount} cycles required for {requiredParts} parts"
-msgstr ""
 msgid "{maxSizeMB}MB limit"
 msgstr "Ограничение {maxSizeMB}МБ"
+
+msgid "{partsPerCycle} parts per cycle · {targetCycleCount} cycles required for {requiredParts} parts"
+msgstr ""
 
 #. placeholder {0}: step.perMember.length
 msgid "{recorded}/{0} jobs"
@@ -131,11 +148,12 @@ msgstr "{recorded}/{0} производственных заказов"
 msgid "+{overflow} more"
 msgstr "+{overflow} ещё"
 
-msgid "3D Model"
-msgstr ""
 #. placeholder {0}: formatDate(moveDate, { dateStyle: "long" }, locale)
 msgid "🚨 Heads up: on {0} your account will be moved to erp.try.carbon.ms"
 msgstr "🚨 Внимание: {0} ваша учётная запись будет перенесена на erp.try.carbon.ms"
+
+msgid "3D Model"
+msgstr ""
 
 msgid "A previous completion did not finish. Retrying resumes the remaining steps — quantities are not double-counted."
 msgstr "Предыдущее выполнение не завершилось. Повторное выполнение возобновляет оставшиеся шаги — количество не учитывается дважды."
@@ -200,6 +218,7 @@ msgstr "Добавить запасную часть"
 
 msgid "Add tools on the part method Bill of Process → Tools tab, then refresh the job method if needed."
 msgstr ""
+
 msgid "Added"
 msgstr "Добавлено"
 
@@ -273,13 +292,14 @@ msgstr "Исполнитель"
 msgid "Authentication Error"
 msgstr "Ошибка аутентификации"
 
-msgid "Auto-issued"
-msgstr ""
 msgid "Authenticator app"
 msgstr "Приложение аутентификатора"
 
 msgid "Authenticator QR code"
 msgstr "QR-код аутентификатора"
+
+msgid "Auto-issued"
+msgstr ""
 
 msgid "available"
 msgstr "доступно"
@@ -312,6 +332,9 @@ msgstr "Фон"
 msgid "Batch"
 msgstr "Партия"
 
+msgid "Batch Details"
+msgstr ""
+
 msgid "Batch is not available"
 msgstr "Партия недоступна"
 
@@ -322,8 +345,14 @@ msgstr "Номер партии {0}"
 msgid "Batch number is required"
 msgstr "Номер партии обязателен"
 
+msgid "Batch quantity"
+msgstr ""
+
 msgid "batch total"
 msgstr "итого серии"
+
+msgid "Behind target by {daysBehindTarget} day(s)"
+msgstr ""
 
 #. placeholder {0}: step.minValue
 #. placeholder {1}: step.maxValue
@@ -470,6 +499,9 @@ msgstr "Завершить {0}?"
 msgid "Complete All"
 msgstr "Завершить все"
 
+msgid "Complete batch"
+msgstr ""
+
 msgid "Complete Batch"
 msgstr "Завершить партию"
 
@@ -478,6 +510,9 @@ msgstr "Завершить пройденные"
 
 msgid "Completed"
 msgstr "Завершено"
+
+msgid "Completing"
+msgstr ""
 
 msgid "Connecting"
 msgstr "Подключение"
@@ -630,7 +665,6 @@ msgstr "Срок"
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString( operation.jobDueDate ) )
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString( operation.jobDueDate ) )
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString(operation.jobDueDate) )
-#. placeholder {0}: formatRelativeTime( convertDateStringToIsoString(item.dueDate) )
 msgid "Due {0}"
 msgstr "Срок {0}"
 
@@ -840,6 +874,7 @@ msgstr "Скрыть описание"
 
 msgid "hours"
 msgstr ""
+
 msgid "How Carbon looks in this browser."
 msgstr "Внешний вид Carbon в этом браузере."
 
@@ -880,13 +915,14 @@ msgstr "В открытом меню"
 msgid "In Progress"
 msgstr "В работе"
 
-msgid "In-Process Inspections"
-msgstr ""
 msgid "In-app notifications are always delivered. Choose which topics also reach you by email or Slack."
 msgstr "Уведомления в приложении всегда доставляются. Выберите, какие темы также должны поступать вам по электронной почте или Slack."
 
 msgid "In-app notifications are always delivered. Choose which topics also reach you by email."
 msgstr "Уведомления в приложении всегда доставляются. Выберите, какие темы также должны поступать вам по электронной почте."
+
+msgid "In-Process Inspections"
+msgstr ""
 
 msgid "Inspect Item"
 msgstr "Проверить элемент"
@@ -1035,6 +1071,9 @@ msgstr "Локально"
 
 msgid "Location"
 msgstr "Расположение"
+
+msgid "Log completed"
+msgstr ""
 
 msgid "Log Completed"
 msgstr "Записать готовые"
@@ -1385,6 +1424,9 @@ msgstr "Открытые"
 msgid "Open a display on the screen mounted at the work center and leave it running. Each board refreshes on its own."
 msgstr "Откройте дисплей на экране, установленном на рабочем центре, и оставьте его работать. Каждая доска обновляется автоматически."
 
+msgid "Open a job in this batch"
+msgstr ""
+
 msgid "Open an NCR for MRB disposition"
 msgstr "Открыть NCR для решения MRB"
 
@@ -1401,6 +1443,7 @@ msgstr "Открыть под-узел {0}: {1}"
 
 msgid "Operation"
 msgstr ""
+
 #. placeholder {0}: formatDate( operation.operationDueDate )
 #. placeholder {0}: formatDate( operation.operationDueDate )
 msgid "Operation needed by {0}"
@@ -1503,6 +1546,9 @@ msgstr "Выбрать отслеживаемый товар"
 msgid "Picked"
 msgstr "Подобрано"
 
+msgid "Picked as"
+msgstr ""
+
 msgid "Picked quantity"
 msgstr "Выбранное количество"
 
@@ -1559,6 +1605,9 @@ msgstr "Предыдущий шаг"
 
 msgid "Print"
 msgstr "Печать"
+
+msgid "Print batch list"
+msgstr ""
 
 msgid "Printer Settings"
 msgstr "Настройки принтера"
@@ -1648,6 +1697,9 @@ msgstr "Отклонить"
 
 msgid "Reject Lot"
 msgstr "Отклонить партию"
+
+msgid "Released"
+msgstr ""
 
 msgid "Remove"
 msgstr "Убрать"
@@ -1973,6 +2025,10 @@ msgstr "Использованные запасные части"
 msgid "Start"
 msgstr "Старт"
 
+#. placeholder {0}: workTypeLabels[ eventType.toLowerCase() as keyof typeof workTypeLabels ].toLowerCase()
+msgid "Start {0}"
+msgstr ""
+
 msgid "Start or pause the operation"
 msgstr "Запустить или приостановить операцию"
 
@@ -2049,10 +2105,11 @@ msgstr "Система"
 msgid "Tag"
 msgstr "Тег"
 
-msgid "The completed cycles for this operation are less than the required {targetCycleCount} cycles."
-msgstr ""
 msgid "The accent color used across Carbon."
 msgstr "Цвет акцента, используемый во всём Carbon."
+
+msgid "The completed cycles for this operation are less than the required {targetCycleCount} cycles."
+msgstr ""
 
 msgid "The completed quantity for this operation is less than the required quantity of {targetQuantity}."
 msgstr "Количество готовой продукции по этой операции меньше требуемого количества {targetQuantity}."
@@ -2137,8 +2194,8 @@ msgstr "Сегодня"
 msgid "Toggle labor"
 msgstr "Переключить труд"
 
-msgid "Toggle machine"
-msgstr "Переключить станок"
+msgid "Toggle run"
+msgstr ""
 
 msgid "Toggle setup"
 msgstr "Переключить наладку"
@@ -2256,6 +2313,9 @@ msgstr "Обновить"
 msgid "Updated {0}"
 msgstr "Обновлено {0}"
 
+msgid "Updated avatar"
+msgstr ""
+
 msgid "Updated successfully"
 msgstr "Успешно обновлено"
 
@@ -2305,6 +2365,9 @@ msgstr "Мы отправили вам ссылку для входа в ваш 
 
 msgid "What is {translatedTerm}?"
 msgstr "Что такое {translatedTerm}?"
+
+msgid "Whole batch"
+msgstr ""
 
 msgid "WIP"
 msgstr "Незавершенное производство"

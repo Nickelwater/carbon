@@ -18,7 +18,8 @@ export interface ResolvedLabelLogo {
 }
 
 export type ResolveLabelLogoOptions = {
-  supabaseUrl: string;
+  /** Unused by the fork resolver. Optional so a partial options object typechecks. */
+  supabaseUrl?: string;
   /** Use the company logo when the tracking-label template has no logo block. */
   fallbackToCompanyLogo?: boolean;
   /** Override the template logo variant (`icon` = symbol/mark, `mark` = wordmark). */
@@ -44,7 +45,7 @@ export async function resolveLabelLogo(
     fallbackToCompanyLogo = false,
     logoVariant,
     logoWidthFraction = 0.3
-  }: ResolveLabelLogoOptions
+  }: ResolveLabelLogoOptions = { supabaseUrl: "" }
 ): Promise<ResolvedLabelLogo | null> {
   const resolved = resolveTemplate("trackingLabel", template);
   const logoBlock = resolved.blocks.find(

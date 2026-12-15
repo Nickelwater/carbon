@@ -11,19 +11,21 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { data, useLoaderData, useParams } from "react-router";
 import invariant from "tiny-invariant";
 import {
+  itemInspectionDocumentAssignmentValidator,
+  itemInspectionPolicyValidator
+} from "~/modules/quality/quality.models";
+import {
+  getInspectionDocumentsForItem,
   getInspectionDocumentsForPart,
-getInspectionDocumentsForItem,
   getItemInspectionDocumentAssignments,
   getItemInspectionPolicies,
-  itemInspectionDocumentAssignmentValidator,
-  itemInspectionPolicyValidator,
   upsertItemInspectionDocumentAssignment,
   upsertItemInspectionPolicy
-} from "~/modules/quality";
+} from "~/modules/quality/quality.service";
 import type { ItemInspectionDocumentAssignment } from "~/modules/quality/types";
 import ItemQualityView from "~/modules/quality/ui/Item/ItemQualityView";
 import InspectionPolicyForm from "~/modules/quality/ui/SamplingPlan/InspectionPolicyForm";
-import { getCompanySettings } from "~/modules/settings";
+import { getCompanySettings } from "~/modules/settings/settings.service";
 import { path } from "~/utils/path";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {

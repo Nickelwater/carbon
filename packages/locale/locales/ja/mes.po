@@ -51,6 +51,10 @@ msgstr "{0} アクティブ"
 msgid "{0} ago"
 msgstr "{0}前"
 
+#. placeholder {0}: batchFacts.customers.length
+msgid "{0} customers"
+msgstr ""
+
 #. placeholder {0}: qty.targetCycleCount
 msgid "{0} cycles"
 msgstr ""
@@ -63,9 +67,19 @@ msgstr "{0}にはロット番号がありません。Carbonでバッチまたは
 msgid "{0} In-Process run(s) open"
 msgstr ""
 
+#. placeholder {0}: batchFacts.items.length
+msgid "{0} items"
+msgstr ""
+
+#. placeholder {0}: (batch.operations ?? []).length
+msgid "{0} jobs"
+msgstr ""
+
 #. placeholder {0}: issuedLines.length
+#. placeholder {0}: operation.quantityComplete
 #. placeholder {0}: serialIndex + 1
 #. placeholder {1}: operation.operationQuantity
+#. placeholder {1}: operation.targetQuantity
 #. placeholder {1}: trackedLines.length
 msgid "{0} of {1}"
 msgstr "{0} / {1}"
@@ -97,6 +111,11 @@ msgstr "{0} 登録済"
 msgid "{0} running"
 msgstr "{0} 実行中"
 
+#. placeholder {0}: operation.jobReadableId
+#. placeholder {1}: batch.readableId
+msgid "{0} runs in batch {1}"
+msgstr ""
+
 #. placeholder {0}: item.quantityScrapped
 msgid "{0} Scrapped"
 msgstr "{0} スクラップ"
@@ -105,9 +124,6 @@ msgid "{completed} of {quantity}"
 msgstr "{completed} / {quantity}"
 
 msgid "{completedCycleCount} of {targetCycleCount} cycles"
-msgstr ""
-
-msgid "{completedParts} of {targetParts}"
 msgstr ""
 
 msgid "{completedParts} of {targetParts} parts ({partsPerCycle} per cycle)"
@@ -119,10 +135,11 @@ msgstr "{completions}個の合格ユニットが完了します。"
 msgid "{fails} sampled failure(s) are recorded and will NOT be completed — resolve them from the actions menu."
 msgstr "{fails}件のサンプル不良が記録されており、完了されません — アクションメニューから対応してください。"
 
-msgid "{partsPerCycle} parts per cycle · {targetCycleCount} cycles required for {requiredParts} parts"
-msgstr ""
 msgid "{maxSizeMB}MB limit"
 msgstr "{maxSizeMB}MB の制限"
+
+msgid "{partsPerCycle} parts per cycle · {targetCycleCount} cycles required for {requiredParts} parts"
+msgstr ""
 
 #. placeholder {0}: step.perMember.length
 msgid "{recorded}/{0} jobs"
@@ -131,11 +148,12 @@ msgstr "{recorded}/{0}件の製造指図"
 msgid "+{overflow} more"
 msgstr "+{overflow} その他"
 
-msgid "3D Model"
-msgstr ""
 #. placeholder {0}: formatDate(moveDate, { dateStyle: "long" }, locale)
 msgid "🚨 Heads up: on {0} your account will be moved to erp.try.carbon.ms"
 msgstr "🚨 お知らせ：{0}にアカウントが erp.try.carbon.ms に移行されます"
+
+msgid "3D Model"
+msgstr ""
 
 msgid "A previous completion did not finish. Retrying resumes the remaining steps — quantities are not double-counted."
 msgstr "前回の完了は終了しませんでした。再試行により残りのステップが再開されます。数量は二重計算されません。"
@@ -200,6 +218,7 @@ msgstr "予備品を追加"
 
 msgid "Add tools on the part method Bill of Process → Tools tab, then refresh the job method if needed."
 msgstr ""
+
 msgid "Added"
 msgstr "追加完了"
 
@@ -273,13 +292,14 @@ msgstr "担当者"
 msgid "Authentication Error"
 msgstr "認証エラー"
 
-msgid "Auto-issued"
-msgstr ""
 msgid "Authenticator app"
 msgstr "認証アプリ"
 
 msgid "Authenticator QR code"
 msgstr "認証アプリの QR コード"
+
+msgid "Auto-issued"
+msgstr ""
 
 msgid "available"
 msgstr "利用可能"
@@ -312,6 +332,9 @@ msgstr "背景"
 msgid "Batch"
 msgstr "バッチ"
 
+msgid "Batch Details"
+msgstr ""
+
 msgid "Batch is not available"
 msgstr "バッチは利用可能ではありません"
 
@@ -322,8 +345,14 @@ msgstr "バッチ番号 {0}"
 msgid "Batch number is required"
 msgstr "バッチ番号は必須です"
 
+msgid "Batch quantity"
+msgstr ""
+
 msgid "batch total"
 msgstr "バッチ合計"
+
+msgid "Behind target by {daysBehindTarget} day(s)"
+msgstr ""
 
 #. placeholder {0}: step.minValue
 #. placeholder {1}: step.maxValue
@@ -470,6 +499,9 @@ msgstr "{0}を完了しますか?"
 msgid "Complete All"
 msgstr "すべて完了"
 
+msgid "Complete batch"
+msgstr ""
+
 msgid "Complete Batch"
 msgstr "バッチを完了"
 
@@ -478,6 +510,9 @@ msgstr "合格を完了する"
 
 msgid "Completed"
 msgstr "完了済み"
+
+msgid "Completing"
+msgstr ""
 
 msgid "Connecting"
 msgstr "接続中"
@@ -630,7 +665,6 @@ msgstr "期日"
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString( operation.jobDueDate ) )
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString( operation.jobDueDate ) )
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString(operation.jobDueDate) )
-#. placeholder {0}: formatRelativeTime( convertDateStringToIsoString(item.dueDate) )
 msgid "Due {0}"
 msgstr "期限 {0}"
 
@@ -840,6 +874,7 @@ msgstr "説明を非表示"
 
 msgid "hours"
 msgstr ""
+
 msgid "How Carbon looks in this browser."
 msgstr "このブラウザでのCarbonの表示方法。"
 
@@ -880,13 +915,14 @@ msgstr "開いているメニュー内"
 msgid "In Progress"
 msgstr "進行中"
 
-msgid "In-Process Inspections"
-msgstr ""
 msgid "In-app notifications are always delivered. Choose which topics also reach you by email or Slack."
 msgstr "アプリ内通知は常に配信されます。メールと Slack でも受け取るトピックを選択してください。"
 
 msgid "In-app notifications are always delivered. Choose which topics also reach you by email."
 msgstr "アプリ内通知は常に配信されます。メールでも受け取るトピックを選択してください。"
+
+msgid "In-Process Inspections"
+msgstr ""
 
 msgid "Inspect Item"
 msgstr "アイテムを検査"
@@ -1035,6 +1071,9 @@ msgstr "ローカル"
 
 msgid "Location"
 msgstr "ロケーション"
+
+msgid "Log completed"
+msgstr ""
 
 msgid "Log Completed"
 msgstr "完了を記録"
@@ -1385,6 +1424,9 @@ msgstr "未対応"
 msgid "Open a display on the screen mounted at the work center and leave it running. Each board refreshes on its own."
 msgstr "作業区に設置されたスクリーン上にディスプレイを表示して、実行し続けてください。各ボードは自動的に更新されます。"
 
+msgid "Open a job in this batch"
+msgstr ""
+
 msgid "Open an NCR for MRB disposition"
 msgstr "MRB処置のためにNCRを開く"
 
@@ -1401,6 +1443,7 @@ msgstr "サブアセンブリ {0} を開く: {1}"
 
 msgid "Operation"
 msgstr ""
+
 #. placeholder {0}: formatDate( operation.operationDueDate )
 #. placeholder {0}: formatDate( operation.operationDueDate )
 msgid "Operation needed by {0}"
@@ -1503,6 +1546,9 @@ msgstr "追跡品目をピック"
 msgid "Picked"
 msgstr "ピック済み"
 
+msgid "Picked as"
+msgstr ""
+
 msgid "Picked quantity"
 msgstr "ピック数量"
 
@@ -1559,6 +1605,9 @@ msgstr "前のステップ"
 
 msgid "Print"
 msgstr "印刷"
+
+msgid "Print batch list"
+msgstr ""
 
 msgid "Printer Settings"
 msgstr "プリンター設定"
@@ -1648,6 +1697,9 @@ msgstr "却下"
 
 msgid "Reject Lot"
 msgstr "ロットを却下"
+
+msgid "Released"
+msgstr ""
 
 msgid "Remove"
 msgstr "除去"
@@ -1973,6 +2025,10 @@ msgstr "使用予備品"
 msgid "Start"
 msgstr "開始"
 
+#. placeholder {0}: workTypeLabels[ eventType.toLowerCase() as keyof typeof workTypeLabels ].toLowerCase()
+msgid "Start {0}"
+msgstr ""
+
 msgid "Start or pause the operation"
 msgstr "工程を開始 / 一時停止"
 
@@ -2049,10 +2105,11 @@ msgstr "システム"
 msgid "Tag"
 msgstr "タグ"
 
-msgid "The completed cycles for this operation are less than the required {targetCycleCount} cycles."
-msgstr ""
 msgid "The accent color used across Carbon."
 msgstr "Carbon全体で使用されるアクセントカラー。"
+
+msgid "The completed cycles for this operation are less than the required {targetCycleCount} cycles."
+msgstr ""
 
 msgid "The completed quantity for this operation is less than the required quantity of {targetQuantity}."
 msgstr "この工程の完了数量が必要数量 {targetQuantity} を下回っています。"
@@ -2137,8 +2194,8 @@ msgstr "今日"
 msgid "Toggle labor"
 msgstr "労務を切り替える"
 
-msgid "Toggle machine"
-msgstr "機械を切り替える"
+msgid "Toggle run"
+msgstr ""
 
 msgid "Toggle setup"
 msgstr "段取りを切り替える"
@@ -2256,6 +2313,9 @@ msgstr "更新"
 msgid "Updated {0}"
 msgstr "{0} に更新"
 
+msgid "Updated avatar"
+msgstr ""
+
 msgid "Updated successfully"
 msgstr "正常に更新されました"
 
@@ -2305,6 +2365,9 @@ msgstr "アカウントにサインインするためのマジックリンクを
 
 msgid "What is {translatedTerm}?"
 msgstr "{translatedTerm}とは何ですか?"
+
+msgid "Whole batch"
+msgstr ""
 
 msgid "WIP"
 msgstr "仕掛品"

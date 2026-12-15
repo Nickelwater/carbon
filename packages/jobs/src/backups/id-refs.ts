@@ -33,7 +33,7 @@ type IdRefColumns = {
  * FK (a generic `sourceDocumentId`, an `...Ids` array) MUST add it here in the
  * same commit. Nothing infers it: without an FK the column reads as plain text.
  */
-export const ID_REF_COLUMNS: Partial<Record<string, readonly string[]>> = {
+const ID_REF_COLUMNS_CHECKED = {
   accountingSyncOperation: ["entityId"],
   approvalRequest: ["documentId"],
   approvalRule: ["approverGroupIds"],
@@ -62,7 +62,6 @@ export const ID_REF_COLUMNS: Partial<Record<string, readonly string[]>> = {
   ],
   externalIntegrationMapping: ["entityId"],
   externalLink: ["documentId"],
-  inspection: ["sourceDocumentId", "sourceDocumentLineId"],
   intercompanyEliminationLine: ["accountId", "itemId", "journalLineId"],
   intercompanyTransaction: ["documentId"],
   inventoryCountLine: [
@@ -114,3 +113,11 @@ export const ID_REF_COLUMNS: Partial<Record<string, readonly string[]>> = {
   workCenterLoad: ["jobOperationId"],
   workflowRun: ["causedByRunId", "rootRunId", "triggerRecordId"]
 } satisfies IdRefColumns;
+
+export const ID_REF_COLUMNS: Partial<Record<string, readonly string[]>> = {
+  ...ID_REF_COLUMNS_CHECKED,
+  // The fork inspection row still stores these until the upstream inspection
+  // model is adopted. The generated row type does not list them yet, so they
+  // stay outside the `satisfies` check and keep being rewritten on restore.
+  inspection: ["sourceDocumentId", "sourceDocumentLineId"]
+};

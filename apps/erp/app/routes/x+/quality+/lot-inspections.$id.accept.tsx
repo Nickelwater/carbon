@@ -4,7 +4,8 @@ import { flash } from "@carbon/auth/session.server";
 import type { ActionFunctionArgs } from "react-router";
 import { redirect } from "react-router";
 import invariant from "tiny-invariant";
-import { dispositionInspection } from "~/modules/quality/quality.server";
+import { dispositionInspection } from "~/modules/quality/quality.service";
+import { getDatabaseClient } from "~/services/database.server";
 import { getParams, path } from "~/utils/path";
 
 export async function action({ request, params }: ActionFunctionArgs) {
@@ -16,7 +17,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
   const { id } = params;
   invariant(id, "id is required");
 
-  const result = await dispositionInspection({
+  const result = await dispositionInspection(getDatabaseClient(), {
     id,
     decision: "Accept",
     companyId,

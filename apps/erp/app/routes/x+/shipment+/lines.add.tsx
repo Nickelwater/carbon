@@ -5,7 +5,7 @@ import { flash } from "@carbon/auth/session.server";
 import { FunctionRegion } from "@supabase/supabase-js";
 import type { ActionFunctionArgs } from "react-router";
 import { redirect } from "react-router";
-import { getShipment } from "~/modules/inventory";
+import { getShipment } from "~/modules/inventory/inventory.service";
 import { path } from "~/utils/path";
 
 function parseSalesOrderLineIds(formData: FormData): string[] {

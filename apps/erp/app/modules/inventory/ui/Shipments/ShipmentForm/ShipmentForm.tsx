@@ -18,10 +18,12 @@ import {
   ShippingMethod
 } from "~/components/Form";
 import { usePermissions } from "~/hooks";
+import type { shipmentStatusType } from "~/modules/inventory/inventory.models";
+// From the models file, not the module barrel: the barrel re-exports this
+// form, and the cycle left `ShipmentForm` read before it was defined in dev.
 import {
   shipmentSourceDocumentType,
-  shipmentValidator,
-  type shipmentStatusType
+  shipmentValidator
 } from "~/modules/inventory/inventory.models";
 import type {
   ShipmentLine,

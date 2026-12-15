@@ -15,7 +15,7 @@ import {
   procedureStepType,
   standardFactorType,
   toTiptapDoc
-} from "../shared";
+} from "../shared/shared.models";
 import type {
   ItemOrderStatus,
   JobOrderStatusCategory,
@@ -26,15 +26,7 @@ import type {
 // Kept local (same values as quality/samplingStandards) so the MCP validator
 // loader can evaluate this module without pulling the quality graph.
 const samplingPlanTypes = ["All", "First", "Percentage", "AQL"] as const;
-const inspectionLevels = [
-  "I",
-  "II",
-  "III",
-  "S1",
-  "S2",
-  "S3",
-  "S4"
-] as const;
+const inspectionLevels = ["I", "II", "III", "S1", "S2", "S3", "S4"] as const;
 const inspectionSeverities = ["Normal", "Tightened", "Reduced"] as const;
 
 export const KPIs = [
@@ -122,6 +114,18 @@ export function isJobEditableFromPlanning(
 
 // The one definition lives in @carbon/utils, shared with the OEE sync.
 export { isJobLocked, JOB_LOCKED_STATUSES } from "@carbon/utils";
+
+export const JOB_LOCKED_MESSAGE =
+  "Cannot modify a locked job. Reopen it first.";
+
+/** The statuses a job can be cancelled from. */
+export const CANCELLABLE_JOB_STATUSES = [
+  "Draft",
+  "Planned",
+  "Ready",
+  "In Progress",
+  "Paused"
+] as const;
 
 export const DATE_COLUMN_SENTINELS = [
   "unscheduled",
@@ -383,6 +387,24 @@ export function makeToAssetItemError(job: {
     return "Make to Asset needs a serialized item or a quantity of one";
   }
   return null;
+}
+
+/** Why a Make to Asset job cannot be released, or null: the item rule, then
+ *  a sales order line (a sale, not a capitalisation). */
+export function makeToAssetReleaseError(job: {
+  fixedAssetClassId?: string | null;
+  fixedAssetId?: string | null;
+  salesOrderLineId?: string | null;
+  itemTrackingType?: string | null;
+  quantity?: number | null;
+}): string | null {
+  if (!job.fixedAssetClassId && !job.fixedAssetId) return null;
+  return (
+    makeToAssetItemError(job) ??
+    (job.salesOrderLineId
+      ? "A job linked to a sales order line cannot complete to a fixed asset"
+      : null)
+  );
 }
 
 export const leftoverAction = ["ship", "receive", "split", "discard"] as const;

@@ -8,14 +8,14 @@ import {
   getInspectionPlan,
   getInspectionTrackedEntities,
   getIssueTypesList
-} from "~/modules/quality";
+} from "~/modules/quality/quality.service";
 import type {
   InboundInspectionRow,
   InboundInspectionSample,
   InspectionTrackedEntity,
   IssueTypeListItem
 } from "~/modules/quality/types";
-import { getCompanySettings } from "~/modules/settings";
+import { getCompanySettings } from "~/modules/settings/settings.service";
 
 export async function loadInspectionLotDetail(
   client: SupabaseClient<Database>,

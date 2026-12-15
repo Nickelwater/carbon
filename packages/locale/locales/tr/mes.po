@@ -51,6 +51,10 @@ msgstr "{0} Aktif"
 msgid "{0} ago"
 msgstr "{0} önce"
 
+#. placeholder {0}: batchFacts.customers.length
+msgid "{0} customers"
+msgstr ""
+
 #. placeholder {0}: qty.targetCycleCount
 msgid "{0} cycles"
 msgstr ""
@@ -63,9 +67,19 @@ msgstr "{0} Lot numarasına sahip değil. Bunu Carbon'da Partide veya İş emrin
 msgid "{0} In-Process run(s) open"
 msgstr ""
 
+#. placeholder {0}: batchFacts.items.length
+msgid "{0} items"
+msgstr ""
+
+#. placeholder {0}: (batch.operations ?? []).length
+msgid "{0} jobs"
+msgstr ""
+
 #. placeholder {0}: issuedLines.length
+#. placeholder {0}: operation.quantityComplete
 #. placeholder {0}: serialIndex + 1
 #. placeholder {1}: operation.operationQuantity
+#. placeholder {1}: operation.targetQuantity
 #. placeholder {1}: trackedLines.length
 msgid "{0} of {1}"
 msgstr "{0} adet {1}"
@@ -97,6 +111,11 @@ msgstr "{0} kaydedildi"
 msgid "{0} running"
 msgstr "{0} çalışıyor"
 
+#. placeholder {0}: operation.jobReadableId
+#. placeholder {1}: batch.readableId
+msgid "{0} runs in batch {1}"
+msgstr ""
+
 #. placeholder {0}: item.quantityScrapped
 msgid "{0} Scrapped"
 msgstr "{0} Hurdaya Çıkarılmış"
@@ -105,9 +124,6 @@ msgid "{completed} of {quantity}"
 msgstr "{completed} / {quantity}"
 
 msgid "{completedCycleCount} of {targetCycleCount} cycles"
-msgstr ""
-
-msgid "{completedParts} of {targetParts}"
 msgstr ""
 
 msgid "{completedParts} of {targetParts} parts ({partsPerCycle} per cycle)"
@@ -119,10 +135,11 @@ msgstr "{completions} geçti birim(ler) tamamlanacak."
 msgid "{fails} sampled failure(s) are recorded and will NOT be completed — resolve them from the actions menu."
 msgstr "{fails} örnek hata(ları) kaydedildi ve tamamlanmayacak — bunları işlemler menüsünden çözün."
 
-msgid "{partsPerCycle} parts per cycle · {targetCycleCount} cycles required for {requiredParts} parts"
-msgstr ""
 msgid "{maxSizeMB}MB limit"
 msgstr "{maxSizeMB}MB sınırı"
+
+msgid "{partsPerCycle} parts per cycle · {targetCycleCount} cycles required for {requiredParts} parts"
+msgstr ""
 
 #. placeholder {0}: step.perMember.length
 msgid "{recorded}/{0} jobs"
@@ -131,11 +148,12 @@ msgstr "{recorded}/{0} iş emirleri"
 msgid "+{overflow} more"
 msgstr "+{overflow} daha fazla"
 
-msgid "3D Model"
-msgstr ""
 #. placeholder {0}: formatDate(moveDate, { dateStyle: "long" }, locale)
 msgid "🚨 Heads up: on {0} your account will be moved to erp.try.carbon.ms"
 msgstr "🚨 Dikkat: {0} tarihinde hesabınız erp.try.carbon.ms adresine taşınacak"
+
+msgid "3D Model"
+msgstr ""
 
 msgid "A previous completion did not finish. Retrying resumes the remaining steps — quantities are not double-counted."
 msgstr "Önceki bir tamamlanma işlemi bitmedi. Yeniden deneme kalan adımları devam ettirir — miktarlar çifte sayılmaz."
@@ -200,6 +218,7 @@ msgstr "Yedek Parça Ekle"
 
 msgid "Add tools on the part method Bill of Process → Tools tab, then refresh the job method if needed."
 msgstr ""
+
 msgid "Added"
 msgstr "Eklendi"
 
@@ -273,13 +292,14 @@ msgstr "Atanan"
 msgid "Authentication Error"
 msgstr "Kimlik Doğrulama Hatası"
 
-msgid "Auto-issued"
-msgstr ""
 msgid "Authenticator app"
 msgstr "Doğrulayıcı uygulaması"
 
 msgid "Authenticator QR code"
 msgstr "Doğrulayıcı QR kodu"
+
+msgid "Auto-issued"
+msgstr ""
 
 msgid "available"
 msgstr "kullanılabilir"
@@ -312,6 +332,9 @@ msgstr "Arka plan"
 msgid "Batch"
 msgstr "Parti"
 
+msgid "Batch Details"
+msgstr ""
+
 msgid "Batch is not available"
 msgstr "Parti kullanılabilir değil"
 
@@ -322,8 +345,14 @@ msgstr "Lot Numarası {0}"
 msgid "Batch number is required"
 msgstr "Lot numarası zorunludur"
 
+msgid "Batch quantity"
+msgstr ""
+
 msgid "batch total"
 msgstr "parti toplamı"
+
+msgid "Behind target by {daysBehindTarget} day(s)"
+msgstr ""
 
 #. placeholder {0}: step.minValue
 #. placeholder {1}: step.maxValue
@@ -470,6 +499,9 @@ msgstr "Tamamla {0}?"
 msgid "Complete All"
 msgstr "Tümünü Tamamla"
 
+msgid "Complete batch"
+msgstr ""
+
 msgid "Complete Batch"
 msgstr "Partiyi Tamamla"
 
@@ -478,6 +510,9 @@ msgstr "Tamamlanan geçti"
 
 msgid "Completed"
 msgstr "Tamamlandı"
+
+msgid "Completing"
+msgstr ""
 
 msgid "Connecting"
 msgstr "Bağlanıyor"
@@ -630,7 +665,6 @@ msgstr "Vade"
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString( operation.jobDueDate ) )
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString( operation.jobDueDate ) )
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString(operation.jobDueDate) )
-#. placeholder {0}: formatRelativeTime( convertDateStringToIsoString(item.dueDate) )
 msgid "Due {0}"
 msgstr "Süresi dolacak {0}"
 
@@ -840,6 +874,7 @@ msgstr "Açıklamayı gizle"
 
 msgid "hours"
 msgstr ""
+
 msgid "How Carbon looks in this browser."
 msgstr "Bu tarayıcıda Carbon'un görünüşü."
 
@@ -880,13 +915,14 @@ msgstr "Açık bir menüde"
 msgid "In Progress"
 msgstr "Devam Ediyor"
 
-msgid "In-Process Inspections"
-msgstr ""
 msgid "In-app notifications are always delivered. Choose which topics also reach you by email or Slack."
 msgstr "Uygulama içi bildirimler her zaman teslim edilir. Hangi konuların size e-posta veya Slack aracılığıyla ulaşacağını seçin."
 
 msgid "In-app notifications are always delivered. Choose which topics also reach you by email."
 msgstr "Uygulama içi bildirimler her zaman teslim edilir. Hangi konuların size e-posta aracılığıyla ulaşacağını seçin."
+
+msgid "In-Process Inspections"
+msgstr ""
 
 msgid "Inspect Item"
 msgstr "Ürünü İncele"
@@ -1035,6 +1071,9 @@ msgstr "Yerel"
 
 msgid "Location"
 msgstr "Konum"
+
+msgid "Log completed"
+msgstr ""
 
 msgid "Log Completed"
 msgstr "Tamamlandı Olarak Kaydet"
@@ -1385,6 +1424,9 @@ msgstr "Açık"
 msgid "Open a display on the screen mounted at the work center and leave it running. Each board refreshes on its own."
 msgstr "İş merkezine yerleştirilmiş ekranda bir ekran açın ve çalışır durumda bırakın. Her pano kendi kendine yenilenir."
 
+msgid "Open a job in this batch"
+msgstr ""
+
 msgid "Open an NCR for MRB disposition"
 msgstr "MRB kararı için NCR aç"
 
@@ -1401,6 +1443,7 @@ msgstr "Alt derlemeyi aç {0}: {1}"
 
 msgid "Operation"
 msgstr ""
+
 #. placeholder {0}: formatDate( operation.operationDueDate )
 #. placeholder {0}: formatDate( operation.operationDueDate )
 msgid "Operation needed by {0}"
@@ -1503,6 +1546,9 @@ msgstr "Takip edilen öğeyi seç"
 msgid "Picked"
 msgstr "Alındı"
 
+msgid "Picked as"
+msgstr ""
+
 msgid "Picked quantity"
 msgstr "Alınan miktar"
 
@@ -1559,6 +1605,9 @@ msgstr "Önceki adım"
 
 msgid "Print"
 msgstr "Yazdır"
+
+msgid "Print batch list"
+msgstr ""
 
 msgid "Printer Settings"
 msgstr "Yazıcı Ayarları"
@@ -1648,6 +1697,9 @@ msgstr "Reddet"
 
 msgid "Reject Lot"
 msgstr "Lotu Reddet"
+
+msgid "Released"
+msgstr ""
 
 msgid "Remove"
 msgstr "Kaldır"
@@ -1973,6 +2025,10 @@ msgstr "Kullanılan Yedek Parçalar"
 msgid "Start"
 msgstr "Başlat"
 
+#. placeholder {0}: workTypeLabels[ eventType.toLowerCase() as keyof typeof workTypeLabels ].toLowerCase()
+msgid "Start {0}"
+msgstr ""
+
 msgid "Start or pause the operation"
 msgstr "Operasyonu başlat veya duraklat"
 
@@ -2049,10 +2105,11 @@ msgstr "Sistem"
 msgid "Tag"
 msgstr "Etiket"
 
-msgid "The completed cycles for this operation are less than the required {targetCycleCount} cycles."
-msgstr ""
 msgid "The accent color used across Carbon."
 msgstr "Carbon'da kullanılan vurgu rengi."
+
+msgid "The completed cycles for this operation are less than the required {targetCycleCount} cycles."
+msgstr ""
 
 msgid "The completed quantity for this operation is less than the required quantity of {targetQuantity}."
 msgstr "Bu işlem için tamamlanan miktar, gerekli miktar olan {targetQuantity}'dan azdır."
@@ -2137,8 +2194,8 @@ msgstr "Bugün"
 msgid "Toggle labor"
 msgstr "İşçiliği Aç/Kapat"
 
-msgid "Toggle machine"
-msgstr "Makineyi Aç/Kapat"
+msgid "Toggle run"
+msgstr ""
 
 msgid "Toggle setup"
 msgstr "Hazırlığı Aç/Kapat"
@@ -2256,6 +2313,9 @@ msgstr "Güncelle"
 msgid "Updated {0}"
 msgstr "{0} tarihinde güncellendi"
 
+msgid "Updated avatar"
+msgstr ""
+
 msgid "Updated successfully"
 msgstr "Başarıyla güncellendi"
 
@@ -2305,6 +2365,9 @@ msgstr "Hesabınıza giriş yapmak için size bir sihirli bağlantı gönderdik.
 
 msgid "What is {translatedTerm}?"
 msgstr "{translatedTerm} nedir?"
+
+msgid "Whole batch"
+msgstr ""
 
 msgid "WIP"
 msgstr "Yarı Mamul"

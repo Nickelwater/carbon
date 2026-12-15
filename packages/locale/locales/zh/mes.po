@@ -51,6 +51,10 @@ msgstr "{0} 启用"
 msgid "{0} ago"
 msgstr "{0} 前"
 
+#. placeholder {0}: batchFacts.customers.length
+msgid "{0} customers"
+msgstr ""
+
 #. placeholder {0}: qty.targetCycleCount
 msgid "{0} cycles"
 msgstr ""
@@ -63,9 +67,19 @@ msgstr "{0}没有批次号。在Carbon中的生产批次或工单上设置，然
 msgid "{0} In-Process run(s) open"
 msgstr ""
 
+#. placeholder {0}: batchFacts.items.length
+msgid "{0} items"
+msgstr ""
+
+#. placeholder {0}: (batch.operations ?? []).length
+msgid "{0} jobs"
+msgstr ""
+
 #. placeholder {0}: issuedLines.length
+#. placeholder {0}: operation.quantityComplete
 #. placeholder {0}: serialIndex + 1
 #. placeholder {1}: operation.operationQuantity
+#. placeholder {1}: operation.targetQuantity
 #. placeholder {1}: trackedLines.length
 msgid "{0} of {1}"
 msgstr "{0} / {1}"
@@ -97,6 +111,11 @@ msgstr "{0} 已登记"
 msgid "{0} running"
 msgstr "运行中 {0} 个"
 
+#. placeholder {0}: operation.jobReadableId
+#. placeholder {1}: batch.readableId
+msgid "{0} runs in batch {1}"
+msgstr ""
+
 #. placeholder {0}: item.quantityScrapped
 msgid "{0} Scrapped"
 msgstr "{0} 已报废"
@@ -105,9 +124,6 @@ msgid "{completed} of {quantity}"
 msgstr "{completed} 的 {quantity}"
 
 msgid "{completedCycleCount} of {targetCycleCount} cycles"
-msgstr ""
-
-msgid "{completedParts} of {targetParts}"
 msgstr ""
 
 msgid "{completedParts} of {targetParts} parts ({partsPerCycle} per cycle)"
@@ -119,10 +135,11 @@ msgstr "{completions} 个已通过的件将被完成。"
 msgid "{fails} sampled failure(s) are recorded and will NOT be completed — resolve them from the actions menu."
 msgstr "{fails} 个抽样不合格已被记录，将不会被完成 — 从操作菜单解决它们。"
 
-msgid "{partsPerCycle} parts per cycle · {targetCycleCount} cycles required for {requiredParts} parts"
-msgstr ""
 msgid "{maxSizeMB}MB limit"
 msgstr "{maxSizeMB}MB 限制"
+
+msgid "{partsPerCycle} parts per cycle · {targetCycleCount} cycles required for {requiredParts} parts"
+msgstr ""
 
 #. placeholder {0}: step.perMember.length
 msgid "{recorded}/{0} jobs"
@@ -131,11 +148,12 @@ msgstr "{recorded}/{0} 个工单"
 msgid "+{overflow} more"
 msgstr "还有 +{overflow} 个"
 
-msgid "3D Model"
-msgstr ""
 #. placeholder {0}: formatDate(moveDate, { dateStyle: "long" }, locale)
 msgid "🚨 Heads up: on {0} your account will be moved to erp.try.carbon.ms"
 msgstr "🚨 提醒：您的账户将于 {0} 迁移至 erp.try.carbon.ms"
+
+msgid "3D Model"
+msgstr ""
 
 msgid "A previous completion did not finish. Retrying resumes the remaining steps — quantities are not double-counted."
 msgstr "之前的完成未完成。重试会恢复剩余步骤 — 数量不会重复计数。"
@@ -200,6 +218,7 @@ msgstr "添加备件"
 
 msgid "Add tools on the part method Bill of Process → Tools tab, then refresh the job method if needed."
 msgstr ""
+
 msgid "Added"
 msgstr "已添加"
 
@@ -273,13 +292,14 @@ msgstr "经办人"
 msgid "Authentication Error"
 msgstr "认证错误"
 
-msgid "Auto-issued"
-msgstr ""
 msgid "Authenticator app"
 msgstr "身份验证应用"
 
 msgid "Authenticator QR code"
 msgstr "身份验证 QR 码"
+
+msgid "Auto-issued"
+msgstr ""
 
 msgid "available"
 msgstr "可用"
@@ -312,6 +332,9 @@ msgstr "背景"
 msgid "Batch"
 msgstr "批次"
 
+msgid "Batch Details"
+msgstr ""
+
 msgid "Batch is not available"
 msgstr "批次不可用"
 
@@ -322,8 +345,14 @@ msgstr "批次号 {0}"
 msgid "Batch number is required"
 msgstr "批次号为必填项"
 
+msgid "Batch quantity"
+msgstr ""
+
 msgid "batch total"
 msgstr "生产批次总计"
+
+msgid "Behind target by {daysBehindTarget} day(s)"
+msgstr ""
 
 #. placeholder {0}: step.minValue
 #. placeholder {1}: step.maxValue
@@ -470,6 +499,9 @@ msgstr "完成 {0}?"
 msgid "Complete All"
 msgstr "全部完成"
 
+msgid "Complete batch"
+msgstr ""
+
 msgid "Complete Batch"
 msgstr "完成批次"
 
@@ -478,6 +510,9 @@ msgstr "完成已通过"
 
 msgid "Completed"
 msgstr "已完成"
+
+msgid "Completing"
+msgstr ""
 
 msgid "Connecting"
 msgstr "连接中"
@@ -630,7 +665,6 @@ msgstr "应交期"
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString( operation.jobDueDate ) )
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString( operation.jobDueDate ) )
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString(operation.jobDueDate) )
-#. placeholder {0}: formatRelativeTime( convertDateStringToIsoString(item.dueDate) )
 msgid "Due {0}"
 msgstr "截止 {0}"
 
@@ -840,6 +874,7 @@ msgstr "隐藏描述"
 
 msgid "hours"
 msgstr ""
+
 msgid "How Carbon looks in this browser."
 msgstr "Carbon 在此浏览器中的外观。"
 
@@ -880,13 +915,14 @@ msgstr "在打开的菜单中"
 msgid "In Progress"
 msgstr "进行中"
 
-msgid "In-Process Inspections"
-msgstr ""
 msgid "In-app notifications are always delivered. Choose which topics also reach you by email or Slack."
 msgstr "应用内通知始终会发送。选择哪些主题还会通过电子邮件或 Slack 发送给您。"
 
 msgid "In-app notifications are always delivered. Choose which topics also reach you by email."
 msgstr "应用内通知始终会发送。选择哪些主题还会通过电子邮件发送给您。"
+
+msgid "In-Process Inspections"
+msgstr ""
 
 msgid "Inspect Item"
 msgstr "检验物品"
@@ -1035,6 +1071,9 @@ msgstr "本地"
 
 msgid "Location"
 msgstr "位置"
+
+msgid "Log completed"
+msgstr ""
 
 msgid "Log Completed"
 msgstr "记录完成数量"
@@ -1385,6 +1424,9 @@ msgstr "未结"
 msgid "Open a display on the screen mounted at the work center and leave it running. Each board refreshes on its own."
 msgstr "在安装于工作中心的屏幕上打开显示屏并保持其运行。每个看板自动刷新。"
 
+msgid "Open a job in this batch"
+msgstr ""
+
 msgid "Open an NCR for MRB disposition"
 msgstr "为MRB处置打开NCR"
 
@@ -1401,6 +1443,7 @@ msgstr "打开子装配体 {0}: {1}"
 
 msgid "Operation"
 msgstr ""
+
 #. placeholder {0}: formatDate( operation.operationDueDate )
 #. placeholder {0}: formatDate( operation.operationDueDate )
 msgid "Operation needed by {0}"
@@ -1503,6 +1546,9 @@ msgstr "拣货追踪物料"
 msgid "Picked"
 msgstr "已拣货"
 
+msgid "Picked as"
+msgstr ""
+
 msgid "Picked quantity"
 msgstr "已拣货数量"
 
@@ -1559,6 +1605,9 @@ msgstr "上一步骤"
 
 msgid "Print"
 msgstr "打印"
+
+msgid "Print batch list"
+msgstr ""
 
 msgid "Printer Settings"
 msgstr "打印机设置"
@@ -1648,6 +1697,9 @@ msgstr "拒绝"
 
 msgid "Reject Lot"
 msgstr "拒绝批次"
+
+msgid "Released"
+msgstr ""
 
 msgid "Remove"
 msgstr "移除"
@@ -1973,6 +2025,10 @@ msgstr "已使用备件"
 msgid "Start"
 msgstr "开始"
 
+#. placeholder {0}: workTypeLabels[ eventType.toLowerCase() as keyof typeof workTypeLabels ].toLowerCase()
+msgid "Start {0}"
+msgstr ""
+
 msgid "Start or pause the operation"
 msgstr "开始或暂停工序"
 
@@ -2049,10 +2105,11 @@ msgstr "系统"
 msgid "Tag"
 msgstr "标签"
 
-msgid "The completed cycles for this operation are less than the required {targetCycleCount} cycles."
-msgstr ""
 msgid "The accent color used across Carbon."
 msgstr "整个 Carbon 中使用的强调色。"
+
+msgid "The completed cycles for this operation are less than the required {targetCycleCount} cycles."
+msgstr ""
 
 msgid "The completed quantity for this operation is less than the required quantity of {targetQuantity}."
 msgstr "此工序的完成数量小于所需数量 {targetQuantity}。"
@@ -2137,8 +2194,8 @@ msgstr "今天"
 msgid "Toggle labor"
 msgstr "切换人工"
 
-msgid "Toggle machine"
-msgstr "切换机器"
+msgid "Toggle run"
+msgstr ""
 
 msgid "Toggle setup"
 msgstr "切换换型"
@@ -2256,6 +2313,9 @@ msgstr "更新"
 msgid "Updated {0}"
 msgstr "更新于 {0}"
 
+msgid "Updated avatar"
+msgstr ""
+
 msgid "Updated successfully"
 msgstr "更新成功"
 
@@ -2305,6 +2365,9 @@ msgstr "我们已向您发送了登录链接，请查收。"
 
 msgid "What is {translatedTerm}?"
 msgstr "{translatedTerm}是什么?"
+
+msgid "Whole batch"
+msgstr ""
 
 msgid "WIP"
 msgstr "在制品"

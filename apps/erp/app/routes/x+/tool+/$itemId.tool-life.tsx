@@ -5,12 +5,14 @@ import { validationError, validator } from "@carbon/form";
 import type { ActionFunctionArgs } from "react-router";
 import { redirect } from "react-router";
 import {
+  toolLifeAdjustValidator,
+  toolLifePolicyValidator
+} from "~/modules/items/items.models";
+import {
   adjustToolLife,
   getToolLifePolicy,
-  toolLifeAdjustValidator,
-  toolLifePolicyValidator,
   updateToolLifePolicy
-} from "~/modules/items";
+} from "~/modules/items/tool-life.service";
 import { path } from "~/utils/path";
 
 export async function action({ request, params }: ActionFunctionArgs) {

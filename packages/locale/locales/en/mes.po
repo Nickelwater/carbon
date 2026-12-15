@@ -51,6 +51,10 @@ msgstr "{0} Active"
 msgid "{0} ago"
 msgstr "{0} ago"
 
+#. placeholder {0}: batchFacts.customers.length
+msgid "{0} customers"
+msgstr "{0} customers"
+
 #. placeholder {0}: qty.targetCycleCount
 msgid "{0} cycles"
 msgstr "{0} cycles"
@@ -63,9 +67,19 @@ msgstr "{0} has no lot number. Set it on the batch or job in Carbon, then comple
 msgid "{0} In-Process run(s) open"
 msgstr "{0} In-Process run(s) open"
 
+#. placeholder {0}: batchFacts.items.length
+msgid "{0} items"
+msgstr "{0} items"
+
+#. placeholder {0}: (batch.operations ?? []).length
+msgid "{0} jobs"
+msgstr "{0} jobs"
+
 #. placeholder {0}: issuedLines.length
+#. placeholder {0}: operation.quantityComplete
 #. placeholder {0}: serialIndex + 1
 #. placeholder {1}: operation.operationQuantity
+#. placeholder {1}: operation.targetQuantity
 #. placeholder {1}: trackedLines.length
 msgid "{0} of {1}"
 msgstr "{0} of {1}"
@@ -97,6 +111,11 @@ msgstr "{0} registered"
 msgid "{0} running"
 msgstr "{0} running"
 
+#. placeholder {0}: operation.jobReadableId
+#. placeholder {1}: batch.readableId
+msgid "{0} runs in batch {1}"
+msgstr "{0} runs in batch {1}"
+
 #. placeholder {0}: item.quantityScrapped
 msgid "{0} Scrapped"
 msgstr "{0} Scrapped"
@@ -107,9 +126,6 @@ msgstr "{completed} of {quantity}"
 msgid "{completedCycleCount} of {targetCycleCount} cycles"
 msgstr "{completedCycleCount} of {targetCycleCount} cycles"
 
-msgid "{completedParts} of {targetParts}"
-msgstr "{completedParts} of {targetParts}"
-
 msgid "{completedParts} of {targetParts} parts ({partsPerCycle} per cycle)"
 msgstr "{completedParts} of {targetParts} parts ({partsPerCycle} per cycle)"
 
@@ -119,10 +135,11 @@ msgstr "{completions} passed unit(s) will be completed."
 msgid "{fails} sampled failure(s) are recorded and will NOT be completed — resolve them from the actions menu."
 msgstr "{fails} sampled failure(s) are recorded and will NOT be completed — resolve them from the actions menu."
 
-msgid "{partsPerCycle} parts per cycle · {targetCycleCount} cycles required for {requiredParts} parts"
-msgstr "{partsPerCycle} parts per cycle · {targetCycleCount} cycles required for {requiredParts} parts"
 msgid "{maxSizeMB}MB limit"
 msgstr "{maxSizeMB}MB limit"
+
+msgid "{partsPerCycle} parts per cycle · {targetCycleCount} cycles required for {requiredParts} parts"
+msgstr "{partsPerCycle} parts per cycle · {targetCycleCount} cycles required for {requiredParts} parts"
 
 #. placeholder {0}: step.perMember.length
 msgid "{recorded}/{0} jobs"
@@ -131,11 +148,12 @@ msgstr "{recorded}/{0} jobs"
 msgid "+{overflow} more"
 msgstr "+{overflow} more"
 
-msgid "3D Model"
-msgstr "3D Model"
 #. placeholder {0}: formatDate(moveDate, { dateStyle: "long" }, locale)
 msgid "🚨 Heads up: on {0} your account will be moved to erp.try.carbon.ms"
 msgstr "🚨 Heads up: on {0} your account will be moved to erp.try.carbon.ms"
+
+msgid "3D Model"
+msgstr "3D Model"
 
 msgid "A previous completion did not finish. Retrying resumes the remaining steps — quantities are not double-counted."
 msgstr "A previous completion did not finish. Retrying resumes the remaining steps — quantities are not double-counted."
@@ -200,6 +218,7 @@ msgstr "Add Spare Part"
 
 msgid "Add tools on the part method Bill of Process → Tools tab, then refresh the job method if needed."
 msgstr "Add tools on the part method Bill of Process → Tools tab, then refresh the job method if needed."
+
 msgid "Added"
 msgstr "Added"
 
@@ -273,13 +292,14 @@ msgstr "Assignee"
 msgid "Authentication Error"
 msgstr "Authentication Error"
 
-msgid "Auto-issued"
-msgstr "Auto-issued"
 msgid "Authenticator app"
 msgstr "Authenticator app"
 
 msgid "Authenticator QR code"
 msgstr "Authenticator QR code"
+
+msgid "Auto-issued"
+msgstr "Auto-issued"
 
 msgid "available"
 msgstr "available"
@@ -312,6 +332,9 @@ msgstr "Background"
 msgid "Batch"
 msgstr "Batch"
 
+msgid "Batch Details"
+msgstr "Batch Details"
+
 msgid "Batch is not available"
 msgstr "Batch is not available"
 
@@ -322,8 +345,14 @@ msgstr "Batch Number {0}"
 msgid "Batch number is required"
 msgstr "Batch number is required"
 
+msgid "Batch quantity"
+msgstr "Batch quantity"
+
 msgid "batch total"
 msgstr "batch total"
+
+msgid "Behind target by {daysBehindTarget} day(s)"
+msgstr "Behind target by {daysBehindTarget} day(s)"
 
 #. placeholder {0}: step.minValue
 #. placeholder {1}: step.maxValue
@@ -470,6 +499,9 @@ msgstr "Complete {0}?"
 msgid "Complete All"
 msgstr "Complete All"
 
+msgid "Complete batch"
+msgstr "Complete batch"
+
 msgid "Complete Batch"
 msgstr "Complete Batch"
 
@@ -478,6 +510,9 @@ msgstr "Complete passed"
 
 msgid "Completed"
 msgstr "Completed"
+
+msgid "Completing"
+msgstr "Completing"
 
 msgid "Connecting"
 msgstr "Connecting"
@@ -630,7 +665,6 @@ msgstr "Due"
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString( operation.jobDueDate ) )
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString( operation.jobDueDate ) )
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString(operation.jobDueDate) )
-#. placeholder {0}: formatRelativeTime( convertDateStringToIsoString(item.dueDate) )
 msgid "Due {0}"
 msgstr "Due {0}"
 
@@ -840,6 +874,7 @@ msgstr "Hide description"
 
 msgid "hours"
 msgstr "hours"
+
 msgid "How Carbon looks in this browser."
 msgstr "How Carbon looks in this browser."
 
@@ -880,13 +915,14 @@ msgstr "In an open menu"
 msgid "In Progress"
 msgstr "In Progress"
 
-msgid "In-Process Inspections"
-msgstr "In-Process Inspections"
 msgid "In-app notifications are always delivered. Choose which topics also reach you by email or Slack."
 msgstr "In-app notifications are always delivered. Choose which topics also reach you by email or Slack."
 
 msgid "In-app notifications are always delivered. Choose which topics also reach you by email."
 msgstr "In-app notifications are always delivered. Choose which topics also reach you by email."
+
+msgid "In-Process Inspections"
+msgstr "In-Process Inspections"
 
 msgid "Inspect Item"
 msgstr "Inspect Item"
@@ -1035,6 +1071,9 @@ msgstr "Local"
 
 msgid "Location"
 msgstr "Location"
+
+msgid "Log completed"
+msgstr "Log completed"
 
 msgid "Log Completed"
 msgstr "Log Completed"
@@ -1385,6 +1424,9 @@ msgstr "Open"
 msgid "Open a display on the screen mounted at the work center and leave it running. Each board refreshes on its own."
 msgstr "Open a display on the screen mounted at the work center and leave it running. Each board refreshes on its own."
 
+msgid "Open a job in this batch"
+msgstr "Open a job in this batch"
+
 msgid "Open an NCR for MRB disposition"
 msgstr "Open an NCR for MRB disposition"
 
@@ -1401,6 +1443,7 @@ msgstr "Open sub-assembly {0}: {1}"
 
 msgid "Operation"
 msgstr "Operation"
+
 #. placeholder {0}: formatDate( operation.operationDueDate )
 #. placeholder {0}: formatDate( operation.operationDueDate )
 msgid "Operation needed by {0}"
@@ -1503,6 +1546,9 @@ msgstr "Pick tracked item"
 msgid "Picked"
 msgstr "Picked"
 
+msgid "Picked as"
+msgstr "Picked as"
+
 msgid "Picked quantity"
 msgstr "Picked quantity"
 
@@ -1559,6 +1605,9 @@ msgstr "Previous step"
 
 msgid "Print"
 msgstr "Print"
+
+msgid "Print batch list"
+msgstr "Print batch list"
 
 msgid "Printer Settings"
 msgstr "Printer Settings"
@@ -1648,6 +1697,9 @@ msgstr "Reject"
 
 msgid "Reject Lot"
 msgstr "Reject Lot"
+
+msgid "Released"
+msgstr "Released"
 
 msgid "Remove"
 msgstr "Remove"
@@ -1973,6 +2025,10 @@ msgstr "Spare Parts Used"
 msgid "Start"
 msgstr "Start"
 
+#. placeholder {0}: workTypeLabels[ eventType.toLowerCase() as keyof typeof workTypeLabels ].toLowerCase()
+msgid "Start {0}"
+msgstr "Start {0}"
+
 msgid "Start or pause the operation"
 msgstr "Start or pause the operation"
 
@@ -2049,10 +2105,11 @@ msgstr "System"
 msgid "Tag"
 msgstr "Tag"
 
-msgid "The completed cycles for this operation are less than the required {targetCycleCount} cycles."
-msgstr "The completed cycles for this operation are less than the required {targetCycleCount} cycles."
 msgid "The accent color used across Carbon."
 msgstr "The accent color used across Carbon."
+
+msgid "The completed cycles for this operation are less than the required {targetCycleCount} cycles."
+msgstr "The completed cycles for this operation are less than the required {targetCycleCount} cycles."
 
 msgid "The completed quantity for this operation is less than the required quantity of {targetQuantity}."
 msgstr "The completed quantity for this operation is less than the required quantity of {targetQuantity}."
@@ -2137,8 +2194,8 @@ msgstr "Today"
 msgid "Toggle labor"
 msgstr "Toggle labor"
 
-msgid "Toggle machine"
-msgstr "Toggle machine"
+msgid "Toggle run"
+msgstr "Toggle run"
 
 msgid "Toggle setup"
 msgstr "Toggle setup"
@@ -2256,6 +2313,9 @@ msgstr "Update"
 msgid "Updated {0}"
 msgstr "Updated {0}"
 
+msgid "Updated avatar"
+msgstr "Updated avatar"
+
 msgid "Updated successfully"
 msgstr "Updated successfully"
 
@@ -2305,6 +2365,9 @@ msgstr "We've sent you a magic link to sign in to your account."
 
 msgid "What is {translatedTerm}?"
 msgstr "What is {translatedTerm}?"
+
+msgid "Whole batch"
+msgstr "Whole batch"
 
 msgid "WIP"
 msgstr "WIP"

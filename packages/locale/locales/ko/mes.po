@@ -51,6 +51,10 @@ msgstr "{0} 활성"
 msgid "{0} ago"
 msgstr "{0} 전"
 
+#. placeholder {0}: batchFacts.customers.length
+msgid "{0} customers"
+msgstr ""
+
 #. placeholder {0}: qty.targetCycleCount
 msgid "{0} cycles"
 msgstr ""
@@ -63,9 +67,19 @@ msgstr "{0}에 로트 번호가 없습니다. Carbon에서 배치 또는 작업 
 msgid "{0} In-Process run(s) open"
 msgstr ""
 
+#. placeholder {0}: batchFacts.items.length
+msgid "{0} items"
+msgstr ""
+
+#. placeholder {0}: (batch.operations ?? []).length
+msgid "{0} jobs"
+msgstr ""
+
 #. placeholder {0}: issuedLines.length
+#. placeholder {0}: operation.quantityComplete
 #. placeholder {0}: serialIndex + 1
 #. placeholder {1}: operation.operationQuantity
+#. placeholder {1}: operation.targetQuantity
 #. placeholder {1}: trackedLines.length
 msgid "{0} of {1}"
 msgstr "{1} 중 {0}"
@@ -97,6 +111,11 @@ msgstr "{0} 등록됨"
 msgid "{0} running"
 msgstr "{0} 실행 중"
 
+#. placeholder {0}: operation.jobReadableId
+#. placeholder {1}: batch.readableId
+msgid "{0} runs in batch {1}"
+msgstr ""
+
 #. placeholder {0}: item.quantityScrapped
 msgid "{0} Scrapped"
 msgstr "{0} 스크랩됨"
@@ -105,9 +124,6 @@ msgid "{completed} of {quantity}"
 msgstr "{completed} / {quantity}"
 
 msgid "{completedCycleCount} of {targetCycleCount} cycles"
-msgstr ""
-
-msgid "{completedParts} of {targetParts}"
 msgstr ""
 
 msgid "{completedParts} of {targetParts} parts ({partsPerCycle} per cycle)"
@@ -119,10 +135,11 @@ msgstr "{completions}개의 통과 단위가 완료 처리될 예정입니다."
 msgid "{fails} sampled failure(s) are recorded and will NOT be completed — resolve them from the actions menu."
 msgstr "{fails}개의 샘플 불량이 기록되었으며 완료되지 않습니다 — 작업 메뉴에서 해결하세요."
 
-msgid "{partsPerCycle} parts per cycle · {targetCycleCount} cycles required for {requiredParts} parts"
-msgstr ""
 msgid "{maxSizeMB}MB limit"
 msgstr "{maxSizeMB}MB 제한"
+
+msgid "{partsPerCycle} parts per cycle · {targetCycleCount} cycles required for {requiredParts} parts"
+msgstr ""
 
 #. placeholder {0}: step.perMember.length
 msgid "{recorded}/{0} jobs"
@@ -131,11 +148,12 @@ msgstr "{recorded}/{0} 작업 지시"
 msgid "+{overflow} more"
 msgstr "+{overflow} 더 보기"
 
-msgid "3D Model"
-msgstr ""
 #. placeholder {0}: formatDate(moveDate, { dateStyle: "long" }, locale)
 msgid "🚨 Heads up: on {0} your account will be moved to erp.try.carbon.ms"
 msgstr "🚨 안내: {0}에 계정이 erp.try.carbon.ms(으)로 이전됩니다"
+
+msgid "3D Model"
+msgstr ""
 
 msgid "A previous completion did not finish. Retrying resumes the remaining steps — quantities are not double-counted."
 msgstr "이전 완료가 완료되지 않았습니다. 다시 시도하면 남은 단계가 재개되며 — 수량이 중복으로 계산되지 않습니다."
@@ -200,6 +218,7 @@ msgstr "예비 부품 추가"
 
 msgid "Add tools on the part method Bill of Process → Tools tab, then refresh the job method if needed."
 msgstr ""
+
 msgid "Added"
 msgstr "추가됨"
 
@@ -273,13 +292,14 @@ msgstr "담당자"
 msgid "Authentication Error"
 msgstr "인증 오류"
 
-msgid "Auto-issued"
-msgstr ""
 msgid "Authenticator app"
 msgstr "인증 앱"
 
 msgid "Authenticator QR code"
 msgstr "인증 QR 코드"
+
+msgid "Auto-issued"
+msgstr ""
 
 msgid "available"
 msgstr "가용"
@@ -312,6 +332,9 @@ msgstr "배경"
 msgid "Batch"
 msgstr "배치"
 
+msgid "Batch Details"
+msgstr ""
+
 msgid "Batch is not available"
 msgstr "배치는 가용하지 않습니다"
 
@@ -322,8 +345,14 @@ msgstr "배치 번호 {0}"
 msgid "Batch number is required"
 msgstr "배치 번호가 필요합니다"
 
+msgid "Batch quantity"
+msgstr ""
+
 msgid "batch total"
 msgstr "배치 총계"
+
+msgid "Behind target by {daysBehindTarget} day(s)"
+msgstr ""
 
 #. placeholder {0}: step.minValue
 #. placeholder {1}: step.maxValue
@@ -470,6 +499,9 @@ msgstr "{0}를 완료 처리합니까?"
 msgid "Complete All"
 msgstr "모두 완료"
 
+msgid "Complete batch"
+msgstr ""
+
 msgid "Complete Batch"
 msgstr "배치 완료"
 
@@ -478,6 +510,9 @@ msgstr "완료 처리 통과"
 
 msgid "Completed"
 msgstr "완료됨"
+
+msgid "Completing"
+msgstr ""
 
 msgid "Connecting"
 msgstr "연결 중"
@@ -630,7 +665,6 @@ msgstr "기한"
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString( operation.jobDueDate ) )
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString( operation.jobDueDate ) )
 #. placeholder {0}: formatRelativeTime( convertDateStringToIsoString(operation.jobDueDate) )
-#. placeholder {0}: formatRelativeTime( convertDateStringToIsoString(item.dueDate) )
 msgid "Due {0}"
 msgstr "기한 {0}"
 
@@ -840,6 +874,7 @@ msgstr "설명 숨기기"
 
 msgid "hours"
 msgstr ""
+
 msgid "How Carbon looks in this browser."
 msgstr "이 브라우저에서 Carbon이 표시되는 방식입니다."
 
@@ -880,13 +915,14 @@ msgstr "열린 메뉴에서"
 msgid "In Progress"
 msgstr "진행 중"
 
-msgid "In-Process Inspections"
-msgstr ""
 msgid "In-app notifications are always delivered. Choose which topics also reach you by email or Slack."
 msgstr "앱 내 알림은 항상 전달됩니다. 이메일이나 Slack으로도 받을 주제를 선택하세요."
 
 msgid "In-app notifications are always delivered. Choose which topics also reach you by email."
 msgstr "앱 내 알림은 항상 전달됩니다. 이메일로도 받을 주제를 선택하세요."
+
+msgid "In-Process Inspections"
+msgstr ""
 
 msgid "Inspect Item"
 msgstr "항목 검사"
@@ -1035,6 +1071,9 @@ msgstr "로컬"
 
 msgid "Location"
 msgstr "위치"
+
+msgid "Log completed"
+msgstr ""
 
 msgid "Log Completed"
 msgstr "완료 기록"
@@ -1385,6 +1424,9 @@ msgstr "열림"
 msgid "Open a display on the screen mounted at the work center and leave it running. Each board refreshes on its own."
 msgstr "작업장에 설치된 화면에 디스플레이를 열고 계속 실행 상태로 두세요. 각 보드는 자동으로 새로고침됩니다."
 
+msgid "Open a job in this batch"
+msgstr ""
+
 msgid "Open an NCR for MRB disposition"
 msgstr "MRB 처분 결정을 위해 NCR을 여세요"
 
@@ -1401,6 +1443,7 @@ msgstr "하위 조립체 {0} 열기: {1}"
 
 msgid "Operation"
 msgstr ""
+
 #. placeholder {0}: formatDate( operation.operationDueDate )
 #. placeholder {0}: formatDate( operation.operationDueDate )
 msgid "Operation needed by {0}"
@@ -1503,6 +1546,9 @@ msgstr "추적 품목 선택"
 msgid "Picked"
 msgstr "피킹됨"
 
+msgid "Picked as"
+msgstr ""
+
 msgid "Picked quantity"
 msgstr "피킹 수량"
 
@@ -1559,6 +1605,9 @@ msgstr "이전 단계"
 
 msgid "Print"
 msgstr "인쇄"
+
+msgid "Print batch list"
+msgstr ""
 
 msgid "Printer Settings"
 msgstr "프린터 설정"
@@ -1648,6 +1697,9 @@ msgstr "거부"
 
 msgid "Reject Lot"
 msgstr "로트 거부"
+
+msgid "Released"
+msgstr ""
 
 msgid "Remove"
 msgstr "제거"
@@ -1973,6 +2025,10 @@ msgstr "사용된 예비 부품"
 msgid "Start"
 msgstr "시작"
 
+#. placeholder {0}: workTypeLabels[ eventType.toLowerCase() as keyof typeof workTypeLabels ].toLowerCase()
+msgid "Start {0}"
+msgstr ""
+
 msgid "Start or pause the operation"
 msgstr "공정을 시작하거나 일시 중지"
 
@@ -2049,10 +2105,11 @@ msgstr "시스템"
 msgid "Tag"
 msgstr "태그"
 
-msgid "The completed cycles for this operation are less than the required {targetCycleCount} cycles."
-msgstr ""
 msgid "The accent color used across Carbon."
 msgstr "Carbon 전체에서 사용되는 강조 색상입니다."
+
+msgid "The completed cycles for this operation are less than the required {targetCycleCount} cycles."
+msgstr ""
 
 msgid "The completed quantity for this operation is less than the required quantity of {targetQuantity}."
 msgstr "이 공정작업의 완료 수량이 필요 수량 {targetQuantity}보다 적습니다."
@@ -2137,8 +2194,8 @@ msgstr "오늘"
 msgid "Toggle labor"
 msgstr "노무 전환"
 
-msgid "Toggle machine"
-msgstr "기계 전환"
+msgid "Toggle run"
+msgstr ""
 
 msgid "Toggle setup"
 msgstr "셋업 전환"
@@ -2256,6 +2313,9 @@ msgstr "업데이트"
 msgid "Updated {0}"
 msgstr "업데이트됨 {0}"
 
+msgid "Updated avatar"
+msgstr ""
+
 msgid "Updated successfully"
 msgstr "성공적으로 업데이트되었습니다"
 
@@ -2305,6 +2365,9 @@ msgstr "계정에 로그인할 수 있는 매직 링크를 보내드렸습니다
 
 msgid "What is {translatedTerm}?"
 msgstr "{translatedTerm}란 무엇인가요?"
+
+msgid "Whole batch"
+msgstr ""
 
 msgid "WIP"
 msgstr "재공품"

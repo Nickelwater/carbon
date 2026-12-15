@@ -37,7 +37,7 @@ import {
 } from "~/components/Form";
 import ExchangeRate from "~/components/Form/ExchangeRate";
 import { usePermissions, useRouteData, useUser } from "~/hooks";
-import { getCustomerDocumentDefaults } from "~/modules/sales";
+import { getCustomerDocumentDefaults } from "~/modules/sales/sales.service";
 import { path } from "~/utils/path";
 import { isQuoteLocked, quoteValidator } from "../../sales.models";
 import type { Quotation } from "../../types";

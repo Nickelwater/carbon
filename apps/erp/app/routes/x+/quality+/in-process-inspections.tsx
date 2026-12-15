@@ -5,7 +5,7 @@ import { VStack } from "@carbon/react";
 import { msg } from "@lingui/core/macro";
 import type { LoaderFunctionArgs } from "react-router";
 import { Outlet, redirect, useLoaderData } from "react-router";
-import { getInProcessInspections } from "~/modules/quality";
+import { getInProcessInspections } from "~/modules/quality/quality.service";
 import InProcessInspectionsTable from "~/modules/quality/ui/InProcessInspections/InProcessInspectionsTable";
 import type { Handle } from "~/utils/handle";
 import { path } from "~/utils/path";

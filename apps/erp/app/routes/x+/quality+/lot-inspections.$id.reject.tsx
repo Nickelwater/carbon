@@ -4,23 +4,27 @@ import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import { notifyIssueCreated } from "@carbon/ee/notifications";
 import { getLogger } from "@carbon/logger";
-import { serverFns } from "@carbon/server-functions";
 import { datetime } from "@carbon/utils";
 import type { ActionFunctionArgs } from "react-router";
 import { redirect } from "react-router";
 import invariant from "tiny-invariant";
 import {
   deleteIssue,
+  dispositionInspection,
   getInspection,
   getInspectionMeasurements,
   getInspectionSamplingPlans,
   getIssueTypesList,
-  insertIssue
-} from "~/modules/quality";
-import { dispositionInspection } from "~/modules/quality/quality.server";
-import { getCompanyIntegrations } from "~/modules/settings/settings.server";
-import { getLocationTimeZone } from "~/modules/shared/timezone.server";
-import { getUserDefaults } from "~/modules/users/users.server";
+  insertIssue,
+  postNonconformance
+} from "~/modules/quality/quality.service";
+import { getCachedCompanyIntegrations } from "~/modules/settings/settings.service";
+import {
+  getLocationTimeZone,
+  invokeCreate,
+  invokePosting
+} from "~/modules/shared/shared.service";
+import { getUserDefaults } from "~/modules/users/users.service";
 import { getDatabaseClient } from "~/services/database.server";
 import { path } from "~/utils/path";
 
@@ -45,7 +49,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
 
   // 1. Cascade reject — mark every tracked entity in the lot as Rejected
   //    and flip the lot's status to Failed (ISO 9001:2015 §8.7).
-  const dispositionResult = await dispositionInspection({
+  const dispositionResult = await dispositionInspection(getDatabaseClient(), {
     id,
     decision: "Reject",
     companyId,
@@ -70,9 +74,10 @@ export async function action({ request, params }: ActionFunctionArgs) {
   // it, so proceeding would leave the received quantity double-counted on hand.
   const writeOff = dispositionResult.data?.writeOff;
   if (writeOff) {
-    const post = await serverFns
-      .as({ client, db: getDatabaseClient(), companyId, userId })
-      .invoke("post-nonconformance", {
+    const post = await invokePosting(
+      { db: getDatabaseClient(), companyId, userId },
+      "post-nonconformance",
+      {
         documentType: "Inbound Inspection",
         documentId: id,
         description: "Inbound inspection lot rejected",
@@ -84,7 +89,9 @@ export async function action({ request, params }: ActionFunctionArgs) {
             quantity: writeOff.quantity
           }
         ]
-      });
+      },
+      postNonconformance
+    );
     if (post.error) {
       logger.error("Failed to post inspection reject write-off", {
         error: post.error,
@@ -133,8 +140,9 @@ export async function action({ request, params }: ActionFunctionArgs) {
   const insp = inspection.data as any;
 
   const issueType =
-    issueTypes.data?.find((t) => t.id === selectedIssueTypeId) ??
-    issueTypes.data?.[0];
+    issueTypes.data?.find(
+      (t: { id: string }) => t.id === selectedIssueTypeId
+    ) ?? issueTypes.data?.[0];
   const locationId = userDefaults.data?.locationId ?? null;
 
   if (!issueType || !locationId) {
@@ -214,7 +222,9 @@ export async function action({ request, params }: ActionFunctionArgs) {
     locationId,
     nonConformanceTypeId: issueType.id,
     openDate: datetime
-      .today(await getLocationTimeZone(client, locationId, companyId))
+      .today(
+        await getLocationTimeZone(getDatabaseClient(), locationId, companyId)
+      )
       .toString(),
     quantity: Number(insp.lotSize ?? 0),
     items: insp.itemId ? [insp.itemId] : [],
@@ -338,12 +348,13 @@ export async function action({ request, params }: ActionFunctionArgs) {
     }
   }
 
-  const tasks = await serverFns
-    .system({ db: getDatabaseClient(), companyId, userId })
-    .invoke("create", {
+  const tasks = await invokeCreate(
+    { db: getDatabaseClient(), companyId, userId },
+    {
       type: "nonConformanceTasks",
       id: ncrId
-    });
+    }
+  );
   if (tasks.error) {
     await deleteIssue(serviceRole, ncrId);
     throw redirect(
@@ -356,7 +367,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
   }
 
   try {
-    const integrations = await getCompanyIntegrations(client, companyId);
+    const integrations = await getCachedCompanyIntegrations(client, companyId);
     await notifyIssueCreated({ client, serviceRole }, integrations, {
       companyId,
       userId,
