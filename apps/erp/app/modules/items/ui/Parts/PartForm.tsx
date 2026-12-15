@@ -3,7 +3,7 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { useCarbon } from "@carbon/auth";
-import { convertKbToString, TEMP_STAGING_BUCKET } from "@carbon/files";
+import { convertKbToString } from "@carbon/files";
 import { supportedModelTypes } from "@carbon/files/cad";
 import { ValidatedForm } from "@carbon/form";
 import {
@@ -19,12 +19,12 @@ import {
   ModalCardProvider,
   ModalCardTitle,
   toast,
+  toastError,
   VStack
 } from "@carbon/react";
 import { getFileSizeLimit, INPUT_FORMAT } from "@carbon/utils";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { PostgrestResponse } from "@supabase/supabase-js";
-import { nanoid } from "nanoid";
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { useDropzone } from "react-dropzone";
@@ -47,7 +47,10 @@ import {
   UnitOfMeasure
 } from "~/components/Form";
 import { ReplenishmentSystemIcon } from "~/components/Icons";
-import { UploadProgress } from "~/components/UploadProgress";
+import {
+  InterruptedUploadNotice,
+  UploadProgress
+} from "~/components/UploadProgress";
 import {
   useCompanySettings,
   useCurrencyDecimals,
@@ -67,6 +70,7 @@ import ItemStorageFields from "../Item/ItemStorageFields";
 type PartFormProps = {
   initialValues: z.infer<typeof partValidator> & { tags?: string[] };
   type?: "card" | "modal";
+  open?: boolean;
   onClose?: () => void;
 };
 
@@ -76,7 +80,12 @@ function startsWithLetter(value: string) {
   return /^[A-Za-z]/.test(value);
 }
 
-const PartForm = ({ initialValues, type = "card", onClose }: PartFormProps) => {
+const PartForm = ({
+  initialValues,
+  type = "card",
+  open = true,
+  onClose
+}: PartFormProps) => {
   const { t } = useLingui();
   const { company } = useUser();
   const baseCurrency = company?.baseCurrencyCode ?? "USD";
@@ -88,7 +97,8 @@ const PartForm = ({ initialValues, type = "card", onClose }: PartFormProps) => {
   const [modelIsUploading, setModelIsUploading] = useState(false);
   const [modelFile, setModelFile] = useState<File | null>(null);
   const { carbon } = useCarbon();
-  const { upload, runUpload } = useModelUpload();
+  const { upload, runUpload, interrupted, dismissInterrupted } =
+    useModelUpload("new-part");
   const {
     company: { id: companyId },
     id: userId
@@ -100,18 +110,15 @@ const PartForm = ({ initialValues, type = "card", onClose }: PartFormProps) => {
       setModelIsUploading(true);
     });
 
-    const modelId = nanoid();
-    const fileExtension = file.name.split(".").pop();
-    const fileName = `${companyId}/models/${modelId}.${fileExtension}`;
-
     // Resumable (TUS) upload — a standard buffered upload times out on multi-GB
     // CAD files. The record goes in after it: inserting it starts the
-    // optimise, which reads the file.
-    const { error: uploadError } = await runUpload({
-      bucket: TEMP_STAGING_BUCKET,
-      path: fileName,
-      file
-    });
+    // optimise, which reads the file. The id and path are the upload's: a
+    // resumed upload keeps its own.
+    const {
+      error: uploadError,
+      modelId,
+      modelPath: fileName
+    } = await runUpload(file);
     const recordInsert = uploadError
       ? null
       : await carbon.from("modelUpload").insert({
@@ -124,7 +131,7 @@ const PartForm = ({ initialValues, type = "card", onClose }: PartFormProps) => {
         });
 
     if (uploadError || !recordInsert || recordInsert.error) {
-      toast.error(t`Failed to upload model`);
+      toastError(t`Failed to upload model`, uploadError ?? recordInsert?.error);
     } else {
       setModelUploadId(modelId);
       setModelFile(file);
@@ -174,15 +181,16 @@ const PartForm = ({ initialValues, type = "card", onClose }: PartFormProps) => {
   });
 
   useEffect(() => {
-    if (type !== "modal") return;
+    // Stays mounted while it animates closed: close and toast once.
+    if (type !== "modal" || !open) return;
 
     if (fetcher.state === "loading" && fetcher.data?.data) {
       onClose?.();
       toast.success(t`Created part`);
     } else if (fetcher.state === "idle" && fetcher.data?.error) {
-      toast.error(t`Failed to create part: ${fetcher.data.error.message}`);
+      toastError(t`Failed to create part`, fetcher.data.error);
     }
-  }, [fetcher.data, fetcher.state, onClose, type, t]);
+  }, [fetcher.data, fetcher.state, onClose, open, type, t]);
 
   const { id, onIdChange, loading } = useNextItemId("Part");
   const permissions = usePermissions();
@@ -232,7 +240,7 @@ const PartForm = ({ initialValues, type = "card", onClose }: PartFormProps) => {
 
   return (
     <ModalCardProvider type={type}>
-      <ModalCard onClose={onClose}>
+      <ModalCard open={open} onClose={onClose}>
         <ModalCardContent>
           <ValidatedForm
             action={isEditing ? undefined : path.to.newPart}
@@ -242,7 +250,9 @@ const PartForm = ({ initialValues, type = "card", onClose }: PartFormProps) => {
             fetcher={fetcher}
           >
             <ModalCardHeader>
-              <ModalCardTitle>
+              <ModalCardTitle
+                aria-level={type === "card" && !isEditing ? 1 : undefined}
+              >
                 {isEditing ? (
                   <Trans>Part Details</Trans>
                 ) : (
@@ -456,6 +466,14 @@ const PartForm = ({ initialValues, type = "card", onClose }: PartFormProps) => {
                       <p className="text-xs text-muted-foreground group-hover:text-foreground">
                         {t`Supports ${supportedModelTypes.join(", ")} files`}
                       </p>
+                      {interrupted && (
+                        <InterruptedUploadNotice
+                          className="mt-3"
+                          name={interrupted.name}
+                          percent={interrupted.percent}
+                          onDismiss={dismissInterrupted}
+                        />
+                      )}
                     </Loading>
                   )}
                 </div>

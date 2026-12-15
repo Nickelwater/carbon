@@ -68,6 +68,9 @@ const ShipmentForm = ({
   const isSalesOrderSource = sourceDocument === "Sales Order";
   const isPosted = status === "Posted";
   const isRental = initialValues.sourceDocument === "Rental Agreement";
+  // A contract delivery is made from its contract and keeps it.
+  const isContract = initialValues.sourceDocument === "Customer Contract";
+  const keepsSource = isRental || isContract;
   const isEditing = initialValues.id !== undefined;
   const hasShippableLines = shipmentLines.some(
     (line) => (line.shippedQuantity ?? 0) > 0
@@ -105,6 +108,7 @@ const ShipmentForm = ({
           termId="shipment-source-document"
           options={shipmentSourceDocumentType
             .filter((v) => isRental || v !== "Rental Agreement")
+            .filter((v) => isContract || v !== "Customer Contract")
             .map((v) => ({
               label: v,
               value: v
@@ -117,7 +121,7 @@ const ShipmentForm = ({
               onCustomerIdChange?.(undefined);
             }
           }}
-          isReadOnly={isPosted || isRental}
+          isReadOnly={isPosted || keepsSource}
         />
         {isSalesOrderSource ? (
           <Customer
@@ -140,7 +144,7 @@ const ShipmentForm = ({
               label: d.name,
               value: d.id
             }))}
-            isReadOnly={isPosted || isRental}
+            isReadOnly={isPosted || keepsSource}
           />
         )}
         <Input name="trackingNumber" label={t`Tracking Number`} />

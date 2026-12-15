@@ -13,6 +13,7 @@ import {
   CardTitle,
   cn,
   toast,
+  toastError,
   VStack
 } from "@carbon/react";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -102,7 +103,7 @@ const QuoteForm = ({ initialValues }: QuoteFormProps) => {
         newValue.value
       );
       if (error || !data) {
-        toast.error(t`Error fetching customer data`);
+        toastError(t`Error fetching customer data`, error);
       } else {
         setCustomer((prev) => ({
           ...prev,
@@ -131,7 +132,7 @@ const QuoteForm = ({ initialValues }: QuoteFormProps) => {
         isDisabled={isDisabled}
       >
         <CardHeader>
-          <CardTitle>
+          <CardTitle aria-level={isEditing ? undefined : 1}>
             {isEditing ? <Trans>Quote</Trans> : <Trans>New Quote</Trans>}
           </CardTitle>
           {!isEditing && (

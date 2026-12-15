@@ -3,9 +3,40 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { Text, View } from "@react-pdf/renderer";
-import { AddressBlock } from "../../components";
 import { useTw } from "../tw";
 import type { PackingSlipData } from "./types";
+
+/** Name, street, and city/state/postal/country lines. */
+function AddressLines({
+  name,
+  addressLine1,
+  addressLine2,
+  city,
+  stateProvince,
+  postalCode,
+  country
+}: {
+  name?: string | null;
+  addressLine1?: string | null;
+  addressLine2?: string | null;
+  city?: string | null;
+  stateProvince?: string | null;
+  postalCode?: string | null;
+  country?: string | null;
+}) {
+  const tw = useTw();
+  const stateAndPostal = [stateProvince, postalCode].filter(Boolean).join(" ");
+  return (
+    <>
+      {name ? <Text style={tw("font-bold")}>{name}</Text> : null}
+      {addressLine1 ? <Text>{addressLine1}</Text> : null}
+      {addressLine2 ? <Text>{addressLine2}</Text> : null}
+      {city ? <Text>{city}</Text> : null}
+      {stateAndPostal ? <Text>{stateAndPostal}</Text> : null}
+      {country ? <Text>{country}</Text> : null}
+    </>
+  );
+}
 
 /** Ship To, Sold To, and Ship From addresses in three columns. */
 export function PartiesBlock({ data }: { data: PackingSlipData }) {
@@ -22,7 +53,7 @@ export function PartiesBlock({ data }: { data: PackingSlipData }) {
         <View style={tw("w-1/3 p-3 border-r border-gray-200")}>
           <Text style={columnLabel}>Ship To</Text>
           <View style={columnBody}>
-            <AddressBlock
+            <AddressLines
               name={customer.name}
               addressLine1={shippingAddress?.addressLine1}
               addressLine2={shippingAddress?.addressLine2}
@@ -37,7 +68,7 @@ export function PartiesBlock({ data }: { data: PackingSlipData }) {
         <View style={tw("w-1/3 p-3 border-r border-gray-200")}>
           <Text style={columnLabel}>Sold To</Text>
           <View style={columnBody}>
-            <AddressBlock
+            <AddressLines
               name={customer.name}
               addressLine1={soldTo?.addressLine1}
               addressLine2={soldTo?.addressLine2}
@@ -52,7 +83,7 @@ export function PartiesBlock({ data }: { data: PackingSlipData }) {
         <View style={tw("w-1/3 p-3")}>
           <Text style={columnLabel}>Ship From</Text>
           <View style={columnBody}>
-            <AddressBlock
+            <AddressLines
               name={company.name}
               addressLine1={company.addressLine1}
               addressLine2={company.addressLine2}

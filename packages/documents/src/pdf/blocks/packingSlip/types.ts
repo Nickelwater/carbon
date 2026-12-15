@@ -7,23 +7,34 @@ import type { JSONContent } from "@carbon/react";
 import type {
   DocumentBlock,
   DocumentTheme,
+  DocumentValues,
   HeaderOptions,
   ResolvedSection
 } from "../../../template";
 import type { Company } from "../../../types";
 
-/** One rental unit on a Delivery Ticket. */
+/** One rental unit on a Delivery Ticket, or one delivered contract line on a
+ *  Receiving Report. */
 export type PackingSlipRentalUnit = {
   id: string;
   name: string;
   assetReadableId: string | null;
   serialNumber: string | null;
+  /** The delivered quantity with its unit; a rental unit is always 1. */
+  quantity?: string;
 };
+
+export type PackingSlipDocumentType =
+  | "packingSlip"
+  | "deliveryTicket"
+  | "receivingReport";
 
 /** Everything a Packing Slip block renderer might need. */
 export interface PackingSlipData {
-  /** "Packing Slip", or "Delivery Ticket" for a rental shipment. */
-  title: string;
+  /** The printed document title: the packing slip or the rental delivery ticket title. */
+  documentTitle: string;
+  /** The number printed in the header, from the template's document texts. */
+  documentNumber?: string;
   company: Company;
   locale: string;
   customer:
@@ -35,6 +46,8 @@ export interface PackingSlipData {
   linePurchaseOrderLines?: Record<string, string>;
   /** Customer part number/revision keyed by shipment line id. */
   lineCustomerParts?: Record<string, { partNumber: string; revision: string }>;
+  /** A Receiving Report calls `customerReference` the contract number. */
+  documentType: PackingSlipDocumentType;
   sourceDocument?: string;
   sourceDocumentId?: string;
   shipment: Database["public"]["Tables"]["shipment"]["Row"];
@@ -52,6 +65,7 @@ export interface PackingSlipData {
   theme: DocumentTheme;
   sections: Record<string, ResolvedSection>;
   vars: Record<string, string>;
+  values: DocumentValues;
   headerOptions: HeaderOptions;
 }
 

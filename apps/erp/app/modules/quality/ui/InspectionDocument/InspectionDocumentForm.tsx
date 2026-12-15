@@ -198,7 +198,7 @@ export default function InspectionDocumentForm({
   }
 
   return (
-    <Drawer open onOpenChange={(nextOpen) => !nextOpen && onClose()}>
+    <Drawer open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
       <DrawerContent>
         <ValidatedForm
           validator={inspectionDocumentValidator}

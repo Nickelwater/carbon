@@ -12,7 +12,27 @@ import type { BaseOperation } from "./types.ts";
 
 const HOURS_PER_WORKDAY = 8;
 
-function durationQuantityFor(operation: BaseOperation): number {
+/** The fields of an operation its time standards are read from. */
+type OperationTimes = Pick<
+  BaseOperation,
+  | "operationQuantity"
+  | "quantityComplete"
+  | "partsPerCycle"
+  | "timeBasis"
+  | "setupTime"
+  | "setupUnit"
+  | "laborTime"
+  | "laborUnit"
+  | "machineTime"
+  | "machineUnit"
+>;
+
+function durationQuantityFor(
+  operation: Pick<
+    BaseOperation,
+    "operationQuantity" | "partsPerCycle" | "timeBasis"
+  >
+): number {
   return resolveDurationQuantity({
     partQuantity: operation.operationQuantity ?? 1,
     partsPerCycle: operation.partsPerCycle,
@@ -23,7 +43,7 @@ function durationQuantityFor(operation: BaseOperation): number {
 function convertToHours(
   time: number | null | undefined,
   unit: string | null | undefined,
-  operation: BaseOperation
+  operation: OperationTimes
 ): number {
   if (!time || !unit) return 0;
   const { fixedHours, hoursPerUnit } = normalizeTimeToHours(time, unit);
@@ -34,7 +54,7 @@ function convertToHours(
 function convertToMilliseconds(
   time: number | null | undefined,
   unit: string | null | undefined,
-  operation: BaseOperation
+  operation: OperationTimes
 ): number {
   if (!time || !unit) return 0;
   return convertTimeToMilliseconds(time, unit, durationQuantityFor(operation));
@@ -123,7 +143,7 @@ export function calculateDurationMs(operation: BaseOperation): number {
 /**
  * Calculate detailed duration breakdown for an operation
  */
-export function calculateDurationBreakdown(operation: BaseOperation): {
+export function calculateDurationBreakdown(operation: OperationTimes): {
   setupHours: number;
   laborHours: number;
   machineHours: number;
@@ -186,6 +206,37 @@ export function remainingFractions(
   const work = Math.min(Math.max(1 - complete / total, 0), 1);
   const setup = hasProductionEvent ? 0 : 1;
   return { setup, work };
+}
+
+/**
+ * The hours a (possibly started) operation still needs, split the way the
+ * scheduler books them: `remainingFractions` nets each part, `durationHours`
+ * is setup + max(labor, machine) and `attendedHours` the hands-on part
+ * (setup + labor, never more than the duration).
+ */
+export function remainingWorkHours(
+  op: OperationTimes,
+  hasProductionEvent: boolean
+): {
+  setupHours: number;
+  laborHours: number;
+  machineHours: number;
+  durationHours: number;
+  attendedHours: number;
+} {
+  const { setup, work } = remainingFractions(op, hasProductionEvent);
+  const breakdown = calculateDurationBreakdown(op);
+  const setupHours = breakdown.setupHours * setup;
+  const laborHours = breakdown.laborHours * work;
+  const machineHours = breakdown.machineHours * work;
+  const durationHours = setupHours + Math.max(laborHours, machineHours);
+  return {
+    setupHours,
+    laborHours,
+    machineHours,
+    durationHours,
+    attendedHours: Math.min(setupHours + laborHours, durationHours)
+  };
 }
 
 export { convertToHours, convertToMilliseconds, HOURS_PER_WORKDAY };

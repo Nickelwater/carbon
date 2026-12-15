@@ -85,18 +85,29 @@ export async function loader({ request }: LoaderFunctionArgs) {
     (r) => r.documentType === "changeOrder"
   );
 
+  const changeRequestRules = enrichedRules.filter(
+    (r) => r.documentType === "projectChangeRequest"
+  );
+
   return {
     poRules,
     qdRules,
     supplierRules,
     idRules,
-    changeOrderRules
+    changeOrderRules,
+    changeRequestRules
   };
 }
 
 export default function ApprovalSettingsRoute() {
-  const { poRules, qdRules, supplierRules, idRules, changeOrderRules } =
-    useLoaderData<typeof loader>();
+  const {
+    poRules,
+    qdRules,
+    supplierRules,
+    idRules,
+    changeOrderRules,
+    changeRequestRules
+  } = useLoaderData<typeof loader>();
   const { isGated } = usePlanGate({ feature: "APPROVAL_RULES" });
 
   if (isGated) {
@@ -111,6 +122,7 @@ export default function ApprovalSettingsRoute() {
         supplierRules={supplierRules}
         idRules={idRules}
         changeOrderRules={changeOrderRules}
+        changeRequestRules={changeRequestRules}
       />
       <RecordOutlet />
     </>

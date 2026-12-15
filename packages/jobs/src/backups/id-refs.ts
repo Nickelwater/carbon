@@ -50,7 +50,9 @@ const ID_REF_COLUMNS_CHECKED = {
     "memoId",
     "salesInvoiceLineId"
   ],
+  demandForecast: ["planningSegmentId"],
   document: ["sourceDocumentId"],
+  documentEdit: ["documentId"],
   documentExtraction: ["sourceDocumentId"],
   documentTemplate: ["footerSectionId", "headerSectionId"],
   enforcementRule: ["filteredItemGroupIds"],
@@ -62,6 +64,8 @@ const ID_REF_COLUMNS_CHECKED = {
   ],
   externalIntegrationMapping: ["entityId"],
   externalLink: ["documentId"],
+  indirectExpenseStatement: ["dimensionValueId"],
+  indirectPoolAccount: ["dimensionValueId"],
   intercompanyEliminationLine: ["accountId", "itemId", "journalLineId"],
   intercompanyTransaction: ["documentId"],
   inventoryCountLine: [
@@ -71,7 +75,7 @@ const ID_REF_COLUMNS_CHECKED = {
     "trackedEntityId"
   ],
   itemLedger: ["correctionOfItemLedgerId", "documentId", "documentLineId"],
-  itemStockQuantities: ["itemId", "locationId"],
+  itemStockQuantities: ["itemId", "locationId", "projectId"],
   job: ["modelUploadId", "quoteLineId"],
   jobMaterial: ["substitutedFromItemId"],
   jobOperation: ["operationSupplierProcessId"],
@@ -89,9 +93,31 @@ const ID_REF_COLUMNS_CHECKED = {
   notification: ["documentId"],
   notificationDelivery: ["documentId"],
   periodCloseTask: ["evidenceJournalId"],
+  planningAction: [
+    "fromProjectId",
+    "planningSegmentId",
+    "projectBorrowId",
+    "projectStockTransferId",
+    "toProjectId"
+  ],
   pricingRule: ["customerIds", "customerTypeIds", "itemIds"],
   printJob: ["sourceDocumentId"],
   printerRoute: ["templateId"],
+  projectChangeRequestComment: ["targetId"],
+  projectChangeRequestItem: ["targetId"],
+  projectChangeRequestView: ["targetId"],
+  projectLedger: [
+    "documentId",
+    "documentLineId",
+    "itemId",
+    "jobId",
+    "journalLineId",
+    "laborCategoryId",
+    "supplierId"
+  ],
+  projectBillableItem: ["voidedSalesInvoiceId"],
+  projectPeg: ["demandSourceId", "itemLedgerId", "parentPegId", "supplyId"],
+  projectStockTransfer: ["planningActionId"],
   purchaseInvoiceLine: ["assetId", "serviceId"],
   purchaseOrderLine: ["locationId"],
   receipt: ["sourceDocumentId"],
@@ -107,6 +133,7 @@ const ID_REF_COLUMNS_CHECKED = {
   storageUnit: ["storageTypeIds"],
   supplierLedger: ["documentId"],
   supplierPartPrice: ["sourceDocumentId"],
+  timesheetEntryRevision: ["timesheetEntryId"],
   trackedActivity: ["sourceDocumentId"],
   trackedEntity: ["sourceDocumentId"],
   trainingAssignment: ["groupIds"],
@@ -120,4 +147,19 @@ export const ID_REF_COLUMNS: Partial<Record<string, readonly string[]>> = {
   // model is adopted. The generated row type does not list them yet, so they
   // stay outside the `satisfies` check and keep being rewritten on restore.
   inspection: ["sourceDocumentId", "sourceDocumentLineId"]
+};
+
+/**
+ * The ID_REF_COLUMNS that only ever hold a tenant row's id. On a foreign
+ * restore a value with no new id is a row the backup doesn't carry (a job
+ * operation deleted after its inspection), so it is nulled, as a nullable FK
+ * into a missing row is. Kept verbatim, `inspection.sourceDocumentLineId`
+ * collides with the source company's live inspection on the cross-company
+ * `inspection_sourceDocumentLineId_key`.
+ *
+ * `inspection` stays outside `satisfies IdRefColumns`: the generated row type
+ * does not list sourceDocumentId or sourceDocumentLineId yet.
+ */
+export const ROW_ID_REF_COLUMNS: Partial<Record<string, readonly string[]>> = {
+  inspection: ["sourceDocumentLineId"]
 };

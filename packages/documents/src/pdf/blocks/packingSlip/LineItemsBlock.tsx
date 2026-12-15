@@ -10,8 +10,12 @@ import { generateQRCode } from "../../../qr/qr-code";
 import {
   DEFAULT_LINE_ITEMS_OPTIONS,
   type LineItemsOptions,
-  type LineItemsBlock as LineItemsSectionBlock
+  type LineItemsBlock as LineItemsSectionBlock,
+  makeText,
+  packingSlipTexts
 } from "../../../template";
+import { Cell, TextCell } from "../Cell";
+import { columnWidths } from "../columns";
 import { itemTextOverflowStyle } from "../itemText";
 import { useTw } from "../tw";
 import type { PackingSlipData } from "./types";
@@ -23,6 +27,7 @@ import {
   resolvePackingSlipColumnInset,
   resolvePackingSlipPartIdentity
 } from "./utils";
+import { buildPackingSlipRentalUnitVars } from "./vars";
 
 type ShipmentLine = Database["public"]["Views"]["shipmentLines"]["Row"];
 
@@ -53,17 +58,20 @@ export function LineItemsBlock({
     ...block.options
   };
   const overflow = itemTextOverflowStyle(opts);
-  const col = buildPackingSlipColumnStyles(
-    resolvePackingSlipColumnInset(opts.packingSlipColumnInset)
-  );
+  const t = makeText(packingSlipTexts.lineItems, block, data.vars);
 
-  const lines = shipmentLines.filter(
-    (line) => (line?.shippedQuantity ?? 0) > 0
-  );
-
-  // A rental shipment lists its units instead of shipment lines: one unit per
-  // row, with its serial number.
+  // A rental shipment or receiving report lists its units instead of shipment
+  // lines: one unit per row, with its quantity and serial number.
   if (data.rentalUnits && data.rentalUnits.length > 0) {
+    const rw = columnWidths(
+      [
+        { key: "rentalDescription", width: 50 },
+        { key: "rentalQty", width: 100 / 6 },
+        { key: "serial", width: 100 / 3 }
+      ],
+      t.shows,
+      "rentalDescription"
+    );
     return (
       <View style={tw("mb-4")}>
         <View
@@ -72,13 +80,24 @@ export function LineItemsBlock({
             { backgroundColor: theme.accent, color: theme.accentForeground }
           ]}
         >
-          <Text style={tw("w-6/12 text-left")}>Description</Text>
-          <Text style={tw("w-2/12 text-right")}>Qty</Text>
-          <Text style={tw("w-4/12 text-right")}>Serial</Text>
+          <TextCell width={rw.rentalDescription} style={tw("text-left")}>
+            {t("rentalDescription")}
+          </TextCell>
+          <TextCell width={rw.rentalQty} style={tw("text-right")}>
+            {t("rentalQty")}
+          </TextCell>
+          <TextCell width={rw.serial} style={tw("text-right")}>
+            {t("serial")}
+          </TextCell>
         </View>
         {data.rentalUnits.map((unit, index) => {
           const rowBg =
             !opts.zebra || index % 2 === 0 ? "bg-white" : "bg-gray-50";
+          const row = data.values.row(
+            "unit",
+            unit.id,
+            buildPackingSlipRentalUnitVars(unit)
+          );
           return (
             <View
               key={unit.id}
@@ -87,31 +106,47 @@ export function LineItemsBlock({
               )}
               wrap={false}
             >
-              <View style={tw("w-6/12 pr-2")}>
+              <Cell width={rw.rentalDescription} style={tw("pr-2")}>
                 <Text style={{ ...tw("text-gray-800"), ...overflow }}>
-                  {unit.name}
+                  {t("rentalNameCell", row)}
                 </Text>
-                {unit.assetReadableId ? (
+                {t.prints("rentalAssetCell", row) ? (
                   <Text
                     style={{
                       ...tw("text-[8px] text-gray-400 mt-0.5"),
                       ...overflow
                     }}
                   >
-                    {unit.assetReadableId}
+                    {t("rentalAssetCell", row)}
                   </Text>
                 ) : null}
-              </View>
-              <Text style={tw("w-2/12 text-right text-gray-600")}>1</Text>
-              <Text style={tw("w-4/12 text-right text-gray-600")}>
-                {unit.serialNumber ?? ""}
-              </Text>
+              </Cell>
+              <TextCell
+                width={rw.rentalQty}
+                style={tw("text-right text-gray-600")}
+              >
+                {t("rentalQtyCell", row)}
+              </TextCell>
+              <TextCell
+                width={rw.serial}
+                style={tw("text-right text-gray-600")}
+              >
+                {t("serialCell", row)}
+              </TextCell>
             </View>
           );
         })}
       </View>
     );
   }
+
+  const col = buildPackingSlipColumnStyles(
+    resolvePackingSlipColumnInset(opts.packingSlipColumnInset)
+  );
+
+  const lines = shipmentLines.filter(
+    (line) => (line?.shippedQuantity ?? 0) > 0
+  );
 
   return (
     <View style={tw("mb-4 border border-gray-200")}>

@@ -20,7 +20,7 @@ export const packingSlipBlockRegistry: Partial<
   ...extensionBlocks,
   header: ({ data }) => <HeaderBlock data={data} />,
   parties: ({ data }) => <PartiesBlock data={data} />,
-  notes: ({ data }) => <NotesBlock data={data} />,
+  notes: ({ block, data }) => <NotesBlock block={block} data={data} />,
   details: ({ block, data }) =>
     block.type === "details" ? (
       <DetailsBlock block={block} data={data} />

@@ -69,6 +69,8 @@ type Props = {
   fails: number;
   acceptanceNumber: number;
   sampleActionUrl?: string;
+  /** Controls the dialog so it can animate closed. Defaults open. */
+  open?: boolean;
   onClose: () => void;
 };
 
@@ -85,6 +87,7 @@ export default function ScanInspectionSample({
   fails,
   acceptanceNumber,
   sampleActionUrl,
+  open = true,
   onClose
 }: Props) {
   const { t } = useLingui();
@@ -181,9 +184,9 @@ export default function ScanInspectionSample({
 
   return (
     <Modal
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
       }}
     >
       <ModalContent

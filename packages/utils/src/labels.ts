@@ -67,6 +67,17 @@ export const labelSizes: LabelSize[] = [
     }
   },
   {
+    id: "label3x2",
+    name: "Label 3x2",
+    width: 3,
+    height: 2,
+    zpl: {
+      dpi: 203,
+      width: 3,
+      height: 2
+    }
+  },
+  {
     id: "label4x6",
     name: "Label 4x6",
     width: 6,

@@ -2,14 +2,18 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
+import { generateKanbanLabelZPL } from "./KanbanLabelZPL";
 import { generateProductLabelZPL } from "./ProductLabelZPL";
 import { generateShippingLabelZPL } from "./ShippingLabelZPL";
 import { generateStorageUnitLabelZPL } from "./StorageUnitLabelZPL";
 
+export type { KanbanLabelAction, KanbanLabelItem } from "./KanbanLabelZPL";
+export { canHoldKanbanLabel, kanbanLabelCode } from "./KanbanLabelZPL";
+export type { StorageUnitLabelItem } from "./StorageUnitLabelZPL";
+export type { ShippingLabelItem } from "./shippingLabelTypes";
 export {
+  generateKanbanLabelZPL,
   generateProductLabelZPL,
   generateShippingLabelZPL,
   generateStorageUnitLabelZPL
 };
-export type { StorageUnitLabelItem } from "./StorageUnitLabelZPL";
-export type { ShippingLabelItem } from "./shippingLabelTypes";

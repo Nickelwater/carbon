@@ -16,6 +16,7 @@ import { lazy, Suspense } from "react";
 import type {
   ActionFunctionArgs,
   LoaderFunctionArgs,
+  MetaFunction,
   ShouldRevalidateFunction
 } from "react-router";
 import { useLoaderData } from "react-router";
@@ -42,6 +43,7 @@ import {
 } from "~/modules/shared/shared.service";
 import { getDatabaseClient } from "~/services/database.server";
 import type { BreadcrumbSegment, Handle } from "~/utils/handle";
+import { recordMeta } from "~/utils/meta";
 import { path } from "~/utils/path";
 
 const InspectionDocumentEditor = lazy(
@@ -224,6 +226,9 @@ export async function action({ request, params }: ActionFunctionArgs) {
   );
 }
 
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  recordMeta(data?.diagram?.name, "Inspection Plan");
+
 // The editor saves itself, and each save's response already carries the
 // saved rows — reloading the plan after every edit would only slow the next
 // save down.
@@ -358,6 +363,7 @@ export default function BalloonDetailRoute() {
               sampling={(diagram.sampling as SamplingRule | null) ?? null}
               samplingStandard={samplingStandard}
               readOnly={readOnly}
+              model={null}
             />
           </Suspense>
         )}

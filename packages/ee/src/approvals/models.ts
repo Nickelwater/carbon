@@ -22,6 +22,7 @@ export const approvalDocumentType = [
   "qualityDocument",
   "supplier",
   "inspectionDocument",
+  "projectChangeRequest",
   "changeOrder"
 ] as const;
 
@@ -33,6 +34,7 @@ export const approvalDocumentTypeLabel: Record<ApprovalDocumentType, string> = {
   qualityDocument: "Quality Document",
   supplier: "Supplier",
   inspectionDocument: "Inspection Document",
+  projectChangeRequest: "Project change request",
   changeOrder: "Change Notice"
 };
 

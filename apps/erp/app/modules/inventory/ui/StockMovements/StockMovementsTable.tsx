@@ -13,7 +13,7 @@ import {
 import { distinctItemText } from "@carbon/utils";
 import { useLingui } from "@lingui/react/macro";
 import type { ColumnDef } from "@tanstack/react-table";
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo } from "react";
 import {
   LuArrowRightLeft,
   LuBlocks,
@@ -39,7 +39,8 @@ import {
 } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
 import { useLocations } from "~/components/Form/Location";
-import { usePermissions } from "~/hooks";
+import type { InfiniteOptions } from "~/components/Table";
+import { useDrawerItem, usePermissions } from "~/hooks";
 import { useDebouncedRealtime } from "~/hooks/useDebouncedRealtime";
 import type { MethodItemType } from "~/modules/shared/types";
 import { usePeople } from "~/stores";
@@ -54,14 +55,14 @@ import StockMovementCorrectionModal from "./StockMovementCorrectionModal";
 type StockMovementsTableProps = {
   data: StockMovement[];
   count: number;
+  infinite: InfiniteOptions;
 };
 
 const StockMovementsTable = memo(
-  ({ data, count }: StockMovementsTableProps) => {
+  ({ data, count, infinite }: StockMovementsTableProps) => {
     const { t } = useLingui();
     const permissions = usePermissions();
-    const [correctionTarget, setCorrectionTarget] =
-      useState<StockMovement | null>(null);
+    const correction = useDrawerItem<StockMovement>();
     const [people] = usePeople();
     const locations = useLocations();
     const locationsById = useMemo(
@@ -288,19 +289,20 @@ const StockMovementsTable = memo(
       (row: StockMovement) => (
         <MenuItem
           disabled={!permissions.can("update", "inventory")}
-          onClick={() => setCorrectionTarget(row)}
+          onClick={() => correction.open(row)}
         >
           <MenuIcon icon={<LuWrench />} />
           {t`Correct Quantity`}
         </MenuItem>
       ),
-      [permissions, t]
+      [correction.open, permissions, t]
     );
 
     return (
       <>
         <Table<(typeof data)[number]>
           data={data}
+          infinite={infinite}
           columns={columns}
           count={count}
           defaultColumnPinning={{
@@ -311,10 +313,11 @@ const StockMovementsTable = memo(
           table="itemLedger"
           withSavedView
         />
-        {correctionTarget && (
+        {correction.item && (
           <StockMovementCorrectionModal
-            movement={correctionTarget}
-            onClose={() => setCorrectionTarget(null)}
+            open={correction.isOpen}
+            movement={correction.item}
+            onClose={correction.close}
           />
         )}
       </>

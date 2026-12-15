@@ -6,10 +6,11 @@ import { error } from "@carbon/auth";
 import { requirePermissions } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
+import { getLogger } from "@carbon/logger";
 import { RecordOutlet } from "@carbon/react";
 import { redirect } from "@carbon/utils";
 import { msg } from "@lingui/core/macro";
-import type { LoaderFunctionArgs } from "react-router";
+import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
 import { DocumentPage, DocumentSidebar } from "~/components/DocumentPage";
 import {
@@ -27,10 +28,16 @@ import {
   ReceiptDocuments,
   ReceiptHeader
 } from "~/modules/inventory/ui/Receipts";
-import { getReceiptInspections } from "~/modules/quality/quality.service";
+import {
+  getReceiptInspectedItemIds,
+  getReceiptInspections
+} from "~/modules/quality/quality.service";
 import { getCompanySettings } from "~/modules/settings/settings.service";
 import { detailBreadcrumb, type Handle } from "~/utils/handle";
+import { recordMeta } from "~/utils/meta";
 import { path } from "~/utils/path";
+
+const logger = getLogger("erp", "receipt");
 
 export const handle: Handle = {
   realtime: [
@@ -43,6 +50,9 @@ export const handle: Handle = {
   ),
   module: "inventory"
 };
+
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  recordMeta(data?.receipt?.receiptId, "Receipt");
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
   const { client, companyId } = await requirePermissions(request, {
@@ -108,7 +118,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     const faLineRecords = await serviceRole
       .from("receiptFixedAssetLine")
       .select(
-        "id, purchaseOrderLineId, received, serialNumber, purchaseOrderLine:purchaseOrderLineId(assetId, description, fixedAsset:assetId(name, fixedAssetId, serialNumber))"
+        "id, purchaseOrderLineId, received, serialNumber, purchaseOrderLine!receiptFixedAssetLine_purchaseOrderLineId_fkey(assetId, description, fixedAsset!purchaseOrderLine_assetId_fkey(name, fixedAssetId, serialNumber))"
       )
       .eq("receiptId", receiptId)
       .eq("companyId", companyId)
@@ -132,6 +142,30 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
           serialNumber: row.serialNumber ?? pol.fixedAsset?.serialNumber ?? null
         };
       });
+  }
+
+  // Only a purchase receipt opens inspection lots, for the lines whose item
+  // has a Receipt-usage inspection plan. Once posted, the lots themselves
+  // (receiptInspections) say which lines were inspected.
+  const inspectedItemIds =
+    receipt.data.sourceDocument === "Purchase Order" &&
+    receipt.data.status !== "Posted"
+      ? await getReceiptInspectedItemIds(serviceRole, companyId, [
+          ...new Set(
+            (receiptLines.data ?? [])
+              .map((line) => line.itemId)
+              .filter((itemId): itemId is string => Boolean(itemId))
+          )
+        ])
+      : { data: [] as string[], error: null };
+  // The marks only inform: a failed lookup leaves them off rather than
+  // failing the receipt, but it must not pass silently for "none needed".
+  if (inspectedItemIds.error) {
+    logger.error("Failed to load the receipt's inspected items", {
+      companyId,
+      receiptId,
+      error: inspectedItemIds.error
+    });
   }
 
   let rentalLines: RentalReceiptLine[] = [];
@@ -192,6 +226,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     receipt: receipt.data,
     receiptLines: receiptLines.data ?? [],
     receiptInspections: receiptInspections.data ?? [],
+    inspectedItemIds: inspectedItemIds.data ?? [],
     fixedAssetLines,
     rentalLines,
     receiptFiles: getReceiptFiles(serviceRole, companyId, receiptLineIds) ?? [],
@@ -207,7 +242,12 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       receipt.data.supplierInteractionId,
       receipt.data.sourceDocument === "Sales Return Order"
         ? receipt.data.sourceDocumentId
-        : null
+        : null,
+      receipt.data.sourceDocument === "Sales Return Order"
+        ? (receiptLines.data ?? []).flatMap((line) =>
+            line.lineId ? [line.lineId] : []
+          )
+        : []
     )
   };
 }

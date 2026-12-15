@@ -45,10 +45,12 @@ import {
   TooltipContent,
   TooltipTrigger,
   toast,
+  toastError,
   useDisclosure,
   VStack
 } from "@carbon/react";
 import type { TrackedEntityAttributes } from "@carbon/utils";
+import { getItemReadableId } from "@carbon/utils";
 import { parseDate } from "@internationalized/date";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { PostgrestResponse } from "@supabase/supabase-js";
@@ -56,13 +58,21 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import {
   LuCalendar,
   LuCircleAlert,
+  LuClipboardCheck,
   LuEllipsisVertical,
   LuGroup,
   LuSplit,
   LuTrash,
   LuX
 } from "react-icons/lu";
-import { Await, Outlet, useFetchers, useParams, useSubmit } from "react-router";
+import {
+  Await,
+  Link,
+  Outlet,
+  useFetchers,
+  useParams,
+  useSubmit
+} from "react-router";
 import { z } from "zod";
 import {
   DocumentPreview,
@@ -76,7 +86,7 @@ import FileDropzone from "~/components/FileDropzone";
 import StorageUnit from "~/components/Form/StorageUnit";
 import { useUnitOfMeasure } from "~/components/Form/UnitOfMeasure";
 import { ConfirmDelete } from "~/components/Modals";
-import { useRouteData, useUser } from "~/hooks";
+import { usePermissions, useRouteData, useUser } from "~/hooks";
 import { splitValidator } from "~/modules/inventory/inventory.models";
 import type {
   BatchProperty,
@@ -116,6 +126,8 @@ const ReceiptLines = () => {
       serialNumber: string | null;
     }[];
     rentalLines: RentalReceiptLine[];
+    receiptInspections: ReceiptLineInspection[];
+    inspectedItemIds: string[];
     receiptFiles: PostgrestResponse<StorageItem>;
     receiptLineTracking: ItemTracking[];
     batchProperties: PostgrestResponse<BatchProperty>;
@@ -274,11 +286,20 @@ const ReceiptLines = () => {
                   const tracking =
                     trackingCandidates.find((t) => t.expirationDate) ??
                     trackingCandidates[0];
+                  const inspection = routeData?.receiptInspections?.find(
+                    (i) => i.sourceDocumentLineId === line.id
+                  );
                   return (
                     <ReceiptLineItem
                       key={line.id}
                       line={line}
                       receipt={routeData?.receipt}
+                      inspection={inspection}
+                      requiresInspection={
+                        !!inspection ||
+                        (!!line.itemId &&
+                          !!routeData?.inspectedItemIds?.includes(line.itemId))
+                      }
                       isReadOnly={isPosted}
                       onUpdate={onUpdateReceiptLine}
                       files={routeData?.receiptFiles}
@@ -383,8 +404,11 @@ function ReceiptFixedAssetLineItem({
   isReadOnly: boolean;
   className?: string;
 }) {
+  const { t } = useLingui();
   const fetcher = useAction();
   const [serialNumber, setSerialNumber] = useState(line.serialNumber ?? "");
+  const assetName =
+    line.assetName ?? line.assetReadableId ?? line.description ?? "";
 
   const updateField = (field: string, value: string) => {
     const formData = new FormData();
@@ -405,6 +429,7 @@ function ReceiptFixedAssetLineItem({
       )}
     >
       <Checkbox
+        aria-label={t`Received: ${assetName}`}
         isChecked={line.received}
         disabled={isReadOnly}
         onCheckedChange={(checked) =>
@@ -423,6 +448,7 @@ function ReceiptFixedAssetLineItem({
       </VStack>
       <Input
         placeholder="Serial Number"
+        aria-label={t`Serial number for ${line.assetName ?? line.assetReadableId ?? line.description ?? ""}`}
         value={serialNumber}
         isDisabled={isReadOnly}
         className="w-48 max-md:w-full"
@@ -586,9 +612,64 @@ function ReceiptRentalLineItem({
   );
 }
 
+/** An inspection lot posting the receipt opened for one of its lines. */
+type ReceiptLineInspection = {
+  id: string;
+  inspectionId: string;
+  sourceDocumentLineId: string | null;
+  status: string;
+};
+
+/**
+ * A small red mark beside a line whose item is inspected at receipt: before
+ * posting, the item has a Receipt-usage inspection plan; after, the lot posting
+ * opened, which the mark links to.
+ */
+function ReceiptLineInspectionMark({
+  inspection
+}: {
+  inspection?: ReceiptLineInspection;
+}) {
+  const { t } = useLingui();
+  const permissions = usePermissions();
+  const icon = <LuClipboardCheck className="size-4 shrink-0 text-red-500" />;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        {inspection && permissions.can("view", "quality") ? (
+          <Link
+            to={path.to.inspection(inspection.id)}
+            aria-label={t`Inspection ${inspection.inspectionId}`}
+          >
+            {icon}
+          </Link>
+        ) : (
+          <span role="img" aria-label={t`Requires inspection`}>
+            {icon}
+          </span>
+        )}
+      </TooltipTrigger>
+      <TooltipContent>
+        {inspection ? (
+          <Trans>
+            Inspection {inspection.inspectionId} · {inspection.status}
+          </Trans>
+        ) : (
+          <Trans>
+            Requires inspection. A lot opens when the receipt posts.
+          </Trans>
+        )}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 function ReceiptLineItem({
   line,
   receipt,
+  inspection,
+  requiresInspection,
   className,
   isReadOnly,
   onUpdate,
@@ -604,6 +685,8 @@ function ReceiptLineItem({
 }: {
   line: ReceiptLine;
   receipt?: Receipt;
+  inspection?: ReceiptLineInspection;
+  requiresInspection: boolean;
   className?: string;
   isReadOnly: boolean;
   files?: PostgrestResponse<StorageItem>;
@@ -640,6 +723,7 @@ function ReceiptLineItem({
   const { t } = useLingui();
   const [items] = useItems();
   const item = items.find((p) => p.id === line.itemId);
+  const itemName = item?.readableIdWithRevision ?? line.itemId ?? "";
   const unitsOfMeasure = useUnitOfMeasure();
   const splitDisclosure = useDisclosure();
   const deleteDisclosure = useDisclosure();
@@ -659,7 +743,7 @@ function ReceiptLineItem({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton
-              aria-label={t`Line options`}
+              aria-label={t`Line options for ${itemName}`}
               variant="secondary"
               icon={<LuEllipsisVertical />}
               size="sm"
@@ -698,12 +782,17 @@ function ReceiptLineItem({
               type={(item?.type as "Part") ?? "Part"}
             />
             <VStack spacing={0} className="flex-1 min-w-0">
-              <span
-                className="text-sm font-medium truncate block w-full"
-                title={item?.name}
-              >
-                {item?.name}
-              </span>
+              <HStack spacing={1} className="w-full min-w-0">
+                <span
+                  className="text-sm font-medium truncate block min-w-0"
+                  title={item?.name}
+                >
+                  {item?.name}
+                </span>
+                {requiresInspection && (
+                  <ReceiptLineInspectionMark inspection={inspection} />
+                )}
+              </HStack>
               <span className="text-xs text-muted-foreground line-clamp-2">
                 {item?.readableIdWithRevision}
               </span>
@@ -726,6 +815,7 @@ function ReceiptLineItem({
               </label>
 
               <NumberField
+                aria-label={t`Received quantity for ${itemName}`}
                 value={line.receivedQuantity ?? 0}
                 onChange={(value) => {
                   // Default to 0 if value is NaN, null, or undefined
@@ -802,6 +892,7 @@ function ReceiptLineItem({
             </label>
             <StorageUnit
               locationId={line.locationId}
+              label={t`Storage unit for ${itemName}`}
               value={line.storageUnitId}
               isReadOnly={isReadOnly}
               onChange={(storageUnit) => {
@@ -915,21 +1006,19 @@ function ReceiptLineItem({
             </Await>
           </Suspense>
           <FileDropzone onDrop={upload} />
-          {splitDisclosure.isOpen && (
-            <SplitReceiptLineModal
-              line={line}
-              onClose={splitDisclosure.onClose}
-            />
-          )}
-          {deleteDisclosure.isOpen && (
-            <ConfirmDelete
-              name="Receipt Line"
-              text="Are you sure you want to delete this receipt line?"
-              action={path.to.receiptLineDelete(line.id!)}
-              onCancel={deleteDisclosure.onClose}
-              onSubmit={deleteDisclosure.onClose}
-            />
-          )}
+          <SplitReceiptLineModal
+            open={splitDisclosure.isOpen}
+            line={line}
+            onClose={splitDisclosure.onClose}
+          />
+          <ConfirmDelete
+            isOpen={deleteDisclosure.isOpen}
+            name="Receipt Line"
+            text="Are you sure you want to delete this receipt line?"
+            action={path.to.receiptLineDelete(line.id!)}
+            onCancel={deleteDisclosure.onClose}
+            onSubmit={deleteDisclosure.onClose}
+          />
         </>
       )}
     </div>
@@ -956,6 +1045,8 @@ function BatchForm({
   tracking: ItemTracking | undefined;
 }) {
   const { t } = useLingui();
+  const [items] = useItems();
+  const itemReadableId = getItemReadableId(items, line.itemId) ?? "";
   const submit = useSubmit();
   const shelfLife = itemShelfLife?.data?.find(
     (sl) => sl.itemId === line.itemId
@@ -1126,6 +1217,7 @@ function BatchForm({
 
           <Input
             placeholder={`Batch number`}
+            aria-label={t`Batch number for ${itemReadableId}`}
             isDisabled={isReadOnly}
             value={values.number}
             onChange={(e) => {
@@ -1146,6 +1238,7 @@ function BatchForm({
               <LuCalendar /> <Trans>Expiration Date</Trans>
             </label>
             <DatePicker
+              aria-label={t`Expiration date`}
               isDisabled={isReadOnly}
               value={
                 values.expirationDate ? parseDate(values.expirationDate) : null
@@ -1188,12 +1281,14 @@ function BatchForm({
           </Await>
         </Suspense>
       </div>
-      {propertiesDisclosure.isOpen && (
+      {propertiesDisclosure.openCount > 0 && (
         <Suspense fallback={null}>
           <Await resolve={batchProperties}>
             {(resolvedBatchProperties) => {
               return (
                 <BatchPropertiesConfig
+                  key={`propertiesDisclosure-${propertiesDisclosure.openCount}`}
+                  open={propertiesDisclosure.isOpen}
                   itemId={line.itemId!}
                   properties={resolvedBatchProperties?.data ?? []}
                   type="modal"
@@ -1233,6 +1328,9 @@ function SerialForm({
   ) => void;
   tracking: ItemTracking | undefined;
 }) {
+  const { t } = useLingui();
+  const [items] = useItems();
+  const itemReadableId = getItemReadableId(items, line.itemId) ?? "";
   const shelfLife = itemShelfLife?.data?.find(
     (sl) => sl.itemId === line.itemId
   );
@@ -1262,26 +1360,17 @@ function SerialForm({
     [serialNumbers]
   );
 
-  const updateSerialNumber = useCallback(
-    async (serialNumber: { index: number; number: string }) => {
-      if (!receipt?.id || !serialNumber.number.trim()) return;
-
-      const error = validateSerialNumber(
-        serialNumber.number,
-        serialNumber.index
-      );
-      if (error) {
-        setErrors((prev) => ({ ...prev, [serialNumber.index]: error }));
-        return;
-      }
+  const saveSerialNumber = useCallback(
+    async (index: number, value: string) => {
+      if (!receipt?.id) return { ok: true, error: null };
 
       const formData = new FormData();
       formData.append("itemId", line.itemId!);
       formData.append("receiptId", receipt.id);
       formData.append("receiptLineId", line.id!);
       formData.append("trackingType", "serial");
-      formData.append("index", serialNumber.index.toString());
-      formData.append("serialNumber", serialNumber.number.trim());
+      formData.append("index", index.toString());
+      formData.append("serialNumber", value);
       if (expiryDate) {
         formData.append("expiryDate", expiryDate);
       }
@@ -1295,31 +1384,30 @@ function SerialForm({
         const result: { error: { message: string } | null } | null = response.ok
           ? await response.json()
           : null;
-
-        if (result && !result.error) {
-          // Clear error if submission was successful
-          setErrors((prev) => {
-            const newErrors = { ...prev };
-            delete newErrors[serialNumber.index];
-            return newErrors;
-          });
-        } else {
-          setErrors((prev) => ({
-            ...prev,
-            [serialNumber.index]:
-              result?.error?.message ?? "Serial number already exists"
-          }));
-        }
-      } catch (error) {
-        if (error instanceof Error && error.message.includes("duplicate")) {
-          setErrors((prev) => ({
-            ...prev,
-            [serialNumber.index]: "Serial number already exists for this item"
-          }));
-        }
+        if (result && !result.error) return { ok: true, error: null };
+        return {
+          ok: false,
+          error: result?.error?.message ?? "Failed to save the serial number"
+        };
+      } catch {
+        return { ok: false, error: "Failed to save the serial number" };
       }
     },
-    [line.id, line.itemId, receipt?.id, validateSerialNumber, expiryDate]
+    [line.id, line.itemId, receipt?.id, expiryDate]
+  );
+
+  const updateSerialNumber = useCallback(
+    async (serialNumber: { index: number; number: string }) => {
+      const { index } = serialNumber;
+      const saved = await saveSerialNumber(index, serialNumber.number.trim());
+      setErrors((prev) => {
+        const next = { ...prev };
+        if (saved.error) next[index] = saved.error;
+        else delete next[index];
+        return next;
+      });
+    },
+    [saveSerialNumber]
   );
 
   const propertiesDisclosure = useDisclosure();
@@ -1357,6 +1445,7 @@ function SerialForm({
             <Trans>Expiration Date (applies to all serials on this line)</Trans>
           </label>
           <DatePicker
+            aria-label={t`Expiration date`}
             isDisabled={isReadOnly}
             value={expiryDate ? parseDate(expiryDate) : null}
             onChange={(date) => setExpiryDate(date?.toString() ?? "")}
@@ -1364,7 +1453,10 @@ function SerialForm({
         </div>
       )}
 
-      <div className="grid grid-cols-1 @min-[42rem]:grid-cols-3 gap-x-4 gap-y-3">
+      <div
+        data-serial-boxes
+        className="grid grid-cols-1 @min-[42rem]:grid-cols-3 gap-x-4 gap-y-3"
+      >
         {serialNumbers.map((serialNumber, index) => (
           <div
             key={`${line.id}-${index}-serial`}
@@ -1372,6 +1464,7 @@ function SerialForm({
           >
             <Input
               placeholder={`Serial ${index + 1}`}
+              aria-label={t`Serial number ${index + 1} for ${itemReadableId}`}
               isDisabled={isReadOnly}
               value={serialNumber.number}
               onChange={(e) => {
@@ -1396,22 +1489,18 @@ function SerialForm({
                 onSerialNumbersChange(newSerialNumbers);
               }}
               onBlur={() => {
-                if (serialNumber.number.trim()) {
-                  updateSerialNumber(serialNumber);
-                }
+                updateSerialNumber(serialNumber);
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
-                  if (serialNumber.number.trim()) {
-                    updateSerialNumber(serialNumber);
-                  }
                   const nextInput = e.currentTarget
-                    .closest("div")
-                    ?.querySelector(`input[placeholder="Serial ${index + 2}"]`);
-                  if (nextInput) {
-                    (nextInput as HTMLElement).focus();
-                  }
+                    .closest("[data-serial-boxes]")
+                    ?.querySelector<HTMLInputElement>(
+                      `input[placeholder="Serial ${index + 2}"]`
+                    );
+                  if (nextInput) nextInput.focus();
+                  else e.currentTarget.blur();
                 }
               }}
               className={cn(errors[index] && "border-destructive")}
@@ -1442,59 +1531,64 @@ function SerialForm({
   );
 }
 
+type SplitReceiptLineModalProps = {
+  line: ReceiptLine;
+  open: boolean;
+  onClose: () => void;
+};
+
 function SplitReceiptLineModal({
+  open,
+  onClose,
+  ...props
+}: SplitReceiptLineModalProps) {
+  return (
+    <Modal open={open} onOpenChange={onClose}>
+      <ModalContent>
+        <SplitReceiptLineBody onClose={onClose} {...props} />
+      </ModalContent>
+    </Modal>
+  );
+}
+
+function SplitReceiptLineBody({
   line,
   onClose
-}: {
-  line: ReceiptLine;
-  onClose: () => void;
-}) {
+}: Omit<SplitReceiptLineModalProps, "open">) {
   const { t } = useLingui();
   const fetcher = useAction<typeof splitAction>({ onSuccess: onClose });
   return (
-    <Modal open onOpenChange={onClose}>
-      <ModalContent>
-        <ValidatedForm
-          method="post"
-          action={path.to.receiptLineSplit}
-          validator={splitValidator}
-          fetcher={fetcher}
-        >
-          <ModalHeader>
-            <ModalTitle>Split Receipt Line</ModalTitle>
-            <ModalDescription>
-              Select the quantity that you'd like to split into a new line.
-            </ModalDescription>
-          </ModalHeader>
+    <ValidatedForm
+      method="post"
+      action={path.to.receiptLineSplit}
+      validator={splitValidator}
+      fetcher={fetcher}
+    >
+      <ModalHeader>
+        <ModalTitle>Split Receipt Line</ModalTitle>
+        <ModalDescription>
+          Select the quantity that you'd like to split into a new line.
+        </ModalDescription>
+      </ModalHeader>
 
-          <ModalBody>
-            <input
-              type="hidden"
-              name="documentId"
-              value={line.receiptId ?? ""}
-            />
-            <input type="hidden" name="documentLineId" value={line.id!} />
-            <input
-              type="hidden"
-              name="locationId"
-              value={line.locationId ?? ""}
-            />
-            <Number
-              name="quantity"
-              label={t`Quantity`}
-              maxValue={line.orderQuantity ?? 0 - 0.0001}
-              minValue={0.0001}
-            />
-          </ModalBody>
-          <ModalFooter>
-            <Button variant="secondary" onClick={onClose}>
-              Cancel
-            </Button>
-            <Submit>Split Line</Submit>
-          </ModalFooter>
-        </ValidatedForm>
-      </ModalContent>
-    </Modal>
+      <ModalBody>
+        <input type="hidden" name="documentId" value={line.receiptId ?? ""} />
+        <input type="hidden" name="documentLineId" value={line.id!} />
+        <input type="hidden" name="locationId" value={line.locationId ?? ""} />
+        <Number
+          name="quantity"
+          label={t`Quantity`}
+          maxValue={line.orderQuantity ?? 0 - 0.0001}
+          minValue={0.0001}
+        />
+      </ModalBody>
+      <ModalFooter>
+        <Button variant="secondary" onClick={onClose}>
+          Cancel
+        </Button>
+        <Submit>Split Line</Submit>
+      </ModalFooter>
+    </ValidatedForm>
   );
 }
 
@@ -1558,7 +1652,7 @@ function useReceiptFiles(receiptId: string) {
           });
 
         if (fileUpload.error) {
-          toast.error(`Failed to upload file: ${file.name}`);
+          toastError(`Failed to upload file: ${file.name}`, fileUpload.error);
         } else if (fileUpload.data?.path) {
           toast.success(`Uploaded: ${file.name}`);
           const formData = new FormData();
@@ -1592,7 +1686,7 @@ function useReceiptFiles(receiptId: string) {
         .remove([getPath(file, lineId)]);
 
       if (error) {
-        toast.error(error.message || "Error deleting file");
+        toastError("Error deleting file", error);
         return;
       }
 

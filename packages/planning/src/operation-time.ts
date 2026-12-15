@@ -23,7 +23,10 @@ export function targetCycles(
   return Math.ceil(partsQuantity / ppc);
 }
 
-export function normalizeTimeBasis(value: unknown): "Piece" | "Cycle" {
+export const operationTimeBasisValues = ["Piece", "Cycle"] as const;
+export type OperationTimeBasis = (typeof operationTimeBasisValues)[number];
+
+export function normalizeTimeBasis(value: unknown): OperationTimeBasis {
   return value === "Cycle" ? "Cycle" : "Piece";
 }
 

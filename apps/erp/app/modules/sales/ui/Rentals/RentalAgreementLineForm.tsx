@@ -15,7 +15,7 @@ import {
   ModalCardHeader,
   ModalCardProvider,
   ModalCardTitle,
-  toast,
+  toastError,
   VStack
 } from "@carbon/react";
 import type { DefaultRentalRates, RateUnit } from "@carbon/utils";
@@ -72,6 +72,7 @@ type RentalAgreementLineFormProps = {
   /** Close the modal on submit — only when the modal is page state; as its
    *  own route, closing navigates away and would cancel the post. */
   closeOnSubmit?: boolean;
+  open?: boolean;
   onClose?: () => void;
 };
 
@@ -87,6 +88,7 @@ const RentalAgreementLineForm = ({
   isLocked = false,
   type = "modal",
   closeOnSubmit = false,
+  open = true,
   onClose
 }: RentalAgreementLineFormProps) => {
   const { t } = useLingui();
@@ -149,7 +151,7 @@ const RentalAgreementLineForm = ({
       itemIds: [itemId]
     });
     if (error) {
-      toast.error(t`Failed to load the rental rates`);
+      toastError(t`Failed to load the rental rates`, error);
       return;
     }
     const defaults = data[itemId] ?? null;
@@ -192,7 +194,7 @@ const RentalAgreementLineForm = ({
 
   return (
     <ModalCardProvider type={type}>
-      <ModalCard onClose={onClose}>
+      <ModalCard open={open} onClose={onClose}>
         <ModalCardContent size="xlarge">
           <ValidatedForm
             defaultValues={initialValues}
@@ -285,6 +287,7 @@ const RentalAgreementLineForm = ({
 
                 <div className="w-full">
                   <Button
+                    aria-expanded={showClassification}
                     variant="ghost"
                     size="sm"
                     className="-ml-2"
@@ -378,8 +381,9 @@ const RentalAgreementLineForm = ({
       </ModalCard>
       {/* Outside the line's form: a form inside another form's React tree
           would bubble its submit through the portal to the outer one. */}
-      {showOverride && lease && initialValues.id && (
+      {lease && initialValues.id && (
         <LeaseClassificationOverrideModal
+          open={showOverride}
           rentalAgreementId={initialValues.rentalAgreementId}
           lineId={initialValues.id}
           classification={lease.classification}

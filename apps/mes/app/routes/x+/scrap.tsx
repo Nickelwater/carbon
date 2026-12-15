@@ -12,6 +12,7 @@ import type { ActionFunctionArgs } from "react-router";
 import { data } from "react-router";
 import { erpPosting } from "~/services/erp";
 import { scrapQuantityValidator } from "~/services/models";
+import { abilityBlockRefusal } from "~/services/operations.service";
 import { accrueToolLifeForOperation } from "~/services/tool-life.service";
 
 export async function action({ request }: ActionFunctionArgs) {
@@ -52,6 +53,15 @@ export async function action({ request }: ActionFunctionArgs) {
     laborProductionEventId,
     machineProductionEventId
   } = validation.data;
+
+  const refusal = await abilityBlockRefusal(serviceRole, {
+    operationId: jobOperationId,
+    employeeId: userId,
+    companyId
+  });
+  if (refusal) {
+    return data({}, await flash(request, error(null, refusal)));
+  }
 
   // One transactional posting: Scrap productionQuantity row, BOM
   // backflush, tracked-entity terminal status + replacement serial spawn

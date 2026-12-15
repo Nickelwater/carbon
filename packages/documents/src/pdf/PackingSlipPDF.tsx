@@ -4,26 +4,29 @@
 
 import type { Database } from "@carbon/database";
 import type { JSONContent } from "@carbon/react";
-import { Fragment } from "react";
 import type { DocumentTemplate, ResolvedSection } from "../template";
 import {
-  DEFAULT_HEADER_OPTIONS,
-  interpolateContent,
-  resolveTemplate
+  documentValues,
+  packingSlipTexts,
+  resolveTemplate,
+  type ValueCollector
 } from "../template";
 import type { PDF } from "../types";
 import { resolveRegistrationLine } from "../utils/shared";
+import { DocumentPage } from "./blocks/DocumentPage";
+import { documentChrome } from "./blocks/documentChrome";
 import type {
   PackingSlipData,
+  PackingSlipDocumentType,
   PackingSlipRentalUnit
 } from "./blocks/packingSlip";
 import {
   buildPackingSlipVars,
   packingSlipBlockRegistry
 } from "./blocks/packingSlip";
-import { Template } from "./components";
 
 interface PackingSlipProps extends PDF {
+  valueCollector?: ValueCollector;
   customer:
     | Database["public"]["Tables"]["customer"]["Row"]
     | Database["public"]["Tables"]["supplier"]["Row"];
@@ -45,9 +48,17 @@ interface PackingSlipProps extends PDF {
   thumbnails?: Record<string, string | null>;
   template?: DocumentTemplate | null;
   sections?: Record<string, ResolvedSection>;
+  /** Which title prints, and what the customer reference is called. */
+  documentType?: PackingSlipDocumentType;
+  /**
+   * Title of an unedited packing slip. A saved template title replaces it.
+   * Delivery tickets and receiving reports use their template titles.
+   */
+  title?: string;
 }
 
 const PackingSlipPDF = ({
+  valueCollector,
   company,
   customer,
   meta,
@@ -65,6 +76,7 @@ const PackingSlipPDF = ({
   paymentTerm,
   shippingMethod,
   title = "Pack List",
+  documentType = "packingSlip",
   locale,
   trackedEntities,
   rentalUnits,
@@ -72,20 +84,44 @@ const PackingSlipPDF = ({
   template,
   sections = {}
 }: PackingSlipProps) => {
-  const { blocks, theme, settings, headerSectionId, footerSectionId } =
-    resolveTemplate("packingSlip", template);
+  const resolved = resolveTemplate("packingSlip", template);
+  const { theme, settings, footerSectionId } = resolved;
 
-  const vars = buildPackingSlipVars({
-    shipment,
-    customer,
-    shippingAddress,
-    company
+  const values = documentValues(settings.valueEdits, valueCollector);
+  const vars = values.document(
+    buildPackingSlipVars({
+      shipment,
+      customer,
+      customerReference,
+      sourceDocument,
+      sourceDocumentId,
+      shippingAddress,
+      shippingMethod,
+      paymentTerm,
+      company,
+      locale
+    })
+  );
+  const chrome = documentChrome({
+    texts: packingSlipTexts.document,
+    template: resolved,
+    vars,
+    sections
   });
-
-  const headerOptions = {
-    ...DEFAULT_HEADER_OPTIONS,
-    ...(headerSectionId ? (sections[headerSectionId]?.config ?? {}) : {})
-  };
+  const { dt, documentNumber, headerOptions } = chrome;
+  const templatedTitle = dt(
+    documentType === "deliveryTicket"
+      ? "rentalTitle"
+      : documentType === "receivingReport"
+        ? "receivingReportTitle"
+        : "title"
+  );
+  // An unedited packing slip prints "Pack List". A saved template title,
+  // and delivery tickets and receiving reports, print the template text.
+  const documentTitle =
+    documentType === "packingSlip" && settings.text?.title == null
+      ? title
+      : templatedTitle;
 
   const registration = resolveRegistrationLine({
     company,
@@ -96,7 +132,8 @@ const PackingSlipPDF = ({
   });
 
   const data: PackingSlipData = {
-    title,
+    documentTitle,
+    documentNumber,
     company,
     locale,
     customer,
@@ -104,6 +141,7 @@ const PackingSlipPDF = ({
     lineCustomerReferences,
     linePurchaseOrderLines,
     lineCustomerParts,
+    documentType,
     sourceDocument,
     sourceDocumentId,
     shipment,
@@ -118,54 +156,23 @@ const PackingSlipPDF = ({
     thumbnails,
     theme,
     sections,
+    values,
     vars,
     headerOptions
   };
 
-  const headerSection = headerSectionId
-    ? sections[headerSectionId]?.content
-    : undefined;
-  const footerSection = footerSectionId
-    ? sections[footerSectionId]?.content
-    : undefined;
-  const headerContent = headerSection
-    ? interpolateContent(headerSection, vars)
-    : undefined;
-  const footerContent = footerSection
-    ? interpolateContent(footerSection, vars)
-    : undefined;
-
-  const showHeader = headerSectionId !== null;
-  const showFooter = footerSectionId !== null;
-  const visibleBlocks = blocks.filter(
-    (block) => block.visible && !(block.type === "header" && !showHeader)
-  );
-
   return (
-    <Template
-      theme={theme}
-      title={title}
-      meta={{
-        author: meta?.author ?? "Carbon",
-        keywords: meta?.keywords ?? "packing slip",
-        subject: meta?.subject ?? "Packing Slip"
-      }}
-      footerLabel={registration.label}
+    <DocumentPage
+      chrome={{ ...chrome, documentTitle }}
+      template={resolved}
+      meta={meta}
+      keywords="packing slip"
       footerDocumentId={shipment?.shipmentId}
-      showFooter={showFooter}
-      showPageNumbers={settings.showPageNumbers}
-      pageNumberFormat={settings.pageNumberFormat}
+      footerLabel={registration.label}
       showRegistrationLine={registration.show}
-      fontFamily={settings.fontFamily}
-      headerContent={headerContent}
-      footerContent={footerContent}
-    >
-      {visibleBlocks.map((block) => {
-        const render = packingSlipBlockRegistry[block.type];
-        if (!render) return null;
-        return <Fragment key={block.id}>{render({ block, data })}</Fragment>;
-      })}
-    </Template>
+      registry={packingSlipBlockRegistry}
+      data={data}
+    />
   );
 };
 
