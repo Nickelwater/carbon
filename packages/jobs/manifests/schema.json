@@ -1,11 +1,11 @@
 {
   "kind": "carbon-company-backup",
   "version": 1,
-  "schemaVersion": "20261110133830",
+  "schemaVersion": "20261110140000",
   "sourceCompanyId": "schema-baseline",
   "sourceCompanyGroupId": null,
   "sourceCompanyName": null,
-  "exportedAt": "2026-11-10T14:09:41.085Z",
+  "exportedAt": "2026-12-16T13:05:14.872Z",
   "exportedBy": "schema-baseline",
   "label": "schema baseline",
   "includeStorage": "none",
@@ -451,12 +451,12 @@
         "qualityIssueTarget",
         "consoleEnabled",
         "timeCardEnabled",
-        "printing",
         "updateLeadTimesOnReceipt",
         "enforceInspectionFourEyes",
         "samplingStandard",
         "inventoryShelfLife",
         "accountingEnabled",
+        "printing",
         "assetTaxDepreciationEnabled",
         "assetTaxRate",
         "showSupplierReadableId",
@@ -467,14 +467,16 @@
         "incompletePickingListPolicy",
         "includeMaterialsOnTraveler",
         "returnPickedMaterialTiming",
-        "salesRuleNotificationGroup",
         "showCurrencyTrailingZeros",
         "requireMfa",
+        "salesRuleNotificationGroup",
         "allowLowercaseItemIds",
         "includeOperationsOnTraveler",
         "requireSupplierContactAndLocation",
         "requireCustomerContactAndLocation",
         "showBomExplorerReadableId",
+        "payPeriodLengthDays",
+        "payPeriodAnchorDate",
         "defaultResponsibleEmployee",
         "rescheduleToleranceDays",
         "forecastConsumptionBackwardPeriods",
@@ -2289,7 +2291,12 @@
         "createdAt",
         "updatedBy",
         "updatedAt",
-        "tags"
+        "tags",
+        "lifeBasis",
+        "lifeLimit",
+        "lifeRemaining",
+        "isPermanent",
+        "dedicatedPartReadableId"
       ]
     },
     {
@@ -2869,6 +2876,7 @@
         "createdAt",
         "updatedBy",
         "updatedAt",
+        "documentFamilyId",
         "samplingPlanType",
         "samplingSampleSize",
         "samplingPercentage",
@@ -2978,6 +2986,44 @@
         "createdAt",
         "updatedBy",
         "updatedAt"
+      ]
+    },
+    {
+      "name": "itemInspectionPolicy",
+      "rows": 0,
+      "columns": [
+        "id",
+        "companyId",
+        "itemId",
+        "inspectionType",
+        "required",
+        "type",
+        "sampleSize",
+        "percentage",
+        "aql",
+        "inspectionLevel",
+        "severity",
+        "inspectionDocumentId",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    {
+      "name": "itemPackaging",
+      "rows": 0,
+      "columns": [
+        "itemId",
+        "boxQuantity",
+        "partWeight",
+        "standardPackagingItemId",
+        "companyId",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt",
+        "customFields"
       ]
     },
     {
@@ -3154,7 +3200,25 @@
         "readableId",
         "itemId",
         "expirationDate",
+        "lifeRemaining",
         "updatedBy"
+      ]
+    },
+    {
+      "name": "toolLifeLedger",
+      "rows": 0,
+      "columns": [
+        "id",
+        "toolId",
+        "trackedEntityId",
+        "companyId",
+        "delta",
+        "balanceAfter",
+        "sourceType",
+        "sourceId",
+        "reason",
+        "createdAt",
+        "createdBy"
       ]
     },
     {
@@ -3271,6 +3335,7 @@
         "embedding",
         "salesContactId",
         "defaultCc",
+        "contractCustomer",
         "intercompanyCompanyId",
         "readableId"
       ]
@@ -3746,11 +3811,11 @@
       ]
     },
     {
-      "name": "inspectionSample",
+      "name": "inboundInspectionSample",
       "rows": 0,
       "columns": [
         "id",
-        "inspectionId",
+        "inboundInspectionId",
         "trackedEntityId",
         "status",
         "notes",
@@ -3760,7 +3825,84 @@
         "createdAt",
         "createdBy",
         "updatedAt",
+        "updatedBy",
+        "sampleIndex",
+        "statusOverridden"
+      ]
+    },
+    {
+      "name": "inboundInspectionSampleMeasurement",
+      "rows": 0,
+      "columns": [
+        "id",
+        "inboundInspectionSampleId",
+        "inspectionFeatureId",
+        "measuredValue",
+        "inTolerance",
+        "companyId",
+        "createdAt",
+        "createdBy",
+        "updatedAt",
         "updatedBy"
+      ]
+    },
+    {
+      "name": "inspectionDependency",
+      "rows": 0,
+      "columns": [
+        "id",
+        "companyId",
+        "dependentInspectionId",
+        "prerequisiteInspectionId",
+        "required",
+        "status",
+        "waivedBy",
+        "waivedAt",
+        "waiveReason",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    {
+      "name": "inspectionSample",
+      "rows": 0,
+      "columns": [
+        "id",
+        "companyId",
+        "inspectionId",
+        "trackedEntityId",
+        "sampleIndex",
+        "status",
+        "statusOverridden",
+        "notes",
+        "inspectedBy",
+        "inspectedAt",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    {
+      "name": "inspectionSampleMeasurement",
+      "rows": 0,
+      "columns": [
+        "id",
+        "companyId",
+        "inspectionSampleId",
+        "inspectionFeatureId",
+        "measuredValue",
+        "measuredValueNumeric",
+        "inTolerance",
+        "gaugeId",
+        "gaugeOverride",
+        "gaugeOverrideReason",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
       ]
     },
     {
@@ -3921,6 +4063,28 @@
       "columns": ["jobId", "userId"]
     },
     {
+      "name": "jobOperationInspectionPlan",
+      "rows": 0,
+      "columns": [
+        "id",
+        "companyId",
+        "jobOperationId",
+        "methodOperationInspectionPlanId",
+        "inspectionDocumentId",
+        "triggerType",
+        "firstTriggerAt",
+        "interval",
+        "samplesPerRun",
+        "requiredForLotAcceptance",
+        "reaction",
+        "active",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    {
       "name": "jobOperationNote",
       "rows": 0,
       "columns": [
@@ -3999,7 +4163,11 @@
         "createdAt",
         "createdBy",
         "updatedAt",
-        "updatedBy"
+        "updatedBy",
+        "issuedAt",
+        "issuedBy",
+        "autoIssued",
+        "trackedEntityId"
       ]
     },
     {
@@ -4299,6 +4467,25 @@
       "columns": ["quoteId", "userId"]
     },
     {
+      "name": "quotePart",
+      "rows": 0,
+      "columns": [
+        "id",
+        "quoteId",
+        "readableId",
+        "name",
+        "description",
+        "defaultMethodType",
+        "unitOfMeasureCode",
+        "modelUploadId",
+        "companyId",
+        "createdAt",
+        "createdBy",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    {
       "name": "quoteLine",
       "rows": 0,
       "columns": [
@@ -4330,6 +4517,8 @@
         "unitPricePrecision",
         "externalNotes",
         "configuration",
+        "quotePartId",
+        "lineNumber",
         "pricingRuleId",
         "priceTrace",
         "sortOrder"
@@ -4767,6 +4956,7 @@
         "overheadRate",
         "tags",
         "departmentId",
+        "setupRate",
         "alwaysOn",
         "batchCapacity",
         "minimumBatchQuantity"
@@ -5149,6 +5339,7 @@
         "customFields",
         "departmentId",
         "tags",
+        "enrollId",
         "laborCategoryId",
         "defaultStorageUnitId",
         "flsaStatus",
@@ -5525,7 +5716,9 @@
       "rows": 0,
       "columns": [
         "id",
+        "companyId",
         "inspectionId",
+        "type",
         "itemId",
         "itemReadableId",
         "supplierId",
@@ -5539,23 +5732,23 @@
         "inspectionLevel",
         "severity",
         "codeLetter",
+        "inspectionDocumentId",
         "status",
         "notes",
         "dispositionedBy",
         "dispositionedAt",
-        "companyId",
-        "createdAt",
+        "locationId",
+        "storageUnitId",
         "createdBy",
-        "updatedAt",
+        "createdAt",
         "updatedBy",
-        "inspectionDocumentId",
+        "updatedAt",
         "sourceDocument",
         "sourceDocumentId",
         "sourceDocumentLineId",
         "sourceDocumentReadableId",
         "workCenterId",
         "assignee",
-        "storageUnitId",
         "acceptedQuantity"
       ]
     },
@@ -5584,12 +5777,13 @@
       "rows": 0,
       "columns": [
         "id",
+        "companyId",
         "nonConformanceId",
         "inspectionId",
-        "companyId",
-        "createdAt",
         "createdBy",
-        "updatedBy"
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
       ]
     },
     {
@@ -5597,6 +5791,7 @@
       "rows": 0,
       "columns": [
         "id",
+        "companyId",
         "inspectionId",
         "itemId",
         "supplierId",
@@ -5608,10 +5803,10 @@
         "sampleSize",
         "defectsFound",
         "outcome",
-        "companyId",
-        "createdAt",
         "createdBy",
-        "updatedBy"
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
       ]
     },
     {
@@ -5811,8 +6006,32 @@
         "operationMinimumCost",
         "operationLeadTime",
         "operationUnitCost",
+        "partsPerCycle",
+        "timeBasis",
+        "operatorAttention",
         "assemblyInstructionId",
         "inspectionDocumentId"
+      ]
+    },
+    {
+      "name": "methodOperationInspectionPlan",
+      "rows": 0,
+      "columns": [
+        "id",
+        "companyId",
+        "methodOperationId",
+        "inspectionDocumentId",
+        "triggerType",
+        "firstTriggerAt",
+        "interval",
+        "samplesPerRun",
+        "requiredForLotAcceptance",
+        "reaction",
+        "active",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
       ]
     },
     {
@@ -5959,6 +6178,19 @@
       "name": "jobMaterialStep",
       "rows": 0,
       "columns": ["jobMaterialId", "jobOperationStepId", "quantity"]
+    },
+    {
+      "name": "nonConformanceInboundInspection",
+      "rows": 0,
+      "columns": [
+        "id",
+        "nonConformanceId",
+        "inboundInspectionId",
+        "companyId",
+        "createdAt",
+        "createdBy",
+        "updatedBy"
+      ]
     },
     {
       "name": "nonConformancePurchaseReturnOrderLine",
@@ -6746,6 +6978,48 @@
       ]
     },
     {
+      "name": "inspectionInProcess",
+      "rows": 0,
+      "columns": [
+        "id",
+        "companyId",
+        "inspectionId",
+        "jobId",
+        "jobOperationId",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt",
+        "jobOperationInspectionPlanId",
+        "triggerType",
+        "triggerOrdinal",
+        "triggerThreshold",
+        "triggerProductionQuantityId",
+        "triggerProductionEventId",
+        "dueAt",
+        "completedAt",
+        "samplesPerRun",
+        "requiredForLotAcceptance",
+        "reaction"
+      ]
+    },
+    {
+      "name": "inspectionLot",
+      "rows": 0,
+      "columns": [
+        "id",
+        "companyId",
+        "inspectionId",
+        "jobId",
+        "jobOperationId",
+        "outputLotKey",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    {
       "name": "jobMakeMethod",
       "rows": 0,
       "columns": [
@@ -6851,9 +7125,13 @@
         "targetQuantity",
         "manuallyScheduled",
         "reworkId",
+        "partsPerCycle",
+        "timeBasis",
+        "operatorAttention",
+        "setupRate",
         "assemblyInstructionId",
-        "readyAt",
         "inspectionDocumentId",
+        "readyAt",
         "projectedCompletionAt",
         "jobOperationBatchId"
       ]
@@ -7551,7 +7829,8 @@
         "updatedBy",
         "customFields",
         "tags",
-        "version"
+        "version",
+        "quotePartId"
       ]
     },
     {
@@ -7625,6 +7904,10 @@
         "workInstruction",
         "tags",
         "procedureId",
+        "partsPerCycle",
+        "timeBasis",
+        "operatorAttention",
+        "setupRate",
         "assemblyInstructionId",
         "inspectionDocumentId"
       ]
@@ -7752,6 +8035,21 @@
         "requiresSerialTracking",
         "requiresBatchTracking",
         "requiresInspection"
+      ]
+    },
+    {
+      "name": "inspectionReceipt",
+      "rows": 0,
+      "columns": [
+        "id",
+        "companyId",
+        "inspectionId",
+        "receiptId",
+        "receiptLineId",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
       ]
     },
     {
@@ -7926,6 +8224,7 @@
         "internalNotes",
         "externalNotes",
         "sentDate",
+        "lineNumber",
         "accountId",
         "nonTaxableAddOnCost",
         "pricingRuleId",
@@ -8375,6 +8674,64 @@
         "supplierInteractionId",
         "postedBy",
         "inspectionStatus"
+      ]
+    },
+    {
+      "name": "inboundInspection",
+      "rows": 0,
+      "columns": [
+        "id",
+        "inboundInspectionId",
+        "receiptLineId",
+        "receiptId",
+        "itemId",
+        "itemReadableId",
+        "supplierId",
+        "lotSize",
+        "samplingStandard",
+        "samplingPlanType",
+        "sampleSize",
+        "acceptanceNumber",
+        "rejectionNumber",
+        "aql",
+        "inspectionLevel",
+        "severity",
+        "codeLetter",
+        "status",
+        "notes",
+        "dispositionedBy",
+        "dispositionedAt",
+        "companyId",
+        "createdAt",
+        "createdBy",
+        "updatedAt",
+        "updatedBy",
+        "sourceType",
+        "jobId",
+        "jobOperationId",
+        "inspectionDocumentId"
+      ]
+    },
+    {
+      "name": "inboundInspectionHistory",
+      "rows": 0,
+      "columns": [
+        "id",
+        "inboundInspectionId",
+        "itemId",
+        "supplierId",
+        "samplingStandard",
+        "severity",
+        "inspectionLevel",
+        "aql",
+        "lotSize",
+        "sampleSize",
+        "defectsFound",
+        "outcome",
+        "companyId",
+        "createdAt",
+        "createdBy",
+        "updatedBy"
       ]
     },
     {

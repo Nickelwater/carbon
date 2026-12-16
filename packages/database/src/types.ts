@@ -8493,6 +8493,8 @@ export type Database = {
           mrpRunTime: string | null
           operationsDispatchNotificationGroup: string[] | null
           otherDispatchNotificationGroup: string[] | null
+          payPeriodAnchorDate: string
+          payPeriodLengthDays: number
           plmReleaseControl: string
           postAppliedBurden: boolean
           preventNegativeBackflush: boolean
@@ -8588,6 +8590,8 @@ export type Database = {
           mrpRunTime?: string | null
           operationsDispatchNotificationGroup?: string[] | null
           otherDispatchNotificationGroup?: string[] | null
+          payPeriodAnchorDate?: string
+          payPeriodLengthDays?: number
           plmReleaseControl?: string
           postAppliedBurden?: boolean
           preventNegativeBackflush?: boolean
@@ -8683,6 +8687,8 @@ export type Database = {
           mrpRunTime?: string | null
           operationsDispatchNotificationGroup?: string[] | null
           otherDispatchNotificationGroup?: string[] | null
+          payPeriodAnchorDate?: string
+          payPeriodLengthDays?: number
           plmReleaseControl?: string
           postAppliedBurden?: boolean
           preventNegativeBackflush?: boolean
@@ -18647,6 +18653,7 @@ export type Database = {
           customFields: Json | null
           defaultStorageUnitId: string | null
           departmentId: string | null
+          enrollId: string | null
           flsaStatus: Database["public"]["Enums"]["flsaStatus"] | null
           id: string
           isOfficer: boolean
@@ -18666,6 +18673,7 @@ export type Database = {
           customFields?: Json | null
           defaultStorageUnitId?: string | null
           departmentId?: string | null
+          enrollId?: string | null
           flsaStatus?: Database["public"]["Enums"]["flsaStatus"] | null
           id: string
           isOfficer?: boolean
@@ -18685,6 +18693,7 @@ export type Database = {
           customFields?: Json | null
           defaultStorageUnitId?: string | null
           departmentId?: string | null
+          enrollId?: string | null
           flsaStatus?: Database["public"]["Enums"]["flsaStatus"] | null
           id?: string
           isOfficer?: boolean
@@ -23735,6 +23744,978 @@ export type Database = {
           }
         ]
       }
+      inboundInspection: {
+        Row: {
+          acceptanceNumber: number
+          aql: number | null
+          codeLetter: string | null
+          companyId: string
+          createdAt: string
+          createdBy: string
+          dispositionedAt: string | null
+          dispositionedBy: string | null
+          id: string
+          inboundInspectionId: string
+          inspectionDocumentId: string | null
+          inspectionLevel: Database["public"]["Enums"]["inspectionLevel"] | null
+          itemId: string
+          itemReadableId: string | null
+          jobId: string | null
+          jobOperationId: string | null
+          lotSize: number
+          notes: string | null
+          receiptId: string | null
+          receiptLineId: string | null
+          rejectionNumber: number
+          sampleSize: number
+          samplingPlanType: Database["public"]["Enums"]["samplingPlanType"]
+          samplingStandard: Database["public"]["Enums"]["samplingStandard"]
+          severity: Database["public"]["Enums"]["inspectionSeverity"] | null
+          sourceType: Database["public"]["Enums"]["inspectionSourceType"]
+          status: Database["public"]["Enums"]["inspectionStatusType"]
+          supplierId: string | null
+          updatedAt: string | null
+          updatedBy: string | null
+        }
+        Insert: {
+          acceptanceNumber: number
+          aql?: number | null
+          codeLetter?: string | null
+          companyId: string
+          createdAt?: string
+          createdBy: string
+          dispositionedAt?: string | null
+          dispositionedBy?: string | null
+          id?: string
+          inboundInspectionId: string
+          inspectionDocumentId?: string | null
+          inspectionLevel?:
+            | Database["public"]["Enums"]["inspectionLevel"]
+            | null
+          itemId: string
+          itemReadableId?: string | null
+          jobId?: string | null
+          jobOperationId?: string | null
+          lotSize: number
+          notes?: string | null
+          receiptId?: string | null
+          receiptLineId?: string | null
+          rejectionNumber: number
+          sampleSize: number
+          samplingPlanType: Database["public"]["Enums"]["samplingPlanType"]
+          samplingStandard: Database["public"]["Enums"]["samplingStandard"]
+          severity?: Database["public"]["Enums"]["inspectionSeverity"] | null
+          sourceType?: Database["public"]["Enums"]["inspectionSourceType"]
+          status?: Database["public"]["Enums"]["inspectionStatusType"]
+          supplierId?: string | null
+          updatedAt?: string | null
+          updatedBy?: string | null
+        }
+        Update: {
+          acceptanceNumber?: number
+          aql?: number | null
+          codeLetter?: string | null
+          companyId?: string
+          createdAt?: string
+          createdBy?: string
+          dispositionedAt?: string | null
+          dispositionedBy?: string | null
+          id?: string
+          inboundInspectionId?: string
+          inspectionDocumentId?: string | null
+          inspectionLevel?:
+            | Database["public"]["Enums"]["inspectionLevel"]
+            | null
+          itemId?: string
+          itemReadableId?: string | null
+          jobId?: string | null
+          jobOperationId?: string | null
+          lotSize?: number
+          notes?: string | null
+          receiptId?: string | null
+          receiptLineId?: string | null
+          rejectionNumber?: number
+          sampleSize?: number
+          samplingPlanType?: Database["public"]["Enums"]["samplingPlanType"]
+          samplingStandard?: Database["public"]["Enums"]["samplingStandard"]
+          severity?: Database["public"]["Enums"]["inspectionSeverity"] | null
+          sourceType?: Database["public"]["Enums"]["inspectionSourceType"]
+          status?: Database["public"]["Enums"]["inspectionStatusType"]
+          supplierId?: string | null
+          updatedAt?: string | null
+          updatedBy?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "inboundInspection_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "company"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "customFieldTables"
+            referencedColumns: ["companyId"]
+          },
+          {
+            foreignKeyName: "inboundInspection_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "integrations"
+            referencedColumns: ["companyId"]
+          },
+          {
+            foreignKeyName: "inboundInspection_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          },
+          {
+            foreignKeyName: "inboundInspection_dispositionedBy_fkey"
+            columns: ["dispositionedBy"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_dispositionedBy_fkey"
+            columns: ["dispositionedBy"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_dispositionedBy_fkey"
+            columns: ["dispositionedBy"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_dispositionedBy_fkey"
+            columns: ["dispositionedBy"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_dispositionedBy_fkey"
+            columns: ["dispositionedBy"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          },
+          {
+            foreignKeyName: "inboundInspection_inspectionDocumentId_fkey"
+            columns: ["inspectionDocumentId"]
+            isOneToOne: false
+            referencedRelation: "inspectionDocument"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_inspectionDocumentId_fkey"
+            columns: ["inspectionDocumentId"]
+            isOneToOne: false
+            referencedRelation: "inspectionDocuments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_itemId_fkey"
+            columns: ["itemId"]
+            isOneToOne: false
+            referencedRelation: "consumables"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_itemId_fkey"
+            columns: ["itemId"]
+            isOneToOne: false
+            referencedRelation: "item"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_itemId_fkey"
+            columns: ["itemId"]
+            isOneToOne: false
+            referencedRelation: "materials"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_itemId_fkey"
+            columns: ["itemId"]
+            isOneToOne: false
+            referencedRelation: "parts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_itemId_fkey"
+            columns: ["itemId"]
+            isOneToOne: false
+            referencedRelation: "services"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_itemId_fkey"
+            columns: ["itemId"]
+            isOneToOne: false
+            referencedRelation: "tools"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_jobId_fkey"
+            columns: ["jobId"]
+            isOneToOne: false
+            referencedRelation: "job"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_jobId_fkey"
+            columns: ["jobId"]
+            isOneToOne: false
+            referencedRelation: "jobs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_jobId_fkey"
+            columns: ["jobId"]
+            isOneToOne: false
+            referencedRelation: "openProductionOrders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_jobOperationId_fkey"
+            columns: ["jobOperationId"]
+            isOneToOne: false
+            referencedRelation: "jobOperation"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_jobOperationId_fkey"
+            columns: ["jobOperationId"]
+            isOneToOne: false
+            referencedRelation: "jobOperationQueueTime"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_jobOperationId_fkey"
+            columns: ["jobOperationId"]
+            isOneToOne: false
+            referencedRelation: "jobOperationsWithDependencies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_jobOperationId_fkey"
+            columns: ["jobOperationId"]
+            isOneToOne: false
+            referencedRelation: "jobOperationsWithMakeMethods"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_receiptId_fkey"
+            columns: ["receiptId"]
+            isOneToOne: false
+            referencedRelation: "receipt"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_receiptId_fkey"
+            columns: ["receiptId"]
+            isOneToOne: false
+            referencedRelation: "receipts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_receiptLineId_fkey"
+            columns: ["receiptLineId"]
+            isOneToOne: true
+            referencedRelation: "receiptLine"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_receiptLineId_fkey"
+            columns: ["receiptLineId"]
+            isOneToOne: true
+            referencedRelation: "receiptLines"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_supplierId_fkey"
+            columns: ["supplierId", "companyId"]
+            isOneToOne: false
+            referencedRelation: "purchaseOrderSuppliers"
+            referencedColumns: ["id", "companyId"]
+          },
+          {
+            foreignKeyName: "inboundInspection_supplierId_fkey"
+            columns: ["supplierId", "companyId"]
+            isOneToOne: false
+            referencedRelation: "supplier"
+            referencedColumns: ["id", "companyId"]
+          },
+          {
+            foreignKeyName: "inboundInspection_supplierId_fkey"
+            columns: ["supplierId", "companyId"]
+            isOneToOne: false
+            referencedRelation: "suppliers"
+            referencedColumns: ["id", "companyId"]
+          },
+          {
+            foreignKeyName: "inboundInspection_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspection_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          }
+        ]
+      }
+      inboundInspectionHistory: {
+        Row: {
+          aql: number | null
+          companyId: string
+          createdAt: string
+          createdBy: string
+          defectsFound: number
+          id: string
+          inboundInspectionId: string
+          inspectionLevel: Database["public"]["Enums"]["inspectionLevel"] | null
+          itemId: string
+          lotSize: number
+          outcome: string
+          sampleSize: number
+          samplingStandard: Database["public"]["Enums"]["samplingStandard"]
+          severity: Database["public"]["Enums"]["inspectionSeverity"]
+          supplierId: string | null
+          updatedBy: string | null
+        }
+        Insert: {
+          aql?: number | null
+          companyId: string
+          createdAt?: string
+          createdBy: string
+          defectsFound: number
+          id?: string
+          inboundInspectionId: string
+          inspectionLevel?:
+            | Database["public"]["Enums"]["inspectionLevel"]
+            | null
+          itemId: string
+          lotSize: number
+          outcome: string
+          sampleSize: number
+          samplingStandard: Database["public"]["Enums"]["samplingStandard"]
+          severity: Database["public"]["Enums"]["inspectionSeverity"]
+          supplierId?: string | null
+          updatedBy?: string | null
+        }
+        Update: {
+          aql?: number | null
+          companyId?: string
+          createdAt?: string
+          createdBy?: string
+          defectsFound?: number
+          id?: string
+          inboundInspectionId?: string
+          inspectionLevel?:
+            | Database["public"]["Enums"]["inspectionLevel"]
+            | null
+          itemId?: string
+          lotSize?: number
+          outcome?: string
+          sampleSize?: number
+          samplingStandard?: Database["public"]["Enums"]["samplingStandard"]
+          severity?: Database["public"]["Enums"]["inspectionSeverity"]
+          supplierId?: string | null
+          updatedBy?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "inboundInspectionHistory_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "company"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "customFieldTables"
+            referencedColumns: ["companyId"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "integrations"
+            referencedColumns: ["companyId"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_inboundInspectionId_fkey"
+            columns: ["inboundInspectionId"]
+            isOneToOne: false
+            referencedRelation: "inboundInspection"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_itemId_fkey"
+            columns: ["itemId"]
+            isOneToOne: false
+            referencedRelation: "consumables"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_itemId_fkey"
+            columns: ["itemId"]
+            isOneToOne: false
+            referencedRelation: "item"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_itemId_fkey"
+            columns: ["itemId"]
+            isOneToOne: false
+            referencedRelation: "materials"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_itemId_fkey"
+            columns: ["itemId"]
+            isOneToOne: false
+            referencedRelation: "parts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_itemId_fkey"
+            columns: ["itemId"]
+            isOneToOne: false
+            referencedRelation: "services"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_itemId_fkey"
+            columns: ["itemId"]
+            isOneToOne: false
+            referencedRelation: "tools"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_supplierId_fkey"
+            columns: ["supplierId", "companyId"]
+            isOneToOne: false
+            referencedRelation: "purchaseOrderSuppliers"
+            referencedColumns: ["id", "companyId"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_supplierId_fkey"
+            columns: ["supplierId", "companyId"]
+            isOneToOne: false
+            referencedRelation: "supplier"
+            referencedColumns: ["id", "companyId"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_supplierId_fkey"
+            columns: ["supplierId", "companyId"]
+            isOneToOne: false
+            referencedRelation: "suppliers"
+            referencedColumns: ["id", "companyId"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionHistory_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          }
+        ]
+      }
+      inboundInspectionSample: {
+        Row: {
+          companyId: string
+          createdAt: string
+          createdBy: string
+          id: string
+          inboundInspectionId: string
+          inspectedAt: string | null
+          inspectedBy: string | null
+          notes: string | null
+          sampleIndex: number
+          status: Database["public"]["Enums"]["inspectionSampleStatusType"]
+          statusOverridden: boolean
+          trackedEntityId: string | null
+          updatedAt: string | null
+          updatedBy: string | null
+        }
+        Insert: {
+          companyId: string
+          createdAt?: string
+          createdBy: string
+          id?: string
+          inboundInspectionId: string
+          inspectedAt?: string | null
+          inspectedBy?: string | null
+          notes?: string | null
+          sampleIndex?: number
+          status?: Database["public"]["Enums"]["inspectionSampleStatusType"]
+          statusOverridden?: boolean
+          trackedEntityId?: string | null
+          updatedAt?: string | null
+          updatedBy?: string | null
+        }
+        Update: {
+          companyId?: string
+          createdAt?: string
+          createdBy?: string
+          id?: string
+          inboundInspectionId?: string
+          inspectedAt?: string | null
+          inspectedBy?: string | null
+          notes?: string | null
+          sampleIndex?: number
+          status?: Database["public"]["Enums"]["inspectionSampleStatusType"]
+          statusOverridden?: boolean
+          trackedEntityId?: string | null
+          updatedAt?: string | null
+          updatedBy?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "inboundInspectionSample_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "company"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "customFieldTables"
+            referencedColumns: ["companyId"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "integrations"
+            referencedColumns: ["companyId"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_inboundInspectionId_fkey"
+            columns: ["inboundInspectionId"]
+            isOneToOne: false
+            referencedRelation: "inboundInspection"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_inspectedBy_fkey"
+            columns: ["inspectedBy"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_inspectedBy_fkey"
+            columns: ["inspectedBy"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_inspectedBy_fkey"
+            columns: ["inspectedBy"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_inspectedBy_fkey"
+            columns: ["inspectedBy"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_inspectedBy_fkey"
+            columns: ["inspectedBy"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_trackedEntityId_fkey"
+            columns: ["trackedEntityId"]
+            isOneToOne: false
+            referencedRelation: "trackedEntity"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSample_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          }
+        ]
+      }
+      inboundInspectionSampleMeasurement: {
+        Row: {
+          companyId: string
+          createdAt: string
+          createdBy: string
+          id: string
+          inboundInspectionSampleId: string
+          inspectionFeatureId: string
+          inTolerance: boolean | null
+          measuredValue: string | null
+          updatedAt: string | null
+          updatedBy: string | null
+        }
+        Insert: {
+          companyId: string
+          createdAt?: string
+          createdBy: string
+          id?: string
+          inboundInspectionSampleId: string
+          inspectionFeatureId: string
+          inTolerance?: boolean | null
+          measuredValue?: string | null
+          updatedAt?: string | null
+          updatedBy?: string | null
+        }
+        Update: {
+          companyId?: string
+          createdAt?: string
+          createdBy?: string
+          id?: string
+          inboundInspectionSampleId?: string
+          inspectionFeatureId?: string
+          inTolerance?: boolean | null
+          measuredValue?: string | null
+          updatedAt?: string | null
+          updatedBy?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "company"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "customFieldTables"
+            referencedColumns: ["companyId"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "integrations"
+            referencedColumns: ["companyId"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_featureId_fkey"
+            columns: ["inspectionFeatureId"]
+            isOneToOne: false
+            referencedRelation: "inspectionFeature"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_sampleId_fkey"
+            columns: ["inboundInspectionSampleId"]
+            isOneToOne: false
+            referencedRelation: "inboundInspectionSample"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inboundInspectionSampleMeasurement_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          }
+        ]
+      }
       indirectExpenseStatement: {
         Row: {
           accountId: string | null
@@ -24542,1051 +25523,6 @@ export type Database = {
           }
         ]
       }
-
-      inboundInspection: {
-        Row: {
-          acceptanceNumber: number
-          acceptedQuantity: number | null
-          aql: number | null
-          assignee: string | null
-          codeLetter: string | null
-          companyId: string
-          createdAt: string
-          createdBy: string
-          dispositionedAt: string | null
-          dispositionedBy: string | null
-          id: string
-          inboundInspectionId: string
-          inspectionDocumentId: string | null
-          inspectionLevel: Database["public"]["Enums"]["inspectionLevel"] | null
-          itemId: string
-          itemReadableId: string | null
-          jobId: string | null
-          jobOperationId: string | null
-          lotSize: number
-          notes: string | null
-          receiptId: string | null
-          receiptLineId: string | null
-          rejectionNumber: number
-          sampleSize: number
-          samplingPlanType: Database["public"]["Enums"]["samplingPlanType"]
-          samplingStandard: Database["public"]["Enums"]["samplingStandard"]
-          severity: Database["public"]["Enums"]["inspectionSeverity"] | null
-          sourceType: Database["public"]["Enums"]["inspectionSourceType"]
-          status: Database["public"]["Enums"]["inboundInspectionStatus"]
-          supplierId: string | null
-          updatedAt: string | null
-          updatedBy: string | null
-          workCenterId: string | null
-        }
-        Insert: {
-          acceptanceNumber: number
-          acceptedQuantity?: number | null
-          aql?: number | null
-          assignee?: string | null
-          codeLetter?: string | null
-          companyId: string
-          createdAt?: string
-          createdBy: string
-          dispositionedAt?: string | null
-          dispositionedBy?: string | null
-          id?: string
-          inboundInspectionId: string
-          inspectionDocumentId?: string | null
-          inspectionLevel?:
-            | Database["public"]["Enums"]["inspectionLevel"]
-            | null
-          itemId: string
-          itemReadableId?: string | null
-          jobId?: string | null
-          jobOperationId?: string | null
-          lotSize: number
-          notes?: string | null
-          receiptId?: string | null
-          receiptLineId?: string | null
-          rejectionNumber: number
-          sampleSize: number
-          samplingPlanType: Database["public"]["Enums"]["samplingPlanType"]
-          samplingStandard: Database["public"]["Enums"]["samplingStandard"]
-          severity?: Database["public"]["Enums"]["inspectionSeverity"] | null
-          sourceType?: Database["public"]["Enums"]["inspectionSourceType"]
-          status?: Database["public"]["Enums"]["inboundInspectionStatus"]
-          supplierId?: string | null
-          updatedAt?: string | null
-          updatedBy?: string | null
-          workCenterId?: string | null
-        }
-        Update: {
-          acceptanceNumber?: number
-          acceptedQuantity?: number | null
-          aql?: number | null
-          assignee?: string | null
-          codeLetter?: string | null
-          companyId?: string
-          createdAt?: string
-          createdBy?: string
-          dispositionedAt?: string | null
-          dispositionedBy?: string | null
-          id?: string
-          inboundInspectionId?: string
-          inspectionDocumentId?: string | null
-          inspectionLevel?:
-            | Database["public"]["Enums"]["inspectionLevel"]
-            | null
-          itemId?: string
-          itemReadableId?: string | null
-          jobId?: string | null
-          jobOperationId?: string | null
-          lotSize?: number
-          notes?: string | null
-          receiptId?: string | null
-          receiptLineId?: string | null
-          rejectionNumber?: number
-          sampleSize?: number
-          samplingPlanType?: Database["public"]["Enums"]["samplingPlanType"]
-          samplingStandard?: Database["public"]["Enums"]["samplingStandard"]
-          severity?: Database["public"]["Enums"]["inspectionSeverity"] | null
-          sourceType?: Database["public"]["Enums"]["inspectionSourceType"]
-          status?: Database["public"]["Enums"]["inboundInspectionStatus"]
-          supplierId?: string | null
-          updatedAt?: string | null
-          updatedBy?: string | null
-          workCenterId?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "inboundInspection_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "companies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "company"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "customFieldTables"
-            referencedColumns: ["companyId"]
-          },
-          {
-            foreignKeyName: "inboundInspection_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "integrations"
-            referencedColumns: ["companyId"]
-          },
-          {
-            foreignKeyName: "inboundInspection_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employeeSummary"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employeesAcrossCompanies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "user"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "userDefaults"
-            referencedColumns: ["userId"]
-          },
-          {
-            foreignKeyName: "inboundInspection_dispositionedBy_fkey"
-            columns: ["dispositionedBy"]
-            isOneToOne: false
-            referencedRelation: "employeeSummary"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_dispositionedBy_fkey"
-            columns: ["dispositionedBy"]
-            isOneToOne: false
-            referencedRelation: "employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_dispositionedBy_fkey"
-            columns: ["dispositionedBy"]
-            isOneToOne: false
-            referencedRelation: "employeesAcrossCompanies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_dispositionedBy_fkey"
-            columns: ["dispositionedBy"]
-            isOneToOne: false
-            referencedRelation: "user"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_dispositionedBy_fkey"
-            columns: ["dispositionedBy"]
-            isOneToOne: false
-            referencedRelation: "userDefaults"
-            referencedColumns: ["userId"]
-          },
-          {
-            foreignKeyName: "inboundInspection_inspectionDocumentId_fkey"
-            columns: ["inspectionDocumentId"]
-            isOneToOne: false
-            referencedRelation: "inspectionDocument"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_inspectionDocumentId_fkey"
-            columns: ["inspectionDocumentId"]
-            isOneToOne: false
-            referencedRelation: "inspectionDocuments"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_itemId_fkey"
-            columns: ["itemId"]
-            isOneToOne: false
-            referencedRelation: "consumables"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_itemId_fkey"
-            columns: ["itemId"]
-            isOneToOne: false
-            referencedRelation: "item"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_itemId_fkey"
-            columns: ["itemId"]
-            isOneToOne: false
-            referencedRelation: "materials"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_itemId_fkey"
-            columns: ["itemId"]
-            isOneToOne: false
-            referencedRelation: "parts"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_itemId_fkey"
-            columns: ["itemId"]
-            isOneToOne: false
-            referencedRelation: "services"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_itemId_fkey"
-            columns: ["itemId"]
-            isOneToOne: false
-            referencedRelation: "tools"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_jobId_fkey"
-            columns: ["jobId"]
-            isOneToOne: false
-            referencedRelation: "job"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_jobId_fkey"
-            columns: ["jobId"]
-            isOneToOne: false
-            referencedRelation: "jobs"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_jobId_fkey"
-            columns: ["jobId"]
-            isOneToOne: false
-            referencedRelation: "openProductionOrders"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_jobOperationId_fkey"
-            columns: ["jobOperationId"]
-            isOneToOne: false
-            referencedRelation: "jobOperation"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_jobOperationId_fkey"
-            columns: ["jobOperationId"]
-            isOneToOne: false
-            referencedRelation: "jobOperationQueueTime"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_jobOperationId_fkey"
-            columns: ["jobOperationId"]
-            isOneToOne: false
-            referencedRelation: "jobOperationsWithDependencies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_jobOperationId_fkey"
-            columns: ["jobOperationId"]
-            isOneToOne: false
-            referencedRelation: "jobOperationsWithMakeMethods"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_receiptId_fkey"
-            columns: ["receiptId"]
-            isOneToOne: false
-            referencedRelation: "receipt"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_receiptId_fkey"
-            columns: ["receiptId"]
-            isOneToOne: false
-            referencedRelation: "receipts"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_receiptLineId_fkey"
-            columns: ["receiptLineId"]
-            isOneToOne: true
-            referencedRelation: "receiptLine"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_receiptLineId_fkey"
-            columns: ["receiptLineId"]
-            isOneToOne: true
-            referencedRelation: "receiptLines"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_supplierId_fkey"
-            columns: ["supplierId", "companyId"]
-            isOneToOne: false
-            referencedRelation: "purchaseOrderSuppliers"
-            referencedColumns: ["id", "companyId"]
-          },
-          {
-            foreignKeyName: "inboundInspection_supplierId_fkey"
-            columns: ["supplierId", "companyId"]
-            isOneToOne: false
-            referencedRelation: "supplier"
-            referencedColumns: ["id", "companyId"]
-          },
-          {
-            foreignKeyName: "inboundInspection_supplierId_fkey"
-            columns: ["supplierId", "companyId"]
-            isOneToOne: false
-            referencedRelation: "suppliers"
-            referencedColumns: ["id", "companyId"]
-          },
-          {
-            foreignKeyName: "inboundInspection_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employeeSummary"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employeesAcrossCompanies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "user"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspection_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "userDefaults"
-            referencedColumns: ["userId"]
-          },
-          {
-            foreignKeyName: "inspection_assignee_fkey"
-            columns: ["assignee"]
-            isOneToOne: false
-            referencedRelation: "employeeSummary"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspection_assignee_fkey"
-            columns: ["assignee"]
-            isOneToOne: false
-            referencedRelation: "employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspection_assignee_fkey"
-            columns: ["assignee"]
-            isOneToOne: false
-            referencedRelation: "employeesAcrossCompanies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspection_assignee_fkey"
-            columns: ["assignee"]
-            isOneToOne: false
-            referencedRelation: "user"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspection_assignee_fkey"
-            columns: ["assignee"]
-            isOneToOne: false
-            referencedRelation: "userDefaults"
-            referencedColumns: ["userId"]
-          },
-          {
-            foreignKeyName: "inspection_storageUnitId_fkey"
-            columns: ["storageUnitId"]
-            isOneToOne: false
-            referencedRelation: "storageUnit"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspection_workCenterId_fkey"
-            columns: ["workCenterId", "companyId"]
-            isOneToOne: false
-            referencedRelation: "workCenter"
-            referencedColumns: ["id", "companyId"]
-          },
-          {
-            foreignKeyName: "inspection_workCenterId_fkey"
-            columns: ["workCenterId", "companyId"]
-            isOneToOne: false
-            referencedRelation: "workCenters"
-            referencedColumns: ["id", "companyId"]
-          },
-          {
-            foreignKeyName: "inspection_workCenterId_fkey"
-            columns: ["workCenterId", "companyId"]
-            isOneToOne: false
-            referencedRelation: "workCentersWithBlockingStatus"
-            referencedColumns: ["id", "companyId"]
-          }
-        ]
-      }
-      inboundInspectionHistory: {
-        Row: {
-          aql: number | null
-          companyId: string
-          createdAt: string
-          createdBy: string
-          defectsFound: number
-          id: string
-          inboundInspectionId: string
-          inspectionLevel: Database["public"]["Enums"]["inspectionLevel"] | null
-          itemId: string
-          lotSize: number
-          outcome: string
-          sampleSize: number
-          samplingStandard: Database["public"]["Enums"]["samplingStandard"]
-          severity: Database["public"]["Enums"]["inspectionSeverity"]
-          supplierId: string | null
-          updatedBy: string | null
-        }
-        Insert: {
-          aql?: number | null
-          companyId: string
-          createdAt?: string
-          createdBy: string
-          defectsFound: number
-          id?: string
-          inboundInspectionId: string
-          inspectionLevel?:
-            | Database["public"]["Enums"]["inspectionLevel"]
-            | null
-          itemId: string
-          lotSize: number
-          outcome: string
-          sampleSize: number
-          samplingStandard: Database["public"]["Enums"]["samplingStandard"]
-          severity: Database["public"]["Enums"]["inspectionSeverity"]
-          supplierId?: string | null
-          updatedBy?: string | null
-        }
-        Update: {
-          aql?: number | null
-          companyId?: string
-          createdAt?: string
-          createdBy?: string
-          defectsFound?: number
-          id?: string
-          inboundInspectionId?: string
-          inspectionLevel?:
-            | Database["public"]["Enums"]["inspectionLevel"]
-            | null
-          itemId?: string
-          lotSize?: number
-          outcome?: string
-          sampleSize?: number
-          samplingStandard?: Database["public"]["Enums"]["samplingStandard"]
-          severity?: Database["public"]["Enums"]["inspectionSeverity"]
-          supplierId?: string | null
-          updatedBy?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "inboundInspectionHistory_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "companies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "company"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "customFieldTables"
-            referencedColumns: ["companyId"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "integrations"
-            referencedColumns: ["companyId"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employeeSummary"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employeesAcrossCompanies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "user"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "userDefaults"
-            referencedColumns: ["userId"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_inboundInspectionId_fkey"
-            columns: ["inboundInspectionId"]
-            isOneToOne: false
-            referencedRelation: "inboundInspection"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_itemId_fkey"
-            columns: ["itemId"]
-            isOneToOne: false
-            referencedRelation: "consumables"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_itemId_fkey"
-            columns: ["itemId"]
-            isOneToOne: false
-            referencedRelation: "item"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_itemId_fkey"
-            columns: ["itemId"]
-            isOneToOne: false
-            referencedRelation: "materials"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_itemId_fkey"
-            columns: ["itemId"]
-            isOneToOne: false
-            referencedRelation: "parts"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_itemId_fkey"
-            columns: ["itemId"]
-            isOneToOne: false
-            referencedRelation: "services"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_itemId_fkey"
-            columns: ["itemId"]
-            isOneToOne: false
-            referencedRelation: "tools"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_supplierId_fkey"
-            columns: ["supplierId", "companyId"]
-            isOneToOne: false
-            referencedRelation: "purchaseOrderSuppliers"
-            referencedColumns: ["id", "companyId"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_supplierId_fkey"
-            columns: ["supplierId", "companyId"]
-            isOneToOne: false
-            referencedRelation: "supplier"
-            referencedColumns: ["id", "companyId"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_supplierId_fkey"
-            columns: ["supplierId", "companyId"]
-            isOneToOne: false
-            referencedRelation: "suppliers"
-            referencedColumns: ["id", "companyId"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employeeSummary"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employeesAcrossCompanies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "user"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionHistory_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "userDefaults"
-            referencedColumns: ["userId"]
-          }
-        ]
-      }
-      inboundInspectionSample: {
-        Row: {
-          companyId: string
-          createdAt: string
-          createdBy: string
-          id: string
-          inboundInspectionId: string
-          inspectedAt: string | null
-          inspectedBy: string | null
-          notes: string | null
-          sampleIndex: number
-          status: Database["public"]["Enums"]["inboundInspectionSampleStatus"]
-          statusOverridden: boolean
-          trackedEntityId: string | null
-          updatedAt: string | null
-          updatedBy: string | null
-        }
-        Insert: {
-          companyId: string
-          createdAt?: string
-          createdBy: string
-          id?: string
-          inboundInspectionId: string
-          inspectedAt?: string | null
-          inspectedBy?: string | null
-          notes?: string | null
-          sampleIndex?: number
-          status?: Database["public"]["Enums"]["inboundInspectionSampleStatus"]
-          statusOverridden?: boolean
-          trackedEntityId?: string | null
-          updatedAt?: string | null
-          updatedBy?: string | null
-        }
-        Update: {
-          companyId?: string
-          createdAt?: string
-          createdBy?: string
-          id?: string
-          inboundInspectionId?: string
-          inspectedAt?: string | null
-          inspectedBy?: string | null
-          notes?: string | null
-          sampleIndex?: number
-          status?: Database["public"]["Enums"]["inboundInspectionSampleStatus"]
-          statusOverridden?: boolean
-          trackedEntityId?: string | null
-          updatedAt?: string | null
-          updatedBy?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "inboundInspectionSample_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "companies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "company"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "customFieldTables"
-            referencedColumns: ["companyId"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "integrations"
-            referencedColumns: ["companyId"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employeeSummary"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employeesAcrossCompanies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "user"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "userDefaults"
-            referencedColumns: ["userId"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_inboundInspectionId_fkey"
-            columns: ["inboundInspectionId"]
-            isOneToOne: false
-            referencedRelation: "inboundInspection"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_inspectedBy_fkey"
-            columns: ["inspectedBy"]
-            isOneToOne: false
-            referencedRelation: "employeeSummary"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_inspectedBy_fkey"
-            columns: ["inspectedBy"]
-            isOneToOne: false
-            referencedRelation: "employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_inspectedBy_fkey"
-            columns: ["inspectedBy"]
-            isOneToOne: false
-            referencedRelation: "employeesAcrossCompanies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_inspectedBy_fkey"
-            columns: ["inspectedBy"]
-            isOneToOne: false
-            referencedRelation: "user"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_inspectedBy_fkey"
-            columns: ["inspectedBy"]
-            isOneToOne: false
-            referencedRelation: "userDefaults"
-            referencedColumns: ["userId"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_trackedEntityId_fkey"
-            columns: ["trackedEntityId"]
-            isOneToOne: false
-            referencedRelation: "trackedEntity"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employeeSummary"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employeesAcrossCompanies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "user"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSample_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "userDefaults"
-            referencedColumns: ["userId"]
-          }
-        ]
-      }
-      inboundInspectionSampleMeasurement: {
-        Row: {
-          companyId: string
-          createdAt: string
-          createdBy: string
-          id: string
-          inboundInspectionSampleId: string
-          inspectionFeatureId: string
-          inTolerance: boolean | null
-          measuredValue: string | null
-          updatedAt: string | null
-          updatedBy: string | null
-        }
-        Insert: {
-          companyId: string
-          createdAt?: string
-          createdBy: string
-          id?: string
-          inboundInspectionSampleId: string
-          inspectionFeatureId: string
-          inTolerance?: boolean | null
-          measuredValue?: string | null
-          updatedAt?: string | null
-          updatedBy?: string | null
-        }
-        Update: {
-          companyId?: string
-          createdAt?: string
-          createdBy?: string
-          id?: string
-          inboundInspectionSampleId?: string
-          inspectionFeatureId?: string
-          inTolerance?: boolean | null
-          measuredValue?: string | null
-          updatedAt?: string | null
-          updatedBy?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "companies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "company"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "customFieldTables"
-            referencedColumns: ["companyId"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "integrations"
-            referencedColumns: ["companyId"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employeeSummary"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employeesAcrossCompanies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "user"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "userDefaults"
-            referencedColumns: ["userId"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_featureId_fkey"
-            columns: ["inspectionFeatureId"]
-            isOneToOne: false
-            referencedRelation: "inspectionFeature"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_sampleId_fkey"
-            columns: ["inboundInspectionSampleId"]
-            isOneToOne: false
-            referencedRelation: "inboundInspectionSample"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employeeSummary"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employeesAcrossCompanies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "user"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inboundInspectionSampleMeasurement_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "userDefaults"
-            referencedColumns: ["userId"]
-          }
-        ]
-      }
       industry: {
         Row: {
           active: boolean
@@ -25696,7 +25632,7 @@ export type Database = {
           status?: Database["public"]["Enums"]["inspectionStatusType"]
           storageUnitId?: string | null
           supplierId?: string | null
-          type: Database["public"]["Enums"]["inspectionType"]
+          type?: Database["public"]["Enums"]["inspectionType"]
           updatedAt?: string | null
           updatedBy?: string | null
           workCenterId?: string | null
@@ -25743,6 +25679,41 @@ export type Database = {
           workCenterId?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "inspection_assignee_fkey"
+            columns: ["assignee"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inspection_assignee_fkey"
+            columns: ["assignee"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inspection_assignee_fkey"
+            columns: ["assignee"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inspection_assignee_fkey"
+            columns: ["assignee"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inspection_assignee_fkey"
+            columns: ["assignee"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          },
           {
             foreignKeyName: "inspection_companyId_fkey"
             columns: ["companyId"]
@@ -25898,6 +25869,13 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "inspection_storageUnitId_fkey"
+            columns: ["storageUnitId"]
+            isOneToOne: false
+            referencedRelation: "storageUnit"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "inspection_supplierId_fkey"
             columns: ["supplierId"]
             isOneToOne: false
@@ -25966,6 +25944,27 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "userDefaults"
             referencedColumns: ["userId"]
+          },
+          {
+            foreignKeyName: "inspection_workCenterId_fkey"
+            columns: ["workCenterId", "companyId"]
+            isOneToOne: false
+            referencedRelation: "workCenter"
+            referencedColumns: ["id", "companyId"]
+          },
+          {
+            foreignKeyName: "inspection_workCenterId_fkey"
+            columns: ["workCenterId", "companyId"]
+            isOneToOne: false
+            referencedRelation: "workCenters"
+            referencedColumns: ["id", "companyId"]
+          },
+          {
+            foreignKeyName: "inspection_workCenterId_fkey"
+            columns: ["workCenterId", "companyId"]
+            isOneToOne: false
+            referencedRelation: "workCentersWithBlockingStatus"
+            referencedColumns: ["id", "companyId"]
           }
         ]
       }
@@ -26172,6 +26171,7 @@ export type Database = {
           createdBy: string
           defaultPageHeight: number | null
           defaultPageWidth: number | null
+          documentFamilyId: string | null
           fileName: string | null
           id: string
           modelUploadId: string | null
@@ -26205,6 +26205,7 @@ export type Database = {
           createdBy: string
           defaultPageHeight?: number | null
           defaultPageWidth?: number | null
+          documentFamilyId?: string | null
           fileName?: string | null
           id?: string
           modelUploadId?: string | null
@@ -26238,6 +26239,7 @@ export type Database = {
           createdBy?: string
           defaultPageHeight?: number | null
           defaultPageWidth?: number | null
+          documentFamilyId?: string | null
           fileName?: string | null
           id?: string
           modelUploadId?: string | null
@@ -27529,7 +27531,7 @@ export type Database = {
           inspectionId: string
           inspectionSampleId: string
           notes: string | null
-          status: Database["public"]["Enums"]["inboundInspectionSampleStatus"]
+          status: Database["public"]["Enums"]["inspectionSampleStatusType"]
           updatedAt: string | null
           updatedBy: string | null
           value: number | null
@@ -27545,7 +27547,7 @@ export type Database = {
           inspectionId: string
           inspectionSampleId: string
           notes?: string | null
-          status?: Database["public"]["Enums"]["inboundInspectionSampleStatus"]
+          status?: Database["public"]["Enums"]["inspectionSampleStatusType"]
           updatedAt?: string | null
           updatedBy?: string | null
           value?: number | null
@@ -27561,7 +27563,7 @@ export type Database = {
           inspectionId?: string
           inspectionSampleId?: string
           notes?: string | null
-          status?: Database["public"]["Enums"]["inboundInspectionSampleStatus"]
+          status?: Database["public"]["Enums"]["inspectionSampleStatusType"]
           updatedAt?: string | null
           updatedBy?: string | null
           value?: number | null
@@ -27904,7 +27906,7 @@ export type Database = {
           inspectionId: string
           notes: string | null
           sampleIndex: number
-          status: Database["public"]["Enums"]["inboundInspectionSampleStatus"]
+          status: Database["public"]["Enums"]["inspectionSampleStatusType"]
           statusOverridden: boolean
           trackedEntityId: string | null
           updatedAt: string | null
@@ -27920,7 +27922,7 @@ export type Database = {
           inspectionId: string
           notes?: string | null
           sampleIndex?: number
-          status?: Database["public"]["Enums"]["inboundInspectionSampleStatus"]
+          status?: Database["public"]["Enums"]["inspectionSampleStatusType"]
           statusOverridden?: boolean
           trackedEntityId?: string | null
           updatedAt?: string | null
@@ -27936,7 +27938,7 @@ export type Database = {
           inspectionId?: string
           notes?: string | null
           sampleIndex?: number
-          status?: Database["public"]["Enums"]["inboundInspectionSampleStatus"]
+          status?: Database["public"]["Enums"]["inspectionSampleStatusType"]
           statusOverridden?: boolean
           trackedEntityId?: string | null
           updatedAt?: string | null
@@ -28431,152 +28433,6 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "inspection"
             referencedColumns: ["id"]
-          }
-        ]
-      }
-      inspectionTrackedEntity: {
-        Row: {
-          companyId: string
-          createdAt: string
-          createdBy: string
-          id: string
-          inspectionId: string
-          trackedEntityId: string
-          updatedAt: string | null
-          updatedBy: string | null
-        }
-        Insert: {
-          companyId: string
-          createdAt?: string
-          createdBy: string
-          id?: string
-          inspectionId: string
-          trackedEntityId: string
-          updatedAt?: string | null
-          updatedBy?: string | null
-        }
-        Update: {
-          companyId?: string
-          createdAt?: string
-          createdBy?: string
-          id?: string
-          inspectionId?: string
-          trackedEntityId?: string
-          updatedAt?: string | null
-          updatedBy?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "inspectionTrackedEntity_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "companies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "company"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "customFieldTables"
-            referencedColumns: ["companyId"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_companyId_fkey"
-            columns: ["companyId"]
-            isOneToOne: false
-            referencedRelation: "integrations"
-            referencedColumns: ["companyId"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employeeSummary"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "employeesAcrossCompanies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "user"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_createdBy_fkey"
-            columns: ["createdBy"]
-            isOneToOne: false
-            referencedRelation: "userDefaults"
-            referencedColumns: ["userId"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_inspectionId_companyId_fkey"
-            columns: ["inspectionId", "companyId"]
-            isOneToOne: false
-            referencedRelation: "inspection"
-            referencedColumns: ["id", "companyId"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_trackedEntityId_fkey"
-            columns: ["trackedEntityId"]
-            isOneToOne: false
-            referencedRelation: "trackedEntity"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employeeSummary"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employees"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "employeesAcrossCompanies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "user"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "inspectionTrackedEntity_updatedBy_fkey"
-            columns: ["updatedBy"]
-            isOneToOne: false
-            referencedRelation: "userDefaults"
-            referencedColumns: ["userId"]
           }
         ]
       }
@@ -93333,6 +93189,7 @@ export type Database = {
           createdBy: string | null
           defaultPageHeight: number | null
           defaultPageWidth: number | null
+          documentFamilyId: string | null
           fileName: string | null
           id: string | null
           modelUploadId: string | null
@@ -93359,7 +93216,6 @@ export type Database = {
           updatedBy: string | null
           uploadedBy: string | null
           version: number | null
-          versions: Json | null
         }
         Relationships: [
           {
@@ -95218,7 +95074,6 @@ export type Database = {
           quantityComplete: number | null
           quantityReworked: number | null
           quantityScrapped: number | null
-          readyAt: string | null
           reworkId: string | null
           setupRate: number | null
           setupTime: number | null
@@ -95275,7 +95130,6 @@ export type Database = {
           quantityComplete?: number | null
           quantityReworked?: number | null
           quantityScrapped?: number | null
-          readyAt?: string | null
           reworkId?: string | null
           setupRate?: number | null
           setupTime?: number | null
@@ -95332,7 +95186,6 @@ export type Database = {
           quantityComplete?: number | null
           quantityReworked?: number | null
           quantityScrapped?: number | null
-          readyAt?: string | null
           reworkId?: string | null
           setupRate?: number | null
           setupTime?: number | null
@@ -95659,7 +95512,6 @@ export type Database = {
           quantityComplete: number | null
           quantityReworked: number | null
           quantityScrapped: number | null
-          readyAt: string | null
           reworkId: string | null
           setupRate: number | null
           setupTime: number | null
@@ -111631,6 +111483,9 @@ export type Database = {
         }
         Returns: boolean
       }
+      inspection_sync_enter: { Args: never; Returns: undefined }
+      inspection_sync_exit: { Args: never; Returns: undefined }
+      inspection_sync_guard: { Args: never; Returns: boolean }
       inspection_untracked_on_hand: {
         Args: {
           p_company_id: string
@@ -111639,9 +111494,10 @@ export type Database = {
         }
         Returns: number
       }
-      inspection_sync_enter: { Args: never; Returns: undefined }
-      inspection_sync_exit: { Args: never; Returns: undefined }
-      inspection_sync_guard: { Args: never; Returns: boolean }
+      interpolate_serial_segment: {
+        Args: { p_location: string; p_now: string; p_value: string }
+        Returns: string
+      }
       invoke_create_job_inspection_lot:
         | {
             Args: { p_company_id: string; p_job_id: string; p_user_id: string }
@@ -111658,10 +111514,6 @@ export type Database = {
             }
             Returns: undefined
           }
-      interpolate_serial_segment: {
-        Args: { p_location: string; p_now: string; p_value: string }
-        Returns: string
-      }
       is_claims_admin: { Args: { company: string }; Returns: boolean }
       is_last_job_operation: {
         Args: { operation_id: string }
@@ -113292,14 +113144,6 @@ export type Database = {
         | "complete"
         | "archived"
       implementationTier: "self_serve" | "guided" | "enterprise"
-      inboundInspectionSampleStatus: "Pending" | "Passed" | "Failed"
-      inboundInspectionStatus:
-        | "Pending"
-        | "In Progress"
-        | "Passed"
-        | "Failed"
-        | "Partial"
-        | "Cancelled"
       incoterm:
         | "EXW"
         | "FCA"
@@ -113338,12 +113182,9 @@ export type Database = {
       inspectionDocumentStatus: "Draft" | "Active" | "Archived"
       inspectionDocumentUsage: "Receipt"
       inspectionLevel: "I" | "II" | "III" | "S1" | "S2" | "S3" | "S4"
+      inspectionSampleStatusType: "Pending" | "Passed" | "Failed"
       inspectionSeverity: "Normal" | "Tightened" | "Reduced"
-      inspectionSourceDocument:
-        | "Receipt"
-        | "Job Operation"
-        | "Lot"
-        | "Manual"
+      inspectionSourceDocument: "Receipt" | "Job Operation" | "Lot" | "Manual"
       inspectionSourceType: "Receipt" | "Job"
       inspectionStatus: "Pass" | "Fail"
       inspectionStatusType:
@@ -114089,62 +113930,6 @@ export type Database = {
   }
   storage: {
     Tables: {
-      bucket_lifecycle_states: {
-        Row: {
-          bucket_id: string
-          claim_id: string | null
-          claim_until: string | null
-          continuation: Json | null
-          failure_count: number
-          generation: string | null
-          last_completed_at: string | null
-          last_error: Json | null
-          last_result: Json | null
-          last_started_at: string | null
-          last_success_at: string | null
-          next_run_at: string | null
-          updated_at: string
-        }
-        Insert: {
-          bucket_id: string
-          claim_id?: string | null
-          claim_until?: string | null
-          continuation?: Json | null
-          failure_count?: number
-          generation?: string | null
-          last_completed_at?: string | null
-          last_error?: Json | null
-          last_result?: Json | null
-          last_started_at?: string | null
-          last_success_at?: string | null
-          next_run_at?: string | null
-          updated_at?: string
-        }
-        Update: {
-          bucket_id?: string
-          claim_id?: string | null
-          claim_until?: string | null
-          continuation?: Json | null
-          failure_count?: number
-          generation?: string | null
-          last_completed_at?: string | null
-          last_error?: Json | null
-          last_result?: Json | null
-          last_started_at?: string | null
-          last_success_at?: string | null
-          next_run_at?: string | null
-          updated_at?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "bucket_lifecycle_states_bucket_id_fkey"
-            columns: ["bucket_id"]
-            isOneToOne: true
-            referencedRelation: "buckets"
-            referencedColumns: ["id"]
-          }
-        ]
-      }
       buckets: {
         Row: {
           allowed_mime_types: string[] | null
@@ -114152,15 +113937,12 @@ export type Database = {
           created_at: string | null
           file_size_limit: number | null
           id: string
-          lifecycle_configuration: Json | null
-          lifecycle_configuration_generation: string | null
           name: string
           owner: string | null
           owner_id: string | null
           public: boolean | null
           type: Database["storage"]["Enums"]["buckettype"]
           updated_at: string | null
-          versioning_status: string
         }
         Insert: {
           allowed_mime_types?: string[] | null
@@ -114168,15 +113950,12 @@ export type Database = {
           created_at?: string | null
           file_size_limit?: number | null
           id: string
-          lifecycle_configuration?: Json | null
-          lifecycle_configuration_generation?: string | null
           name: string
           owner?: string | null
           owner_id?: string | null
           public?: boolean | null
           type?: Database["storage"]["Enums"]["buckettype"]
           updated_at?: string | null
-          versioning_status?: string
         }
         Update: {
           allowed_mime_types?: string[] | null
@@ -114184,15 +113963,12 @@ export type Database = {
           created_at?: string | null
           file_size_limit?: number | null
           id?: string
-          lifecycle_configuration?: Json | null
-          lifecycle_configuration_generation?: string | null
           name?: string
           owner?: string | null
           owner_id?: string | null
           public?: boolean | null
           type?: Database["storage"]["Enums"]["buckettype"]
           updated_at?: string | null
-          versioning_status?: string
         }
         Relationships: []
       }
@@ -114247,30 +114023,6 @@ export type Database = {
         }
         Relationships: []
       }
-      lifecycle_abandoned_artifacts: {
-        Row: {
-          attempted_at: string
-          bucket_id: string
-          key: string
-          name: string
-          version: string | null
-        }
-        Insert: {
-          attempted_at?: string
-          bucket_id: string
-          key: string
-          name: string
-          version?: string | null
-        }
-        Update: {
-          attempted_at?: string
-          bucket_id?: string
-          key?: string
-          name?: string
-          version?: string | null
-        }
-        Relationships: []
-      }
       migrations: {
         Row: {
           executed_at: string | null
@@ -114294,12 +114046,9 @@ export type Database = {
       }
       objects: {
         Row: {
-          archived_at: string | null
           bucket_id: string | null
           created_at: string | null
           id: string
-          is_delete_marker: boolean
-          is_versioned: boolean
           last_accessed_at: string | null
           metadata: Json | null
           name: string | null
@@ -114311,12 +114060,9 @@ export type Database = {
           version: string | null
         }
         Insert: {
-          archived_at?: string | null
           bucket_id?: string | null
           created_at?: string | null
           id?: string
-          is_delete_marker?: boolean
-          is_versioned?: boolean
           last_accessed_at?: string | null
           metadata?: Json | null
           name?: string | null
@@ -114328,12 +114074,9 @@ export type Database = {
           version?: string | null
         }
         Update: {
-          archived_at?: string | null
           bucket_id?: string | null
           created_at?: string | null
           id?: string
-          is_delete_marker?: boolean
-          is_versioned?: boolean
           last_accessed_at?: string | null
           metadata?: Json | null
           name?: string | null
@@ -114516,14 +114259,6 @@ export type Database = {
         Args: { bucketid: string; metadata: Json; name: string; owner: string }
         Returns: undefined
       }
-      delete_lifecycle_objects: {
-        Args: { object_ids: string[] }
-        Returns: {
-          id: string
-          is_delete_marker: boolean
-          metadata: Json
-        }[]
-      }
       extension: { Args: { name: string }; Returns: string }
       filename: { Args: { name: string }; Returns: string }
       foldername: { Args: { name: string }; Returns: string[] }
@@ -114532,7 +114267,7 @@ export type Database = {
         Returns: string
       }
       get_size_by_bucket: {
-        Args: { delete_markers?: string; noncurrent_versions?: string }
+        Args: never
         Returns: {
           bucket_id: string
           size: number
@@ -114546,7 +114281,6 @@ export type Database = {
           next_key_token?: string
           next_upload_token?: string
           prefix_param: string
-          raw_prefix_param?: string
         }
         Returns: {
           created_at: string
@@ -114557,42 +114291,28 @@ export type Database = {
       list_objects_with_delimiter: {
         Args: {
           _bucket_id: string
-          delete_markers?: string
           delimiter_param: string
           max_keys?: number
           next_token?: string
-          next_token_archived_at?: string
-          next_token_version?: string
-          noncurrent_versions?: string
           prefix_param: string
           sort_order?: string
           start_after?: string
         }
         Returns: {
-          archived_at: string
           created_at: string
           id: string
-          is_delete_marker: boolean
-          is_versioned: boolean
           last_accessed_at: string
           metadata: Json
           name: string
           updated_at: string
-          version: string
         }[]
       }
       operation: { Args: never; Returns: string }
-      reconcile_lifecycle_state: {
-        Args: { policy_changed: boolean; target_bucket_id: string }
-        Returns: undefined
-      }
       search: {
         Args: {
           bucketname: string
-          delete_markers?: string
           levels?: number
           limits?: number
-          noncurrent_versions?: string
           offsets?: number
           prefix: string
           search?: string
@@ -114600,22 +114320,16 @@ export type Database = {
           sortorder?: string
         }
         Returns: {
-          archived_at: string
           created_at: string
           id: string
-          is_delete_marker: boolean
-          is_versioned: boolean
           last_accessed_at: string
           metadata: Json
           name: string
           updated_at: string
-          version: string
         }[]
       }
       search_by_timestamp: {
         Args: {
-          delete_markers?: string
-          noncurrent_versions?: string
           p_bucket_id: string
           p_level: number
           p_limit: number
@@ -114624,50 +114338,36 @@ export type Database = {
           p_sort_column_after: string
           p_sort_order: string
           p_start_after: string
-          p_start_after_version?: string
         }
         Returns: {
-          archived_at: string
           created_at: string
           id: string
-          is_delete_marker: boolean
-          is_versioned: boolean
           key: string
           last_accessed_at: string
           metadata: Json
           name: string
           updated_at: string
-          version: string
         }[]
       }
       search_v2: {
         Args: {
           bucket_name: string
-          delete_markers?: string
           levels?: number
           limits?: number
-          noncurrent_versions?: string
           prefix: string
           sort_column?: string
           sort_column_after?: string
           sort_order?: string
           start_after?: string
-          start_after_archived_at?: string
-          start_after_is_continuation?: boolean
-          start_after_version?: string
         }
         Returns: {
-          archived_at: string
           created_at: string
           id: string
-          is_delete_marker: boolean
-          is_versioned: boolean
           key: string
           last_accessed_at: string
           metadata: Json
           name: string
           updated_at: string
-          version: string
         }[]
       }
     }

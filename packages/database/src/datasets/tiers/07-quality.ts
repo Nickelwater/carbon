@@ -408,6 +408,8 @@ async function insertManualLot(
   await insertRow(ctx, "inspection", {
     id: inspectionId,
     inspectionId: await nextSequence(ctx, "inspection"),
+    // The fork column. A manual lot has no receipt and no job operation.
+    type: "Lot",
     sourceDocument: "Manual",
     sourceDocumentId: inspectionId,
     itemId: first.itemId,
@@ -548,6 +550,7 @@ async function receiptLot(
     itemId: item.id,
     supplierId: line.supplierId ?? undefined,
     columns: {
+      type: "Inbound",
       sourceDocument: "Receipt",
       sourceDocumentId: line.receiptId,
       sourceDocumentLineId: receiptLineId,
@@ -627,6 +630,7 @@ async function jobOperationLot(
     lotSize: Math.max(1, Math.floor(Number(operation.operationQuantity ?? 1))),
     itemId: operation.itemId,
     columns: {
+      type: "Lot",
       sourceDocument: "Job Operation",
       sourceDocumentId: jobId,
       sourceDocumentLineId: operation.id,
@@ -701,6 +705,9 @@ async function insertLot(
     if (status === "Failed") defects += 1;
     const sampleId = await insertId(ctx, "inspectionSample", {
       inspectionId,
+      // Fork samples of one inspection are unique on sampleIndex when they
+      // name no tracked entity. Upstream leaves the column at its default.
+      sampleIndex: index + 1,
       status,
       inspectedBy: status === "Pending" ? undefined : ctx.userId,
       inspectedAt: status === "Pending" ? undefined : inspectedAt
