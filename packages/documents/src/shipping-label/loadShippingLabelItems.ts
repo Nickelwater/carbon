@@ -3,7 +3,7 @@ import {
   getShippingLabelPackageCount,
   isSinglePackageShippingLabelRequest,
   splitQuantityIntoBoxes
-} from "@carbon/utils";
+} from "@carbon/utils/shippingLabelBoxes";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildPackListLineQrPayload } from "../qr/pack-list-qr";
 import type { ShippingLabelItem } from "../zpl/shippingLabelTypes";

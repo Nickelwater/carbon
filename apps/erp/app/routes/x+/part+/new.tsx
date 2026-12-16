@@ -2,11 +2,11 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { carbon, respond } from "@carbon/api/carbon.server";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { respond } from "@carbon/api/carbon.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { validator } from "@carbon/form";
 import { trigger } from "@carbon/jobs";
-import { redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
 import type { ActionFunctionArgs } from "react-router";
 import { NewRecordPage } from "~/components/NewRecordPage";
@@ -22,14 +22,13 @@ export const meta = newRecordMeta("Part");
 
 export const handle: Handle = {
   breadcrumb: msg`Parts`,
-  to: path.to.parts,
-  module: "items"
+  to: path.to.parts
 };
 
 export async function action(args: ActionFunctionArgs) {
   const input = await validator(partValidator).request(args);
   if ("invalid" in input) return input.invalid;
-  const api = await carbon(args.request);
+  const { api, client, companyId, userId } = await authorize(args.request);
   const result = await api.items.createPart({
     ...input.data,
     customFields: input.formData && setCustomFields(input.formData)
@@ -41,10 +40,6 @@ export async function action(args: ActionFunctionArgs) {
 
   // The part is created by createPart. The quote-part form still attaches a
   // customer cross-reference and kicks off model optimization afterwards.
-  const { client, companyId, userId } = await requirePermissions(args.request, {
-    create: "parts"
-  });
-
   if (input.data.modelUploadId) {
     trigger("model-optimize", {
       modelId: input.data.modelUploadId,

@@ -1,7 +1,7 @@
-import { labelSizes } from "@carbon/utils";
+import { labelSizes } from "@carbon/utils/labels";
 import { describe, expect, it } from "vitest";
-import { generateShippingLabelZPL } from "./ShippingLabelZPL";
 import type { ShippingLabelItem } from "./shippingLabelTypes";
+import { generateShippingLabelZPL } from "./ShippingLabelZPL";
 
 const label4x6 = labelSizes.find((size) => size.id === "label4x6")!;
 

@@ -12,13 +12,15 @@ import {
   type ValueCollector
 } from "../template";
 import type { PDF } from "../types";
+import type { PartNumberDisplay } from "../utils/part-number";
 import { resolveRegistrationLine } from "../utils/shared";
-import { DocumentPage } from "./blocks/DocumentPage";
 import { documentChrome } from "./blocks/documentChrome";
+import { DocumentPage } from "./blocks/DocumentPage";
 import type {
   PackingSlipData,
   PackingSlipDocumentType,
-  PackingSlipRentalUnit
+  PackingSlipRentalUnit,
+  PackingSlipTrackedEntity
 } from "./blocks/packingSlip";
 import {
   buildPackingSlipVars,
@@ -43,7 +45,7 @@ interface PackingSlipProps extends PDF {
   paymentTerm: { id: string; name: string };
   shippingMethod: { id: string; name: string };
   terms: JSONContent;
-  trackedEntities: Database["public"]["Tables"]["trackedEntity"]["Row"][];
+  trackedEntitiesByLine: Record<string, PackingSlipTrackedEntity[]>;
   rentalUnits?: PackingSlipRentalUnit[];
   thumbnails?: Record<string, string | null>;
   template?: DocumentTemplate | null;
@@ -55,6 +57,8 @@ interface PackingSlipProps extends PDF {
    * Delivery tickets and receiving reports use their template titles.
    */
   title?: string;
+  /** The Edit document modal's unsaved display choice for every line. */
+  partNumberDisplayDraft?: PartNumberDisplay;
 }
 
 const PackingSlipPDF = ({
@@ -78,11 +82,12 @@ const PackingSlipPDF = ({
   title = "Pack List",
   documentType = "packingSlip",
   locale,
-  trackedEntities,
+  trackedEntitiesByLine,
   rentalUnits,
   thumbnails,
   template,
-  sections = {}
+  sections = {},
+  partNumberDisplayDraft
 }: PackingSlipProps) => {
   const resolved = resolveTemplate("packingSlip", template);
   const { theme, settings, footerSectionId } = resolved;
@@ -151,14 +156,15 @@ const PackingSlipPDF = ({
     paymentTerm,
     shippingMethod,
     terms,
-    trackedEntities,
+    trackedEntitiesByLine,
     rentalUnits,
     thumbnails,
     theme,
     sections,
     values,
     vars,
-    headerOptions
+    headerOptions,
+    partNumberDisplayDraft
   };
 
   return (

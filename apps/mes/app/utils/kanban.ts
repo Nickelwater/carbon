@@ -3,6 +3,24 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 /**
+ * The ERP path of a scanned kanban Create, Start or Link label, or null. A
+ * label holds the origin it was printed from, which need not be this
+ * deployment's ERP_URL, so only the path is read; the caller sends it to
+ * ERP_URL. A Complete label is not one: the operation page completes it.
+ */
+export function kanbanScanPath(input: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    return null;
+  }
+  return /^\/api\/kanban\/(?:(?:start|link)\/)?[^/]+$/.test(url.pathname)
+    ? `${url.pathname}${url.search}`
+    : null;
+}
+
+/**
  * Whether a scan completes this kanban: its completed barcode override, or its
  * printed complete label. The label holds the origin it was printed from,
  * which need not be this deployment's ERP_URL, so only the path is compared.
@@ -27,17 +45,22 @@ export function isKanbanCompleteScan(
 }
 
 /**
- * The job's one unit, when it makes exactly one: a single entity and a unit
- * count of 1. The count is checked too because the entity list can run short
- * of the units the operation makes.
+ * The operation's one unit, when it works exactly one: a single entity in the
+ * operation's scope and a unit count of 1. The count is checked too because
+ * the entity list can run short of the units the operation makes.
  */
 export function soleUnitId(
-  entities: { id: string }[],
+  entities: { id: string; inOperationScope?: boolean }[],
   unitCount: number | null | undefined
 ): string | null {
-  if (entities.length !== 1) return null;
+  // A correction or rework operation lists every unit of the job but works
+  // only the ones sent into it.
+  const inScope = entities.filter(
+    (entity) => entity.inOperationScope !== false
+  );
+  if (inScope.length !== 1) return null;
   if ((unitCount ?? 1) !== 1) return null;
-  return entities[0].id;
+  return inScope[0]!.id;
 }
 
 /**

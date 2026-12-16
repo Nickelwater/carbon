@@ -2,24 +2,21 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { SUPABASE_URL } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
+import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import {
   loadSalesInvoiceDocument,
   renderSalesInvoicePdf
 } from "@carbon/lib/sales-invoice-document.server";
-import { getPreferenceHeaders } from "@carbon/utils";
+import { getPreferenceHeaders } from "@carbon/utils/headers";
 import type { LoaderFunctionArgs } from "react-router";
 import { resolveSalesInvoiceCustomerReferences } from "~/modules/invoicing/invoicing.service";
 import { getSalesOrdersByIds } from "~/modules/sales/sales.service";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId, companyGroupId } = await requirePermissions(
-    request,
-    {
-      view: "invoicing"
-    }
-  );
+  const { client, companyId, companyGroupId } = await authorize(request, {
+    "invoicing.salesInvoices": "View"
+  });
 
   const { id } = params;
   if (!id) throw new Error("Could not find id");
@@ -28,11 +25,12 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
   const { pdfProps, fileName } = await loadSalesInvoiceDocument({
     client,
+    // Tax reads need other pages' view; the invoice page's view is checked above.
+    taxClient: getCarbonServiceRole(),
     companyId,
     companyGroupId,
     invoiceId: id,
-    locale,
-    storageUrl: SUPABASE_URL ?? ""
+    locale
   });
 
   // An invoice can bill more than one sales order. The shared loader already

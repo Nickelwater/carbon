@@ -11,6 +11,7 @@ import {
   type ValueCollector
 } from "@carbon/documents/template";
 import { getPrintedTemplate } from "@carbon/lib/document-edit.server";
+import { groupByShipmentLine } from "@carbon/lib/packing-slip-document.server";
 import { getLogger } from "@carbon/logger";
 import type { JSONContent } from "@carbon/react";
 import { renderToStream } from "@react-pdf/renderer";
@@ -316,9 +317,11 @@ export async function renderPackingSlip({
         terms={(terms?.data?.salesTerms ?? {}) as JSONContent}
         paymentTerm={paymentTerm.data ?? { id: "", name: "" }}
         shippingMethod={shippingMethod.data ?? { id: "", name: "" }}
-        trackedEntities={shipmentTracking.data ?? []}
+        trackedEntitiesByLine={groupByShipmentLine(shipmentTracking.data ?? [])}
         title="Pack List"
         thumbnails={{}}
+        partNumberDisplayDraft={edit?.partNumberDisplay}
+        valueCollector={valueCollector}
         template={templateConfig}
         sections={templateSections}
       />
@@ -455,9 +458,12 @@ export async function renderPackingSlip({
           terms={(terms?.data?.salesTerms ?? {}) as JSONContent}
           paymentTerm={paymentTerm.data ?? { id: "", name: "" }}
           shippingMethod={shippingMethod.data ?? { id: "", name: "" }}
-          trackedEntities={shipmentTracking.data ?? []}
+          trackedEntitiesByLine={groupByShipmentLine(
+            shipmentTracking.data ?? []
+          )}
           title="Pack List"
           thumbnails={thumbnails}
+          partNumberDisplayDraft={edit?.partNumberDisplay}
           template={templateConfig}
           sections={templateSections}
         />
@@ -578,9 +584,12 @@ export async function renderPackingSlip({
           terms={(terms?.data?.salesTerms ?? {}) as JSONContent}
           paymentTerm={paymentTerm.data ?? { id: "", name: "" }}
           shippingMethod={shippingMethod.data ?? { id: "", name: "" }}
-          trackedEntities={shipmentTracking.data ?? []}
+          trackedEntitiesByLine={groupByShipmentLine(
+            shipmentTracking.data ?? []
+          )}
           title="Pack List"
           thumbnails={thumbnails}
+          partNumberDisplayDraft={edit?.partNumberDisplay}
           template={templateConfig}
           sections={templateSections}
         />
@@ -686,9 +695,12 @@ export async function renderPackingSlip({
           terms={(terms?.data?.salesTerms ?? {}) as JSONContent}
           paymentTerm={poPaymentTerm.data ?? { id: "", name: "" }}
           shippingMethod={poShippingMethod.data ?? { id: "", name: "" }}
-          trackedEntities={poShipmentTracking.data ?? []}
+          trackedEntitiesByLine={groupByShipmentLine(
+            poShipmentTracking.data ?? []
+          )}
           title="Pack List"
           thumbnails={poThumbnails}
+          partNumberDisplayDraft={edit?.partNumberDisplay}
           template={templateConfig}
           sections={templateSections}
         />
@@ -791,8 +803,11 @@ export async function renderPackingSlip({
           terms={(terms?.data?.salesTerms ?? {}) as JSONContent}
           paymentTerm={{ id: "", name: "" }}
           shippingMethod={shippingMethod.data ?? { id: "", name: "" }}
-          trackedEntities={shipmentTracking.data ?? []}
+          trackedEntitiesByLine={groupByShipmentLine(
+            shipmentTracking.data ?? []
+          )}
           thumbnails={transferThumbnails}
+          partNumberDisplayDraft={edit?.partNumberDisplay}
           template={templateConfig}
           sections={templateSections}
         />
@@ -893,10 +908,11 @@ export async function renderPackingSlip({
           terms={(terms?.data?.salesTerms ?? {}) as JSONContent}
           paymentTerm={paymentTerm.data ?? { id: "", name: "" }}
           shippingMethod={shippingMethod.data ?? { id: "", name: "" }}
-          trackedEntities={[]}
+          trackedEntitiesByLine={{}}
           rentalUnits={rentalUnits}
           documentType="deliveryTicket"
           thumbnails={{}}
+          partNumberDisplayDraft={edit?.partNumberDisplay}
           template={templateConfig}
           sections={templateSections}
         />
@@ -1020,10 +1036,11 @@ export async function renderPackingSlip({
           terms={(terms?.data?.salesTerms ?? {}) as JSONContent}
           paymentTerm={{ id: "", name: "" }}
           shippingMethod={shippingMethod.data ?? { id: "", name: "" }}
-          trackedEntities={[]}
+          trackedEntitiesByLine={{}}
           rentalUnits={deliveredLines}
           documentType="receivingReport"
           thumbnails={{}}
+          partNumberDisplayDraft={edit?.partNumberDisplay}
           template={templateConfig}
           sections={templateSections}
         />

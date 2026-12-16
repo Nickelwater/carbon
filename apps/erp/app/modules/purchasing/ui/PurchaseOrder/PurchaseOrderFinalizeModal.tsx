@@ -5,6 +5,8 @@
 import { getPurchaseOrderDisplayId } from "@carbon/documents/utils";
 import { ValidatedForm } from "@carbon/form";
 import {
+  Alert,
+  AlertTitle,
   Button,
   Modal,
   ModalBody,
@@ -14,6 +16,7 @@ import {
   ModalTitle,
   VStack
 } from "@carbon/react";
+import { getTestId } from "@carbon/testing";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 import type { FetcherWithComponents } from "react-router";
@@ -41,6 +44,8 @@ type PurchaseOrderFinalizeModalProps = {
   onClose: () => void;
   defaultCc?: string[];
   resolvedAttachments?: ResolvedAttachmentItem[];
+  /** Why this order cannot be finalized yet. It disables the Finalize button. */
+  refusal?: string | null;
 };
 
 const PurchaseOrderFinalizeModal = ({
@@ -56,7 +61,7 @@ const PurchaseOrderFinalizeModal = ({
       }
     }}
   >
-    <ModalContent>
+    <ModalContent data-testid={getTestId("dialog", "purchaseOrder.finalize")}>
       <PurchaseOrderFinalizeBody onClose={onClose} {...props} />
     </ModalContent>
   </Modal>
@@ -68,7 +73,8 @@ const PurchaseOrderFinalizeBody = ({
   onClose,
   fetcher,
   defaultCc = [],
-  resolvedAttachments = []
+  resolvedAttachments = [],
+  refusal = null
 }: Omit<PurchaseOrderFinalizeModalProps, "open">) => {
   const params = useParams();
   const orderId = purchaseOrderId ?? params.orderId;
@@ -103,6 +109,11 @@ const PurchaseOrderFinalizeBody = ({
       </ModalHeader>
       <ModalBody>
         <VStack spacing={4}>
+          {refusal && (
+            <Alert variant="destructive">
+              <AlertTitle>{refusal}</AlertTitle>
+            </Alert>
+          )}
           <p className="text-sm text-muted-foreground">
             Are you sure you want to finalize the purchase order? Finalizing the
             order will affect on order quantities used to calculate supply and
@@ -158,8 +169,11 @@ const PurchaseOrderFinalizeBody = ({
           <Trans>Cancel</Trans>
         </Button>
         <Button
+          data-testid={getTestId("action", "submit")}
           type="submit"
-          isDisabled={notificationType === "Email" && contactMissingEmail}
+          isDisabled={
+            !!refusal || (notificationType === "Email" && contactMissingEmail)
+          }
         >
           <Trans>Finalize</Trans>
         </Button>

@@ -8,6 +8,11 @@ import type { Insertable, Transaction } from "kysely";
 import { sql } from "kysely";
 import type { Kysely, KyselyDatabase } from "./client.ts";
 import { withTransaction } from "./client.ts";
+import {
+  inspectionStatus,
+  MoveRefusedError,
+  trackedEntityStatus
+} from "./lifecycle/index.ts";
 import { EPSILON, round } from "./precision.ts";
 import {
   assertReceiptNotVoided,
@@ -52,6 +57,12 @@ export type InspectionDispositionInput = {
   // Partial on an untracked (Inventory) receipt lot: how much passed. Required
   // there, ignored otherwise.
   acceptedQuantity?: number;
+  // The server-selected WIP serials covered by a MES Accept (including held
+  // units), and the sampled failures that decision left out.
+  serialAcceptance?: {
+    acceptedUnitIds: string[];
+    failedUnitIds: string[];
+  };
 };
 
 // -------------------------------------------------------------
@@ -294,6 +305,18 @@ export async function dispositionInspection(
           .map((s) => s.trackedEntityId)
           .filter(Boolean)
       );
+      // Sample writes take the same lot lock. Refuse a prepared selection if
+      // an accepted serial now fails or an excluded failure has been cleared.
+      const acceptance = args.serialAcceptance;
+      if (
+        acceptance &&
+        (acceptance.acceptedUnitIds.some((id) => failedEntityIds.has(id)) ||
+          acceptance.failedUnitIds.some((id) => !failedEntityIds.has(id)))
+      ) {
+        throw new Error(
+          "The sample verdicts changed. Reload the lot and review the units before accepting it."
+        );
+      }
       const allLotIds = lotEntities.map((e) => e.id);
       const failures = existingSamples.filter(
         (s) => s.status === "Failed"
@@ -478,6 +501,11 @@ export async function dispositionInspection(
           break;
       }
 
+      if (!inspectionStatus.can(inspection.status, lotStatus)) {
+        throw new MoveRefusedError(
+          inspectionStatus.refusal(inspection.status, lotStatus)
+        );
+      }
       const wasOpen = !isInspectionClosed(inspection.status);
 
       const isUntracked = item?.itemTrackingType === "Inventory";
@@ -744,6 +772,11 @@ export async function dispositionInspection(
                   dispositionedAt: nowIso
                 }
               : {}),
+            ...(wasOpen &&
+            inspection.sourceDocument === "Job Operation" &&
+            args.decision === "Accept"
+              ? { acceptedUnitIds: acceptance?.acceptedUnitIds }
+              : {}),
             ...(acceptedQuantity !== null ? { acceptedQuantity } : {}),
             ...((movedToStorageUnitId ?? legacyHoldUnitId)
               ? { storageUnitId: movedToStorageUnitId ?? legacyHoldUnitId }
@@ -771,6 +804,7 @@ export async function dispositionInspection(
             .set({ status: flip.status })
             .where("id", "in", flip.ids)
             .where("companyId", "=", args.companyId)
+            .where("status", "in", trackedEntityStatus.from(flip.status))
             .execute();
         }
       }

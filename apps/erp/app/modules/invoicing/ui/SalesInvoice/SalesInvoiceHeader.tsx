@@ -4,6 +4,7 @@
 
 import { useCarbon } from "@carbon/auth";
 import { useRuleViolations } from "@carbon/ee/rules";
+import { usePrinting } from "@carbon/printing/ui";
 import { useAction } from "@carbon/query";
 import {
   Button,
@@ -19,7 +20,11 @@ import {
   toast,
   useDisclosure
 } from "@carbon/react";
-import { formatDate, getItemReadableId } from "@carbon/utils";
+import { getTestId } from "@carbon/testing";
+import type { DEFAULT_PAYMENT_TERM } from "@carbon/utils/calculate-due-date";
+import { formatDate } from "@carbon/utils/date";
+import { isInvoiceSendNotConfigured } from "@carbon/utils/invoice-send";
+import { getItemReadableId } from "@carbon/utils/items";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
@@ -38,11 +43,17 @@ import {
 import { RiProgress8Line } from "react-icons/ri";
 import type { FetcherWithComponents } from "react-router";
 import { Link, useParams } from "react-router";
+import { PrintButton } from "~/components";
 import { useAuditLog } from "~/components/AuditLog";
 import {
   EditDocumentMenuItem,
   useDocumentEditModal
 } from "~/components/DocumentEditModal";
+import {
+  type DocumentForceDeleteData,
+  DocumentForceDeleteMenuItem,
+  DocumentForceDeleteModal
+} from "~/components/ForceDelete/DocumentForceDelete";
 import { usePanels } from "~/components/Layout/Panels";
 import { RecordAction, RecordHeader } from "~/components/Layout/RecordHeader";
 import ConfirmDelete from "~/components/Modals/ConfirmDelete";
@@ -51,6 +62,7 @@ import { ShipmentStatus } from "~/modules/inventory/ui/Shipments";
 import { isInvoicePayable } from "~/modules/invoicing/invoicing.models";
 import type { SalesInvoice, SalesInvoiceLine } from "~/modules/invoicing/types";
 import { getPayInvoiceHref } from "~/modules/invoicing/ui/Payment/PaymentForm";
+import type { SalesInvoicePostFactsResponse } from "~/routes/api+/sales-invoice.$invoiceId.post-facts";
 import type { action as sendAction } from "~/routes/x+/sales-invoice+/$invoiceId.send";
 import { useItems } from "~/stores";
 import { path } from "~/utils/path";
@@ -69,6 +81,7 @@ const SalesInvoiceHeader = () => {
   const postingModal = useDisclosure();
   const voidModal = useDisclosure();
   const deleteModal = useDisclosure();
+  const forceDeleteModal = useDisclosure();
   const { trigger: auditLogTrigger, drawer: auditLogDrawer } = useAuditLog({
     entityType: "salesInvoice",
     // @ts-expect-error TS2322 - TODO: fix type
@@ -85,6 +98,27 @@ const SalesInvoiceHeader = () => {
   });
   const postFetcher =
     postRules.fetcher as FetcherWithComponents<SalesInvoicePostResult>;
+  // The order facts the post checks compare against, read when Post is
+  // clicked so they include invoices posted since the page loaded. A plain
+  // fetch, not a fetcher: React Router reloads a fetcher's data after every
+  // action on the page, and these are read only when the modal opens.
+  const [postFacts, setPostFacts] = useState<SalesInvoicePostFactsResponse>({
+    facts: null,
+    failed: false
+  });
+  const [openingPost, setOpeningPost] = useState(false);
+  const readPostFacts = async (
+    id: string
+  ): Promise<SalesInvoicePostFactsResponse> => {
+    try {
+      const response = await fetch(path.to.api.salesInvoicePostFacts(id));
+      if (!response.ok) return { facts: null, failed: true };
+      return (await response.json()) as SalesInvoicePostFactsResponse;
+    } catch {
+      // The checks that need the order say they did not run.
+      return { facts: null, failed: true };
+    }
+  };
 
   const { carbon } = useCarbon();
   const [linesNotAssociatedWithSO, setLinesNotAssociatedWithSO] = useState<
@@ -99,17 +133,23 @@ const SalesInvoiceHeader = () => {
   if (!invoiceId) throw new Error("invoiceId not found");
 
   const [items] = useItems();
-  const routeData = useRouteData<{
-    salesInvoice: SalesInvoice;
-    salesInvoiceLines: SalesInvoiceLine[];
-    defaultCc: string[];
-    orgHasCredits: boolean;
-    stripeInvoiceUrl: string | null;
-  }>(path.to.salesInvoice(invoiceId));
+  const routeData = useRouteData<
+    {
+      salesInvoice: SalesInvoice;
+      paymentTerm: typeof DEFAULT_PAYMENT_TERM | null;
+      salesInvoiceLines: SalesInvoiceLine[];
+      defaultCc: string[];
+      orgHasCredits: boolean;
+      stripeInvoiceUrl: string | null;
+    } & DocumentForceDeleteData
+  >(path.to.salesInvoice(invoiceId));
 
   if (!routeData?.salesInvoice) throw new Error("salesInvoice not found");
   const { salesInvoice } = routeData;
   const { toggleExplorer, toggleProperties } = usePanels();
+  const hasPdfPrinter = usePrinting().printerRoutes.some(
+    (route) => route.format === "pdf"
+  );
   const isPosted = salesInvoice.postingDate !== null;
   const isVoided = salesInvoice.status === "Voided";
 
@@ -147,8 +187,8 @@ const SalesInvoiceHeader = () => {
     [routeData?.salesInvoiceLines]
   );
 
-  // Load related documents from invoice lines (preferred) or opportunity fallback
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
+  // Load related documents from invoice lines, or the opportunity when the
+  // invoice has no order lines.
   useEffect(() => {
     async function getRelatedDocuments() {
       if (!carbon) return;
@@ -257,21 +297,27 @@ const SalesInvoiceHeader = () => {
     // The lines posting will ship: items not on a sales order. A Service is
     // never shipped — post-sales-invoice skips it — so it is not listed.
     if (!carbon) throw new Error("carbon not found");
-    const { data, error } = await carbon
-      .from("salesInvoiceLine")
-      .select("itemId, description, quantity")
-      .eq("invoiceId", invoiceId)
-      .in("invoiceLineType", [
-        "Part",
-        "Material",
-        "Tool",
-        "Consumable",
-        "Fixture"
-      ])
-      .is("salesOrderLineId", null);
+    if (openingPost) return;
+    setOpeningPost(true);
+    const [{ data, error }, facts] = await Promise.all([
+      carbon
+        .from("salesInvoiceLine")
+        .select("itemId, description, quantity")
+        .eq("invoiceId", invoiceId)
+        .in("invoiceLineType", [
+          "Part",
+          "Material",
+          "Tool",
+          "Consumable",
+          "Fixture"
+        ])
+        .is("salesOrderLineId", null),
+      readPostFacts(invoiceId)
+    ]).finally(() => setOpeningPost(false));
 
     if (error) throw new Error(error.message);
     if (!data) return;
+    setPostFacts(facts);
 
     // so that we can ask the user if they want to receive those lines
     flushSync(() =>
@@ -295,7 +341,7 @@ const SalesInvoiceHeader = () => {
   // invoice is fully settled, voided, or pre-posting.
   const canReceivePayment =
     isInvoicePayable(salesInvoice.status, salesInvoice.balance) &&
-    permissions.can("create", "invoicing");
+    permissions.has({ "invoicing.salesInvoices": "Create" });
   const receivePaymentHref = getPayInvoiceHref({
     side: "ar",
     partyId: salesInvoice.customerId,
@@ -310,7 +356,10 @@ const SalesInvoiceHeader = () => {
         <>
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            disabled={isVoided || !permissions.can("update", "invoicing")}
+            disabled={
+              isVoided ||
+              !permissions.has({ "invoicing.salesInvoices": "Edit" })
+            }
             destructive
             onClick={voidModal.onOpen}
           >
@@ -324,7 +373,7 @@ const SalesInvoiceHeader = () => {
         shortcut={MENU_ITEM_SHORTCUTS.delete}
         disabled={
           salesInvoice.status !== "Draft" ||
-          !permissions.can("delete", "invoicing") ||
+          !permissions.has({ "invoicing.salesInvoices": "Full" }) ||
           !permissions.is("employee")
         }
         destructive
@@ -333,6 +382,11 @@ const SalesInvoiceHeader = () => {
         <DropdownMenuIcon icon={<LuTrash />} />
         <Trans>Delete Sales Invoice</Trans>
       </DropdownMenuItem>
+      <DocumentForceDeleteMenuItem
+        forceDelete={routeData}
+        status={salesInvoice.status ?? "Draft"}
+        onClick={forceDeleteModal.onOpen}
+      />
     </>
   );
   const statusBadges = (
@@ -353,11 +407,20 @@ const SalesInvoiceHeader = () => {
             <Trans>Emailed</Trans>
           </Status>
         ))}
-      {showNotSent && (
-        <Status color="red" tooltip={salesInvoice.sendError}>
-          <Trans>Not sent</Trans>
-        </Status>
-      )}
+      {showNotSent &&
+        (isInvoiceSendNotConfigured(salesInvoice.sendError) ? (
+          // The fix is in Settings → Integrations: the badge links there, as
+          // the Stripe badge links to the Stripe invoice.
+          <Link to={path.to.integrations} className="no-underline">
+            <Status color="red" tooltip={salesInvoice.sendError}>
+              <Trans>Not sent</Trans>
+            </Status>
+          </Link>
+        ) : (
+          <Status color="red" tooltip={salesInvoice.sendError}>
+            <Trans>Not sent</Trans>
+          </Status>
+        ))}
       {routeData?.stripeInvoiceUrl && isPosted && (
         <a
           href={routeData.stripeInvoiceUrl}
@@ -479,7 +542,7 @@ const SalesInvoiceHeader = () => {
                   isLoading={sendFetcher.state !== "idle"}
                   isDisabled={
                     sendFetcher.state !== "idle" ||
-                    !permissions.can("update", "invoicing")
+                    !permissions.has({ "invoicing.salesInvoices": "Edit" })
                   }
                   onClick={() =>
                     sendFetcher.submit(
@@ -493,6 +556,17 @@ const SalesInvoiceHeader = () => {
                 >
                   <Trans>Send</Trans>
                 </Button>
+              </RecordAction>
+            )}
+            {hasPdfPrinter && (
+              <RecordAction slot="overflow">
+                <PrintButton
+                  sourceDocument="SalesInvoice"
+                  sourceDocumentId={invoiceId}
+                  locationId={salesInvoice.locationId ?? undefined}
+                  context="documents"
+                  format="pdf"
+                />
               </RecordAction>
             )}
             <RecordAction slot="overflow">
@@ -525,6 +599,7 @@ const SalesInvoiceHeader = () => {
             </RecordAction>
             <RecordAction slot={isDraft ? "primary" : "secondary"}>
               <Button
+                data-testid={getTestId("action", "salesInvoice.post")}
                 leftIcon={<LuCheckCheck />}
                 variant={
                   routeData?.salesInvoice?.status === "Draft"
@@ -532,12 +607,13 @@ const SalesInvoiceHeader = () => {
                     : "secondary"
                 }
                 onClick={showPostModal}
-                isLoading={postFetcher.state !== "idle"}
+                isLoading={openingPost || postFetcher.state !== "idle"}
                 isDisabled={
+                  openingPost ||
                   postFetcher.state !== "idle" ||
                   isPosted ||
                   routeData?.salesInvoiceLines?.length === 0 ||
-                  !permissions.can("update", "invoicing")
+                  !permissions.has({ "invoicing.salesInvoices": "Edit" })
                 }
               >
                 <Trans>Post</Trans>
@@ -546,7 +622,10 @@ const SalesInvoiceHeader = () => {
             {canReceivePayment && (
               <RecordAction slot={isDraft ? "secondary" : "primary"}>
                 <Button variant="primary" leftIcon={<LuDollarSign />} asChild>
-                  <Link to={receivePaymentHref}>
+                  <Link
+                    data-testid={getTestId("action", "salesInvoice.pay")}
+                    to={receivePaymentHref}
+                  >
                     <Trans>Payment</Trans>
                   </Link>
                 </Button>
@@ -560,14 +639,17 @@ const SalesInvoiceHeader = () => {
         invoiceId={invoiceId}
         customerId={salesInvoice.invoiceCustomerId}
         customerContactId={salesInvoice.invoiceCustomerContactId}
-        dateDue={salesInvoice.dateDue}
+        dateIssued={salesInvoice.dateIssued}
+        paymentTerm={routeData.paymentTerm}
         isOpen={postingModal.isOpen}
         onClose={postingModal.onClose}
         linesToShip={linesNotAssociatedWithSO}
+        postFacts={postFacts.facts}
+        postFactsFailed={postFacts.failed}
         fetcher={postFetcher}
         defaultCc={routeData?.defaultCc ?? []}
       />
-      <postRules.ViolationModal />
+      {postRules.violationModal}
       <SalesInvoiceVoidModal
         open={voidModal.isOpen}
         onClose={voidModal.onClose}
@@ -584,6 +666,18 @@ const SalesInvoiceHeader = () => {
           deleteModal.onClose();
         }}
       />
+      {routeData?.isAdmin && (
+        <DocumentForceDeleteModal
+          documentType="salesInvoice"
+          documentId={invoiceId}
+          readableId={salesInvoice.invoiceId ?? invoiceId}
+          status={salesInvoice.status ?? "Draft"}
+          approval={routeData.forceDeleteApproval}
+          onVoid={isPosted && !isVoided ? voidModal.onOpen : undefined}
+          open={forceDeleteModal.isOpen}
+          onClose={forceDeleteModal.onClose}
+        />
+      )}
       {auditLogDrawer}
       {documentEdit.modal}
     </>

@@ -10,7 +10,7 @@ import {
   CardHeader,
   CardTitle
 } from "@carbon/react";
-import { INPUT_FORMAT } from "@carbon/utils";
+import { INPUT_FORMAT } from "@carbon/utils/format";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import { useFetcher, useParams } from "react-router";
@@ -160,6 +160,16 @@ const PurchaseOrderDeliveryForm = forwardRef<
               termId="purchase-order-delivery-promised-date"
             />
             <DatePicker
+              name="expectedReceiptDate"
+              label={t`Expected Receipt Date`}
+              termId="purchase-order-delivery-expected-receipt-date"
+            />
+            <DatePicker
+              name="shippedDate"
+              label={t`Shipped Date`}
+              termId="purchase-order-delivery-shipped-date"
+            />
+            <DatePicker
               name="deliveryDate"
               label={t`Delivery Date`}
               termId="purchase-order-delivery-actual-date"
@@ -193,7 +203,11 @@ const PurchaseOrderDeliveryForm = forwardRef<
           </div>
         </CardContent>
         <CardFooter>
-          <Submit isDisabled={!permissions.can("update", "purchasing")}>
+          <Submit
+            isDisabled={
+              !permissions.has({ "purchasing.purchaseOrders": "Edit" })
+            }
+          >
             <Trans>Save</Trans>
           </Submit>
         </CardFooter>

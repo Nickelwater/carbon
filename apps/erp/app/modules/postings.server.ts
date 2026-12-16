@@ -9,7 +9,6 @@
 // permission first, on the input as its schema parses it; without a client it
 // runs as the system.
 
-import { ServerFnError } from "@carbon/api/errors";
 import {
   batchOperationsInput,
   createInput,
@@ -23,6 +22,7 @@ import {
   recalculateInput,
   saveTimesheetEntryInput,
   submitTimesheetWeekInput,
+  triggerCorrectionInput,
   triggerReworkInput
 } from "@carbon/api/postings";
 import type { Postings } from "@carbon/api/postings.server";
@@ -41,7 +41,7 @@ import { invokePosting } from "./shared/shared.service";
 
 /**
  * The permission each posting checks a caller's client against. Checked by
- * `apps/erp/test/posting-permissions.test.ts`.
+ * `apps/erp/app/modules/shared/shared.posting-permissions.test.ts`.
  */
 export const postingPermissions = {
   "post-sales-invoice": invoicing.postSalesInvoicePermission,
@@ -53,6 +53,8 @@ export const postingPermissions = {
   "update-purchased-prices": purchasing.updatePurchasedPricesPermission,
   "kanban-replenish": inventory.replenishKanbanPermission,
   "create-rental-invoices": sales.createRentalInvoicesPermission,
+  "check-sales-order-delivery-dates":
+    sales.checkSalesOrderDeliveryDatesPermission,
   "create-contract-invoices": sales.createContractInvoicesPermission,
   "create-project-billing-invoices":
     sales.createProjectBillingInvoicesPermission,
@@ -70,6 +72,7 @@ export const postingPermissions = {
   "batch-operations": production.batchOperationPermission,
   recalculate: production.recalculateRequirementsPermission,
   "trigger-rework": production.triggerReworkPermission,
+  "trigger-correction": production.triggerCorrectionPermission,
   "reject-inspection": quality.rejectInspection.permission,
   "save-timesheet-entry": projects.saveTimesheetEntryPermission,
   "submit-timesheet-week": projects.submitTimesheetWeekPermission,
@@ -85,7 +88,9 @@ export const postings: Postings = {
       invoicing.postSalesInvoice,
       {
         as: postingPermissions["post-sales-invoice"],
-        schema: invoicing.postSalesInvoiceInput
+        schema: invoicing.postSalesInvoiceInput,
+        // A past date needs Edit on Journal Entries, decided by the body.
+        callerGrants: true
       }
     ),
   "post-purchase-invoice": (handles, input) =>
@@ -96,7 +101,9 @@ export const postings: Postings = {
       invoicing.postPurchaseInvoice,
       {
         as: postingPermissions["post-purchase-invoice"],
-        schema: invoicing.postPurchaseInvoiceInput
+        schema: invoicing.postPurchaseInvoiceInput,
+        // A past date needs Edit on Journal Entries, decided by the body.
+        callerGrants: true
       }
     ),
   "post-receipt": (handles, input) =>
@@ -139,6 +146,17 @@ export const postings: Postings = {
       {
         as: postingPermissions["kanban-replenish"],
         schema: inventory.kanbanReplenishInput
+      }
+    ),
+  "check-sales-order-delivery-dates": (handles, input) =>
+    invokePosting(
+      handles,
+      "check-sales-order-delivery-dates",
+      input,
+      sales.checkSalesOrderDeliveryDates,
+      {
+        as: postingPermissions["check-sales-order-delivery-dates"],
+        schema: sales.checkSalesOrderDeliveryDatesInput
       }
     ),
   "create-rental-invoices": (handles, input) =>
@@ -288,10 +306,8 @@ export const postings: Postings = {
       input,
       async (ctx, raw) => {
         const result = await quality.rejectInspection(ctx, raw);
-        if (result.error) {
-          throw new ServerFnError(result.error.message, result.error.status);
-        }
-        return result.data;
+        if (result.isErr()) throw result.error;
+        return result.value;
       },
       {
         as: postingPermissions["reject-inspection"],
@@ -303,6 +319,17 @@ export const postings: Postings = {
       as: postingPermissions["trigger-rework"],
       schema: triggerReworkInput
     }),
+  "trigger-correction": (handles, input) =>
+    invokePosting(
+      handles,
+      "trigger-correction",
+      input,
+      production.triggerCorrection,
+      {
+        as: postingPermissions["trigger-correction"],
+        schema: triggerCorrectionInput
+      }
+    ),
   "save-timesheet-entry": (handles, input) =>
     invokePosting(
       handles,

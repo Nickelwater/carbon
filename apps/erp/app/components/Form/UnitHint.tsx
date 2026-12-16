@@ -4,11 +4,12 @@
 
 import { useField } from "@carbon/form";
 import { FormControl, FormHelperText, FormLabel } from "@carbon/react";
+import { getTestId } from "@carbon/testing";
 import {
   defaultVariableFactorUnit,
   getUnitHint as getUnitHintFromUtils,
   isCycleTimeBasis
-} from "@carbon/utils";
+} from "@carbon/utils/operation-time";
 import { useLingui } from "@lingui/react/macro";
 
 import { Select } from "~/components";
@@ -63,7 +64,10 @@ const UnitHint = ({
   };
 
   return (
-    <FormControl className={props.className}>
+    <FormControl
+      data-testid={getTestId("field", name)}
+      className={props.className}
+    >
       {label && (
         <FormLabel
           htmlFor={name}

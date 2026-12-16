@@ -14,7 +14,7 @@
 // linguito so origins exist while linguito resolves source files for LLM
 // context. After commit they're stripped here.
 import { readFileSync, writeFileSync } from "node:fs";
-import { glob } from "node:fs/promises";
+import { globSync } from "tinyglobby";
 
 const CATALOG_GLOB = "packages/locale/locales/*/*.po";
 const STRIP_DATE = /^"POT-Creation-Date: .*\\n"\n/m;
@@ -39,7 +39,7 @@ function writeFileWithRetry(path, content) {
 }
 
 let touched = 0;
-for await (const path of glob(CATALOG_GLOB)) {
+for (const path of globSync(CATALOG_GLOB)) {
   const src = readFileSync(path, "utf8");
   const out = src.replace(STRIP_DATE, "").replace(STRIP_ORIGIN, "");
   if (out !== src) {

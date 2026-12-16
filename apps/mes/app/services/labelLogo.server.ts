@@ -10,7 +10,7 @@ import type {
 } from "@carbon/documents/labels";
 import { resolveLabelLogo as resolveLabelLogoBase } from "@carbon/documents/labels";
 import type { DocumentTemplate } from "@carbon/documents/template";
-import type { LabelSize } from "@carbon/utils";
+import type { LabelSize } from "@carbon/utils/labels";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type { ResolvedLabelLogo, ResolveLabelLogoOptions };

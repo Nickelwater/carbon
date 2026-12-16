@@ -67,9 +67,9 @@ export type InProcessDependencyRow = {
   } | null;
 };
 
+import { getReadableIdWithRevision } from "@carbon/utils/items";
 import { useItems } from "~/stores/items";
 import { path } from "~/utils/path";
-import { getReadableIdWithRevision } from "@carbon/utils";
 import {
   batchSamplesRemaining,
   isBatchInspectionLot

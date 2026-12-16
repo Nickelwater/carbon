@@ -1,4 +1,4 @@
-import type { LabelSize } from "@carbon/utils";
+import type { LabelSize } from "@carbon/utils/labels";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { pdfPageToPng } from "./pdfPageToPng";
 import { rgbaToGfa } from "./rgbaToGfa";

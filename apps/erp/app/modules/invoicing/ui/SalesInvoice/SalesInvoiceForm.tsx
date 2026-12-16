@@ -3,7 +3,7 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { useCarbon } from "@carbon/auth";
-import { ValidatedForm } from "@carbon/form";
+import { useAutofillQuery, ValidatedForm } from "@carbon/form";
 import {
   Card,
   CardContent,
@@ -12,13 +12,11 @@ import {
   CardHeader,
   CardTitle,
   cn,
-  toast,
-  toastError,
   VStack
 } from "@carbon/react";
+import { getTestId } from "@carbon/testing";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
-import { flushSync } from "react-dom";
 import type { z } from "zod";
 import {
   Currency,
@@ -36,7 +34,6 @@ import {
 import PaymentTerm from "~/components/Form/PaymentTerm";
 import { usePermissions, useRouteData } from "~/hooks";
 import { salesInvoiceValidator } from "~/modules/invoicing/invoicing.models";
-import { getCustomerDocumentDefaults } from "~/modules/sales/sales.service";
 import { path } from "~/utils/path";
 import { isSalesInvoiceLocked } from "../../invoicing.models";
 
@@ -72,7 +69,7 @@ const SalesInvoiceForm = ({ initialValues }: SalesInvoiceFormProps) => {
     paymentTermId: initialValues.paymentTermId
   });
 
-  const onCustomerChange = async (
+  const onCustomerChange = (
     newValue: {
       value: string | undefined;
     } | null
@@ -82,71 +79,70 @@ const SalesInvoiceForm = ({ initialValues }: SalesInvoiceFormProps) => {
     }
   };
 
-  const onInvoiceCustomerChange = async (
+  // Picking an invoice customer clears the fields that belong to the previous
+  // one; its contact, location, currency and payment terms then fill in.
+  const onInvoiceCustomerChange = (
     newValue: {
       value: string | undefined;
     } | null
   ) => {
-    if (!carbon) {
-      toast.error(t`Carbon client not found`);
-      return;
-    }
+    // The same customer again has nothing new to fill.
+    if (newValue?.value && newValue.value === invoiceCustomer.id) return;
+    setInvoiceCustomer({
+      id: newValue?.value || undefined,
+      currencyCode: undefined,
+      paymentTermId: undefined,
+      invoiceCustomerContactId: undefined,
+      invoiceCustomerLocationId: undefined
+    });
+  };
 
-    if (newValue?.value) {
-      flushSync(() => {
-        // update the customer immediately
-        setInvoiceCustomer({
-          id: newValue?.value,
-          currencyCode: undefined,
-          paymentTermId: undefined,
-          invoiceCustomerContactId: undefined,
-          invoiceCustomerLocationId: undefined
-        });
-      });
-
+  const customerAutofill = useAutofillQuery({
+    key: ["sales-invoice-customer", invoiceCustomer.id],
+    enabled: Boolean(invoiceCustomer.id),
+    query: async () => {
+      const customerId = invoiceCustomer.id ?? "";
       const [customerData, paymentTermData] = await Promise.all([
-        getCustomerDocumentDefaults(carbon, newValue.value),
+        // instantiation-depth cliff — the cliff shifts as unrelated modules
+        // join the program (same class as the purchasing.service
+        // suppression). ts-ignore, not ts-expect-error: an unused
+        // expect-error directive fails the typecheck when the cliff recedes.
         carbon
-          ?.from("customerPayment")
+          .from("customer")
+          .select(
+            "currencyCode, salesContactId, customerShipping!customerShipping_customerId_fkey(shippingCustomerLocationId)"
+          )
+          .eq("id", customerId)
+          .single(),
+        carbon
+          .from("customerPayment")
           .select("*")
-          .eq("customerId", newValue.value)
+          .eq("customerId", customerId)
           .single()
       ]);
-
-      if (customerData.error || paymentTermData.error) {
-        toastError(
-          t`Error fetching customer data`,
-          customerData.error ?? paymentTermData.error
-        );
-      } else {
-        setInvoiceCustomer((prev) => ({
-          ...prev,
-          id: newValue.value,
-          invoiceCustomerContactId:
-            paymentTermData.data.invoiceCustomerContactId ??
-            customerData.data?.customerContactId ??
-            undefined,
-          invoiceCustomerLocationId:
-            paymentTermData.data.invoiceCustomerLocationId ??
-            customerData.data?.customerLocationId ??
-            undefined,
-          currencyCode: customerData.data?.currencyCode ?? undefined,
-          paymentTermId: paymentTermData.data.paymentTermId ?? undefined
-        }));
-      }
-    } else {
-      setInvoiceCustomer({
-        id: undefined,
-        currencyCode: undefined,
-        paymentTermId: undefined,
-        invoiceCustomerContactId: undefined,
-        invoiceCustomerLocationId: undefined
-      });
-    }
-  };
+      if (customerData.error) throw customerData.error;
+      if (paymentTermData.error) throw paymentTermData.error;
+      return { customer: customerData.data, payment: paymentTermData.data };
+    },
+    values: invoiceCustomer,
+    fields: ({ customer, payment }) => ({
+      invoiceCustomerContactId:
+        payment.invoiceCustomerContactId ??
+        customer.salesContactId ??
+        undefined,
+      invoiceCustomerLocationId:
+        payment.invoiceCustomerLocationId ??
+        customer.customerShipping?.[0]?.shippingCustomerLocationId ??
+        undefined,
+      currencyCode: customer.currencyCode ?? undefined,
+      paymentTermId: payment.paymentTermId ?? undefined
+    }),
+    onFill: (patch) => setInvoiceCustomer((prev) => ({ ...prev, ...patch }))
+  });
 
   return (
     <ValidatedForm
+      data-testid={getTestId("form", "salesInvoice")}
       method="post"
       validator={salesInvoiceValidator}
       defaultValues={initialValues}
@@ -193,6 +189,7 @@ const SalesInvoiceForm = ({ initialValues }: SalesInvoiceFormProps) => {
                 autoFocus={!isEditing}
                 name="customerId"
                 label={t`Customer`}
+                isLoading={customerAutofill.isFetching}
                 onChange={onCustomerChange}
               />
               <Input
@@ -204,6 +201,7 @@ const SalesInvoiceForm = ({ initialValues }: SalesInvoiceFormProps) => {
                 name="invoiceCustomerId"
                 label={t`Invoice Customer`}
                 value={invoiceCustomer.id}
+                isLoading={customerAutofill.isFetching}
                 onChange={onInvoiceCustomerChange}
               />
               <CustomerLocation
@@ -273,8 +271,9 @@ const SalesInvoiceForm = ({ initialValues }: SalesInvoiceFormProps) => {
           <Submit
             isDisabled={
               isEditing
-                ? isLocked || !permissions.can("update", "invoicing")
-                : !permissions.can("create", "invoicing")
+                ? isLocked ||
+                  !permissions.has({ "invoicing.salesInvoices": "Edit" })
+                : !permissions.has({ "invoicing.salesInvoices": "Create" })
             }
           >
             <Trans>Save</Trans>

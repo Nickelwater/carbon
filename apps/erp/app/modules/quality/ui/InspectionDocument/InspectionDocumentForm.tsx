@@ -14,6 +14,7 @@ import {
   Label,
   VStack
 } from "@carbon/react";
+import { getTestId } from "@carbon/testing";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useEffect, useMemo } from "react";
 import { useFetcher } from "react-router";
@@ -123,6 +124,7 @@ export default function InspectionDocumentForm({
     <Drawer open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
       <DrawerContent>
         <ValidatedForm
+          data-testid={getTestId("form", "inspectionPlan")}
           validator={inspectionDocumentValidator}
           method="post"
           action={

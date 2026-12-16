@@ -2,109 +2,99 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { assertIsPost } from "@carbon/auth";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
-import { flash } from "@carbon/auth/session.server";
-import { validationError, validator } from "@carbon/form";
-import { cyclesToParts, normalizePartsPerCycle } from "@carbon/utils";
+import {
+  cyclesToParts,
+  normalizePartsPerCycle
+} from "@carbon/utils/parts-per-cycle";
 import type { ActionFunctionArgs } from "react-router";
-import { data } from "react-router";
-import { erpPosting } from "~/services/erp";
-import { scrapQuantityValidator } from "~/services/models";
-import { abilityBlockRefusal } from "~/services/operations.service";
-import { accrueToolLifeForOperation } from "~/services/tool-life.service";
+import { scrapOperationQuantity } from "#/services/complete.server";
+import { erpPosting } from "#/services/erp";
+import { accrueToolLifeForOperation } from "#/services/tool-life.service";
 
 export async function action({ request }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { companyId, userId } = await requirePermissions(request, {});
-
+  const { companyId, userId } = await authorize(request, {});
   const formData = await request.formData();
-  const validation = await validator(scrapQuantityValidator).validate(formData);
-
-  if (validation.error) {
-    return validationError(validation.error);
-  }
-
-  const serviceRole = await getCarbonServiceRole();
-  const jobOperation = await serviceRole
-    .from("jobOperation")
-    .select("partsPerCycle, timeBasis")
-    .eq("id", validation.data.jobOperationId)
-    .maybeSingle();
-
-  const quantityUnit = formData.get("quantityUnit");
-  const partsPerCycle = normalizePartsPerCycle(
-    jobOperation.data?.partsPerCycle
+  const parts = await recordedParts(formData, companyId);
+  const result = await scrapOperationQuantity(
+    { client: getCarbonServiceRole(), post: erpPosting },
+    { request: replay(request, formData), companyId, userId }
   );
-  const timeBasis = jobOperation.data?.timeBasis ?? "Piece";
-  const scrapQuantity =
-    quantityUnit === "cycles" || timeBasis === "Cycle"
-      ? cyclesToParts(validation.data.quantity, partsPerCycle)
-      : validation.data.quantity;
-
-  const {
-    trackedEntityId,
-    trackingType,
-    jobOperationId,
-    scrapReasonId,
-    notes,
-    setupProductionEventId,
-    laborProductionEventId,
-    machineProductionEventId
-  } = validation.data;
-
-  const refusal = await abilityBlockRefusal(serviceRole, {
-    operationId: jobOperationId,
-    employeeId: userId,
-    companyId
-  });
-  if (refusal) {
-    return data({}, await flash(request, error(null, refusal)));
-  }
-
-  // One transactional posting: Scrap productionQuantity row, BOM
-  // backflush, tracked-entity terminal status + replacement serial spawn
-  // (serial parents), Done-operation reopen / capacity top-up beyond the
-  // planned allowance, and the WIP→scrap journal.
-  const issued = await erpPosting(
-    "issue",
-    { companyId, userId },
-    {
-      type: "jobOperationScrap",
-      jobOperationId,
-      quantity: scrapQuantity,
-      scrapReasonId,
-      notes,
-      setupProductionEventId,
-      laborProductionEventId,
-      machineProductionEventId,
-      trackedEntityId: trackingType === "Serial" ? trackedEntityId : undefined
+  if (quantityWasRecorded(result)) {
+    const jobOperationId = formData.get("jobOperationId");
+    if (typeof jobOperationId === "string" && jobOperationId) {
+      await accrueToolLifeForOperation(
+        getCarbonServiceRole(),
+        jobOperationId,
+        parts,
+        "scrap",
+        userId
+      );
     }
-  );
-
-  if (issued.error) {
-    return data(
-      {},
-      await flash(
-        request,
-        error(issued.error, "Failed to record scrap quantity")
-      )
-    );
   }
+  return result;
+}
 
-  await accrueToolLifeForOperation(
-    serviceRole,
-    validation.data.jobOperationId,
-    scrapQuantity,
-    "scrap",
-    userId
-  );
+/** A cycle entry is stored as parts. Piece entries are left as posted. */
+async function recordedParts(formData: FormData, companyId: string) {
+  const raw = Number(formData.get("quantity"));
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  const jobOperationId = formData.get("jobOperationId");
+  if (typeof jobOperationId !== "string" || !jobOperationId) return raw;
+  const jobOperation = await getCarbonServiceRole()
+    .from("jobOperation")
+    .select("*")
+    .eq("id", jobOperationId)
+    .eq("companyId", companyId)
+    .maybeSingle();
+  const cycle = jobOperation.data as {
+    partsPerCycle?: unknown;
+    timeBasis?: string | null;
+  } | null;
+  const partsPerCycle = normalizePartsPerCycle(cycle?.partsPerCycle);
+  const timeBasis = cycle?.timeBasis ?? "Piece";
+  if (formData.get("quantityUnit") === "cycles" || timeBasis === "Cycle") {
+    const parts = cyclesToParts(raw, partsPerCycle);
+    formData.set("quantity", String(parts));
+    return parts;
+  }
+  return raw;
+}
 
-  // The client (useOperation / AssemblyView) advances to the spawned
-  // replacement serial the same way the complete flow does.
-  return data(
-    { scrapped: true, newTrackedEntityId: issued.data?.newTrackedEntityId },
-    await flash(request, success("Scrap quantity recorded successfully"))
-  );
+function replay(request: Request, formData: FormData) {
+  const headers = new Headers(request.headers);
+  headers.delete("content-type");
+  headers.delete("content-length");
+  return new Request(request.url, {
+    method: request.method,
+    headers,
+    body: formData
+  });
+}
+
+/** Accrue only after the extracted write succeeded. An empty body is a refusal. */
+function quantityWasRecorded(result: unknown) {
+  if (result instanceof Response) {
+    return result.status >= 200 && result.status < 400;
+  }
+  if (!result || typeof result !== "object" || !("data" in result)) {
+    return false;
+  }
+  const init = "init" in result ? result.init : undefined;
+  const status =
+    init &&
+    typeof init === "object" &&
+    "status" in init &&
+    typeof init.status === "number"
+      ? init.status
+      : 200;
+  if (status >= 400) return false;
+  const body = (result as { data: unknown }).data;
+  if (Array.isArray(body)) return body.length > 0;
+  if (!body || typeof body !== "object") return false;
+  if ("alreadyRecorded" in body || "fieldErrors" in body) return false;
+  return Object.keys(body).length > 0;
 }

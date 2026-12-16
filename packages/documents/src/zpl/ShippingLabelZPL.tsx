@@ -1,4 +1,4 @@
-import type { LabelSize } from "@carbon/utils";
+import type { LabelSize } from "@carbon/utils/labels";
 import type { ShippingLabelItem } from "./shippingLabelTypes";
 import {
   getZplLabelGeometry,

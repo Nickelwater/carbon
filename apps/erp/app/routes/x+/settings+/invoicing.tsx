@@ -2,9 +2,8 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { carbon } from "@carbon/api/carbon.server";
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import {
@@ -18,6 +17,9 @@ import {
 } from "@carbon/form";
 import { useAction } from "@carbon/query";
 import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
   Card,
   CardContent,
   CardDescription,
@@ -32,30 +34,28 @@ import {
   VStack
 } from "@carbon/react";
 import { getStripeConnectAccountId } from "@carbon/stripe/send-sales-invoice.server";
-import { redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useCallback, useState } from "react";
+import { LuTriangleAlert } from "react-icons/lu";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { useLoaderData } from "react-router";
+import { Link, useLoaderData } from "react-router";
 import { z } from "zod";
 import { EmailRecipients, Users } from "~/components/Form";
 import Country from "~/components/Form/Country";
+import { useIntegrations } from "~/hooks/useIntegrations";
 import { useSavedToggle } from "~/hooks/useSavedToggle";
 import {
   accountsReceivableBillingAddressValidator,
   accountsReceivableEmailValidator,
   billingAddressFields,
   defaultCustomerCcValidator,
-  invoiceAutomations,
+  inheritableInvoiceAutomations,
   invoiceAutomationValidator,
   invoiceNotificationValidator,
   settingsToggle
 } from "~/modules/settings/settings.models";
-import {
-  getAccountsReceivableBillingAddress,
-  getCompanySettings
-} from "~/modules/settings/settings.service";
 import type { Handle } from "~/utils/handle";
 import { path } from "~/utils/path";
 
@@ -65,14 +65,14 @@ export const handle: Handle = {
 };
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "settings"
+  const { companyId, api } = await authorize(request, {
+    "settings.invoicing": "View"
   });
 
   const [companySettings, arBillingAddress, stripeAccountId] =
     await Promise.all([
-      getCompanySettings(client, companyId),
-      getAccountsReceivableBillingAddress(client, companyId),
+      api.settings.getCompanySettings({}),
+      api.settings.getAccountsReceivableBillingAddress({}),
       getStripeConnectAccountId(getCarbonServiceRole(), companyId)
     ]);
   if (!companySettings.data)
@@ -123,7 +123,7 @@ const invoicingSettingsForm = z.discriminatedUnion("intent", [
 export async function action(args: ActionFunctionArgs) {
   const input = await validator(invoicingSettingsForm).request(args);
   if ("invalid" in input) return input.invalid;
-  const api = await carbon(args.request);
+  const { api } = await authorize(args.request);
   return api.settings.updateInvoicingSettings(input.data);
 }
 
@@ -162,7 +162,7 @@ export default function InvoicingSettingsRoute() {
   );
 
   const invoiceAutomationLabels: Record<
-    (typeof invoiceAutomations)[number],
+    (typeof inheritableInvoiceAutomations)[number],
     string
   > = {
     "Draft Only": t`Draft only`,
@@ -170,6 +170,8 @@ export default function InvoicingSettingsRoute() {
     "Post and Email": t`Post and email`,
     "Post and Send via Stripe": t`Post and send via Stripe`
   };
+  // Without the Email integration on this server, nothing can email an invoice.
+  const canEmail = useIntegrations().has("email");
   // Only the user's pick is state; until they pick, the saved mode shows.
   const [pickedInvoiceAutomation, setInvoiceAutomation] = useState<
     string | null
@@ -231,13 +233,15 @@ export default function InvoicingSettingsRoute() {
                 <Select
                   name="invoiceAutomation"
                   label={t`When an invoice is created`}
-                  options={invoiceAutomations.map((mode) => ({
+                  options={inheritableInvoiceAutomations.map((mode) => ({
                     value: mode,
                     label: invoiceAutomationLabels[mode],
                     helper:
                       mode === "Post and Send via Stripe" && !isStripeConnected
                         ? t`Connect Stripe in Integrations first`
-                        : undefined
+                        : mode === "Post and Email" && !canEmail
+                          ? t`Set up Email in Integrations first`
+                          : undefined
                   }))}
                   onChange={(selected) =>
                     setInvoiceAutomation(selected?.value ?? "")
@@ -250,6 +254,25 @@ export default function InvoicingSettingsRoute() {
                       : undefined
                   }
                 />
+                {invoiceAutomation === "Post and Email" && !canEmail ? (
+                  <Alert variant="warning">
+                    <LuTriangleAlert />
+                    <AlertTitle>
+                      <Trans>
+                        Email isn't set up. Invoices are posted but not emailed,
+                        and each one shows as Not sent.
+                      </Trans>
+                    </AlertTitle>
+                    <AlertDescription>
+                      <Link
+                        to={path.to.integrations}
+                        className="font-medium hover:underline"
+                      >
+                        <Trans>Set up Email</Trans>
+                      </Link>
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
               </div>
             </CardContent>
             <CardFooter>

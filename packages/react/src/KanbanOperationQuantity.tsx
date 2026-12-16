@@ -1,7 +1,7 @@
 import {
   getKanbanOperationQuantities,
   type KanbanOperationQuantityInput
-} from "@carbon/utils";
+} from "@carbon/utils/kanban-operation-quantity";
 import { Trans } from "@lingui/react/macro";
 import { Heading } from "./Heading";
 import { cn } from "./utils/cn";

@@ -3,16 +3,17 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import { getLogger } from "@carbon/logger";
 import { RecordOutlet } from "@carbon/react";
-import { redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
 import { DocumentPage, DocumentSidebar } from "~/components/DocumentPage";
+import { DocumentForceDeleteBanner } from "~/components/ForceDelete/DocumentForceDelete";
 import {
   getBatchProperties,
   getReceipt,
@@ -30,6 +31,7 @@ import {
   ReceiptDocuments,
   ReceiptHeader
 } from "~/modules/inventory/ui/Receipts";
+import { getDocumentForceDeleteData } from "~/modules/invoicing/invoicing.service";
 import { getReceiptInspections } from "~/modules/quality/quality.service";
 import { getCompanySettings } from "~/modules/settings/settings.service";
 import { getDatabaseClient } from "~/services/database.server";
@@ -47,16 +49,15 @@ export const handle: Handle = {
   breadcrumb: detailBreadcrumb(
     { breadcrumb: msg`Receipts`, to: path.to.receipts },
     (data) => data?.receipt?.receiptId
-  ),
-  module: "inventory"
+  )
 };
 
 export const meta: MetaFunction<typeof loader> = ({ data }) =>
   recordMeta(data?.receipt?.receiptId, "Receipt");
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "inventory"
+  const { client, companyId, userId } = await authorize(request, {
+    "inventory.receipts": "View"
   });
 
   const serviceRole = await getCarbonServiceRole();
@@ -64,13 +65,25 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const { receiptId } = params;
   if (!receiptId) throw new Error("Could not find receiptId");
 
-  const [receipt, receiptLines, receiptLineTracking, receiptInspections] =
-    await Promise.all([
-      getReceipt(serviceRole, receiptId),
-      getReceiptLines(serviceRole, receiptId),
-      getReceiptTracking(serviceRole, receiptId, companyId),
-      getReceiptInspections(serviceRole, receiptId, companyId)
-    ]);
+  const [
+    receipt,
+    receiptLines,
+    receiptLineTracking,
+    receiptInspections,
+    forceDelete
+  ] = await Promise.all([
+    getReceipt(serviceRole, receiptId),
+    getReceiptLines(serviceRole, receiptId),
+    getReceiptTracking(serviceRole, receiptId, companyId),
+    getReceiptInspections(serviceRole, receiptId, companyId),
+    // The Admin force-delete override (`force-delete+`).
+    getDocumentForceDeleteData(serviceRole, getDatabaseClient(), {
+      companyId,
+      userId,
+      documentType: "receipt",
+      documentId: receiptId
+    })
+  ]);
 
   if (receipt.error) {
     throw redirect(
@@ -81,6 +94,30 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
   if (receipt.data.companyId !== companyId) {
     throw redirect(path.to.receipts);
+  }
+
+  // An empty list would show the receipt ready for input with its lines or
+  // units missing.
+  if (receiptLines.error) {
+    throw redirect(
+      path.to.receipts,
+      await flash(
+        request,
+        error(receiptLines.error, "Failed to load the receipt's lines")
+      )
+    );
+  }
+  if (receiptLineTracking.error) {
+    throw redirect(
+      path.to.receipts,
+      await flash(
+        request,
+        error(
+          receiptLineTracking.error,
+          "Failed to load the receipt's serial and batch numbers"
+        )
+      )
+    );
   }
 
   let receiptLineIds: string[] = [];
@@ -178,7 +215,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
         })
           .then((lines) => {
             if (lines === null) {
-              logger.warn(
+              logger.warning(
                 "A line's project cannot take the charge: no inspection marks",
                 { companyId, receiptId }
               );
@@ -206,7 +243,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   let rentalLines: RentalReceiptLine[] = [];
 
   if (receipt.data.sourceDocument === "Rental Agreement") {
-    // Service role: rentalAgreementLine needs sales_view, which an inventory
+    // Service role: rentalAgreementLine needs View on Rental Agreements, which an inventory
     // user may not hold.
     const rentalLineRecords = await getRentalReceiptLines(
       serviceRole,
@@ -287,12 +324,14 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
             line.lineId ? [line.lineId] : []
           )
         : []
-    )
+    ),
+    ...forceDelete
   };
 }
 
 export default function ReceiptRoute() {
-  const { receipt } = useLoaderData<typeof loader>();
+  const data = useLoaderData<typeof loader>();
+  const { receipt } = data;
 
   return (
     <DocumentPage
@@ -308,6 +347,13 @@ export default function ReceiptRoute() {
         />
       }
     >
+      <DocumentForceDeleteBanner
+        documentType="receipt"
+        documentId={receipt.id}
+        readableId={receipt.receiptId ?? receipt.id}
+        status={receipt.status ?? "Draft"}
+        forceDelete={data}
+      />
       <RecordOutlet />
     </DocumentPage>
   );

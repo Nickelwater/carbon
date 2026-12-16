@@ -3,7 +3,6 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import type { Database } from "@carbon/database";
-import type { TrackedEntityAttributes } from "@carbon/utils";
 import { Image, Text, View } from "@react-pdf/renderer";
 import { generateBarcode } from "../../../qr/barcode";
 import { generateQRCode } from "../../../qr/qr-code";
@@ -46,7 +45,7 @@ export function LineItemsBlock({
     shipment,
     customerReference,
     shipmentLines,
-    trackedEntities,
+    trackedEntitiesByLine,
     thumbnails,
     lineCustomerReferences,
     linePurchaseOrderLines,
@@ -192,12 +191,8 @@ export function LineItemsBlock({
             )
           : null;
 
-        const trackedEntitiesForLine = trackedEntities.filter(
-          (entity) =>
-            (entity.attributes as TrackedEntityAttributes)?.[
-              "Shipment Line"
-            ] === line.id
-        );
+        const trackedEntitiesForLine =
+          (line.id && trackedEntitiesByLine[line.id]) || [];
         const customerPo =
           (line.id != null ? lineCustomerReferences?.[line.id] : undefined) ??
           customerReference;

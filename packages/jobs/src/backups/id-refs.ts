@@ -66,6 +66,7 @@ const ID_REF_COLUMNS_CHECKED = {
   externalLink: ["documentId"],
   indirectExpenseStatement: ["dimensionValueId"],
   indirectPoolAccount: ["dimensionValueId"],
+  inspection: ["acceptedUnitIds", "sourceDocumentId", "sourceDocumentLineId"],
   intercompanyEliminationLine: ["accountId", "itemId", "journalLineId"],
   intercompanyTransaction: ["documentId"],
   inventoryCountLine: [
@@ -93,6 +94,7 @@ const ID_REF_COLUMNS_CHECKED = {
   notification: ["documentId"],
   notificationDelivery: ["documentId"],
   periodCloseTask: ["evidenceJournalId"],
+  plannedOrder: ["planningSegmentId"],
   planningAction: [
     "fromProjectId",
     "planningSegmentId",
@@ -102,7 +104,6 @@ const ID_REF_COLUMNS_CHECKED = {
   ],
   pricingRule: ["customerIds", "customerTypeIds", "itemIds"],
   printJob: ["sourceDocumentId"],
-  printerRoute: ["templateId"],
   projectChangeRequestComment: ["targetId"],
   projectChangeRequestItem: ["targetId"],
   projectChangeRequestView: ["targetId"],
@@ -133,6 +134,7 @@ const ID_REF_COLUMNS_CHECKED = {
   storageUnit: ["storageTypeIds"],
   supplierLedger: ["documentId"],
   supplierPartPrice: ["sourceDocumentId"],
+  taxLedger: ["documentId", "documentLineId"],
   timesheetEntryRevision: ["timesheetEntryId"],
   trackedActivity: ["sourceDocumentId"],
   trackedEntity: ["sourceDocumentId"],
@@ -143,10 +145,20 @@ const ID_REF_COLUMNS_CHECKED = {
 
 export const ID_REF_COLUMNS: Partial<Record<string, readonly string[]>> = {
   ...ID_REF_COLUMNS_CHECKED,
-  // The fork inspection row still stores these until the upstream inspection
-  // model is adopted. The generated row type does not list them yet, so they
-  // stay outside the `satisfies` check and keep being rewritten on restore.
-  inspection: ["sourceDocumentId", "sourceDocumentLineId"]
+  // Fork column. The generated printerRoute row no longer lists templateId
+  // (label templates moved to labelTemplate), so it stays outside `satisfies`
+  // and is rewritten only when a backup still has the column.
+  printerRoute: ["templateId"]
+};
+
+/**
+ * The columns that hold row ids inside a JSON value or a longer text
+ * (`receipt:<id>`), which a foreign restore rewrites wherever they stand.
+ */
+export const EMBEDDED_ID_COLUMNS: Partial<Record<string, string>> = {
+  journalLine: "documentLineReference",
+  trackedActivity: "attributes",
+  trackedEntity: "attributes"
 };
 
 /**
@@ -156,10 +168,7 @@ export const ID_REF_COLUMNS: Partial<Record<string, readonly string[]>> = {
  * into a missing row is. Kept verbatim, `inspection.sourceDocumentLineId`
  * collides with the source company's live inspection on the cross-company
  * `inspection_sourceDocumentLineId_key`.
- *
- * `inspection` stays outside `satisfies IdRefColumns`: the generated row type
- * does not list sourceDocumentId or sourceDocumentLineId yet.
  */
 export const ROW_ID_REF_COLUMNS: Partial<Record<string, readonly string[]>> = {
   inspection: ["sourceDocumentLineId"]
-};
+} satisfies IdRefColumns;

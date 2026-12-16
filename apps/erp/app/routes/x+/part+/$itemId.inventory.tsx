@@ -2,13 +2,15 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
+import { dataOrThrow } from "@carbon/api/carbon.server";
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { getStorageRulesDataForTarget } from "@carbon/ee/rules.server";
 import { validationError, validator } from "@carbon/form";
 import { VStack } from "@carbon/react";
-import { pluckUnique, redirect } from "@carbon/utils";
+import { pluckUnique } from "@carbon/utils/arrays";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { useStorageUnits } from "~/components/Form/StorageUnit";
@@ -21,18 +23,14 @@ import {
   type shelfLifeModes
 } from "~/modules/items/items.models";
 import {
-  getBomHasShelfLifeManagedInput,
   getItemPackaging,
-  getItemQuantities,
-  getItemShelfLife,
-  getPickMethod,
   upsertPickMethod,
   upsertPickMethodWithShelfLife
 } from "~/modules/items/items.service";
 import { getItemStorageUnitQuantities } from "~/modules/items/items.utils";
 import type { PartSummary, UnitOfMeasureListItem } from "~/modules/items/types";
 import { PickMethodForm } from "~/modules/items/ui/Item";
-import { getLocationsList } from "~/modules/resources/resources.service";
+import ItemBuildable from "~/modules/items/ui/Item/ItemBuildable";
 import { getUserDefaults } from "~/modules/users/users.service";
 import { getDatabaseClient } from "~/services/database.server";
 import { useItems } from "~/stores";
@@ -41,8 +39,8 @@ import { getCustomFields, setCustomFields } from "~/utils/form";
 import { path } from "~/utils/path";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId, userId } = await requirePermissions(request, {
-    view: "parts"
+  const { client, companyId, userId, api } = await authorize(request, {
+    "parts.parts": "View"
   });
 
   const { itemId } = params;
@@ -52,9 +50,25 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const searchParams = new URLSearchParams(url.search);
   let locationId = searchParams.get("location");
 
-  const userDefaults = locationId
-    ? null
-    : await getUserDefaults(client, userId, companyId);
+  // What needs no location is read while the default location is, and
+  // everything that needs a location is read together after it is known.
+  const [
+    userDefaults,
+    shelfLife,
+    bomHasShelfLifeManagedInput,
+    rulesData,
+    itemPackaging
+  ] = await Promise.all([
+    locationId ? null : getUserDefaults(client, userId, companyId),
+    api.items.getItemShelfLife({ itemId }),
+    api.items.getBomHasShelfLifeManagedInput({ itemId }).then(dataOrThrow),
+    getStorageRulesDataForTarget(client, {
+      targetType: "item",
+      targetId: itemId,
+      companyId
+    }),
+    getItemPackaging(client, itemId)
+  ]);
 
   if (userDefaults) {
     if (userDefaults.error) {
@@ -71,7 +85,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   }
 
   if (!locationId) {
-    const locations = await getLocationsList(client, companyId);
+    const locations = await api.resources.getLocationsList({});
     if (locations.error || !locations.data?.length) {
       throw redirect(
         path.to.part(itemId),
@@ -84,12 +98,12 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     locationId = locations.data?.[0].id as string;
   }
 
-  let partInventory = await getPickMethod(
-    client,
-    itemId,
-    companyId,
-    locationId
-  );
+  let [partInventory, quantities, itemStorageUnitQuantities] =
+    await Promise.all([
+      api.items.getPickMethod({ itemId, locationId }),
+      api.items.getItemQuantities({ itemId, locationId }),
+      getItemStorageUnitQuantities(client, itemId, companyId, locationId)
+    ]);
 
   if (partInventory.error || !partInventory.data) {
     const insertPickMethod = await upsertPickMethod(client, {
@@ -110,7 +124,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       );
     }
 
-    partInventory = await getPickMethod(client, itemId, companyId, locationId);
+    partInventory = await api.items.getPickMethod({ itemId, locationId });
     if (partInventory.error || !partInventory.data) {
       throw redirect(
         path.to.part(itemId),
@@ -122,25 +136,6 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     }
   }
 
-  const [
-    quantities,
-    itemStorageUnitQuantities,
-    shelfLife,
-    itemPackaging,
-    bomHasShelfLifeManagedInput,
-    rulesData
-  ] = await Promise.all([
-    getItemQuantities(client, itemId, companyId, locationId),
-    getItemStorageUnitQuantities(client, itemId, companyId, locationId),
-    getItemShelfLife(client, itemId),
-    getItemPackaging(client, itemId),
-    getBomHasShelfLifeManagedInput(client, itemId, companyId),
-    getStorageRulesDataForTarget(client, {
-      targetType: "item",
-      targetId: itemId,
-      companyId
-    })
-  ]);
   if (quantities.error) {
     throw redirect(
       path.to.items,
@@ -187,8 +182,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { companyId, userId } = await requirePermissions(request, {
-    update: "parts"
+  const { companyId, userId } = await authorize(request, {
+    "parts.parts": "Edit"
   });
 
   const { itemId } = params;
@@ -321,6 +316,9 @@ export default function PartInventoryRoute() {
         quantities={quantities}
         storageUnits={storageUnits.options}
       />
+      {replenishmentSystem !== "Buy" && (
+        <ItemBuildable itemId={itemId} locationId={partInventory.locationId} />
+      )}
       <RuleAssignmentsList
         targetType="item"
         targetId={itemId}

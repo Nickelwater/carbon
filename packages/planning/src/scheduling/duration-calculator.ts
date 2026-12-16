@@ -3,11 +3,9 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import {
-  convertTimeToMilliseconds,
   normalizeTimeToHours,
   resolveDurationQuantity
 } from "../operation-time.ts";
-import { HOUR_MS } from "./date-utils.ts";
 import type { BaseOperation } from "./types.ts";
 
 const HOURS_PER_WORKDAY = 8;
@@ -51,57 +49,12 @@ function convertToHours(
   return fixedHours + hoursPerUnit * quantity;
 }
 
-function convertToMilliseconds(
-  time: number | null | undefined,
-  unit: string | null | undefined,
-  operation: OperationTimes
-): number {
-  if (!time || !unit) return 0;
-  return convertTimeToMilliseconds(time, unit, durationQuantityFor(operation));
-}
-
 /**
  * Calculate the total duration of an operation in hours
  * Total = setup + max(labor, machine) since labor and machine can overlap
  */
 export function calculateDurationHours(operation: BaseOperation): number {
-  const setupHours = convertToHours(
-    operation.setupTime,
-    operation.setupUnit,
-    operation
-  );
-  const laborHours = convertToHours(
-    operation.laborTime,
-    operation.laborUnit,
-    operation
-  );
-  const machineHours = convertToHours(
-    operation.machineTime,
-    operation.machineUnit,
-    operation
-  );
-
-  return setupHours + Math.max(laborHours, machineHours);
-}
-
-/**
- * Hours a person is hands-on at the START of the operation: setup + labor.
- * The machine runs the remaining max(0, machine - labor) unattended. When
- * labor >= machine this equals calculateDurationHours (fully attended).
- */
-export function calculateAttendedHours(operation: BaseOperation): number {
-  const setupHours = convertToHours(
-    operation.setupTime,
-    operation.setupUnit,
-    operation
-  );
-  const laborHours = convertToHours(
-    operation.laborTime,
-    operation.laborUnit,
-    operation
-  );
-
-  return setupHours + laborHours;
+  return calculateDurationBreakdown(operation).totalHours;
 }
 
 /**
@@ -117,30 +70,6 @@ export function calculateDurationDays(
 }
 
 /**
- * Calculate the total duration of an operation in milliseconds
- * Used for load balancing calculations
- */
-export function calculateDurationMs(operation: BaseOperation): number {
-  const setupMs = convertToMilliseconds(
-    operation.setupTime,
-    operation.setupUnit,
-    operation
-  );
-  const laborMs = convertToMilliseconds(
-    operation.laborTime,
-    operation.laborUnit,
-    operation
-  );
-  const machineMs = convertToMilliseconds(
-    operation.machineTime,
-    operation.machineUnit,
-    operation
-  );
-
-  return setupMs + Math.max(laborMs, machineMs);
-}
-
-/**
  * Calculate detailed duration breakdown for an operation
  */
 export function calculateDurationBreakdown(operation: OperationTimes): {
@@ -148,8 +77,6 @@ export function calculateDurationBreakdown(operation: OperationTimes): {
   laborHours: number;
   machineHours: number;
   totalHours: number;
-  totalDays: number;
-  totalMs: number;
 } {
   const setupHours = convertToHours(
     operation.setupTime,
@@ -168,16 +95,12 @@ export function calculateDurationBreakdown(operation: OperationTimes): {
   );
 
   const totalHours = setupHours + Math.max(laborHours, machineHours);
-  const totalDays = Math.max(Math.ceil(totalHours / HOURS_PER_WORKDAY), 1);
-  const totalMs = totalHours * HOUR_MS;
 
   return {
     setupHours,
     laborHours,
     machineHours,
-    totalHours,
-    totalDays,
-    totalMs
+    totalHours
   };
 }
 
@@ -238,5 +161,3 @@ export function remainingWorkHours(
     attendedHours: Math.min(setupHours + laborHours, durationHours)
   };
 }
-
-export { convertToHours, convertToMilliseconds, HOURS_PER_WORKDAY };

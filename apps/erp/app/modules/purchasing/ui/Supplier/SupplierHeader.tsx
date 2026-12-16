@@ -39,6 +39,7 @@ import {
   useDisclosure,
   VStack
 } from "@carbon/react";
+import { getTestId } from "@carbon/testing";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useCallback } from "react";
 import {
@@ -55,6 +56,7 @@ import { DateTime, EmployeeAvatar } from "~/components";
 import { useAuditLog } from "~/components/AuditLog";
 import { Enumerable } from "~/components/Enumerable";
 import { Tags } from "~/components/Form";
+import { useSupplierStages } from "~/components/Form/SupplierStage";
 import { useSupplierTypes } from "~/components/Form/SupplierType";
 import {
   RecordAction,
@@ -97,6 +99,7 @@ const SupplierHeader = () => {
     approval: DocumentApprovalState;
     supplierTax: { taxExempt: boolean } | null;
   }>(path.to.supplier(supplierId));
+  const supplierStages = useSupplierStages();
 
   const { trigger: auditLogTrigger, drawer: auditLogDrawer } = useAuditLog({
     entityType: "supplier",
@@ -137,7 +140,6 @@ const SupplierHeader = () => {
     });
   };
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   const onUpdateTags = useCallback(
     (value: string[]) => {
       const formData = new FormData();
@@ -155,6 +157,7 @@ const SupplierHeader = () => {
       });
     },
 
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
     [supplierId]
   );
 
@@ -164,7 +167,7 @@ const SupplierHeader = () => {
       <DropdownMenuSeparator />
       <DropdownMenuItem
         shortcut={MENU_ITEM_SHORTCUTS.delete}
-        disabled={!permissions.can("delete", "purchasing")}
+        disabled={!permissions.has({ "purchasing.suppliers": "Full" })}
         destructive
         onClick={deleteModal.onOpen}
       >
@@ -216,10 +219,14 @@ const SupplierHeader = () => {
                       leftIcon={<LuClipboardCheck />}
                       variant="primary"
                       isDisabled={
-                        !permissions.can("update", "purchasing") ||
+                        !permissions.has({ "purchasing.suppliers": "Edit" }) ||
                         requestApprovalFetcher.state !== "idle"
                       }
                       isLoading={requestApprovalFetcher.state !== "idle"}
+                      data-testid={getTestId(
+                        "action",
+                        "supplier.requestApproval"
+                      )}
                       onClick={submitRequestApproval}
                     >
                       <Trans>Request Approval</Trans>
@@ -249,6 +256,7 @@ const SupplierHeader = () => {
                       isDisabled={
                         !canApprove || requestApprovalFetcher.state !== "idle"
                       }
+                      data-testid={getTestId("action", "supplier.approve")}
                       onClick={() => approval.open("Approved")}
                     >
                       <Trans>Approve</Trans>
@@ -281,6 +289,25 @@ const SupplierHeader = () => {
                   {routeData?.supplier?.status ? (
                     <SupplierStatusIndicator
                       status={routeData.supplier.status as "Active"}
+                    />
+                  ) : (
+                    "-"
+                  )}
+                </CardAttributeValue>
+              </CardAttribute>
+              <CardAttribute>
+                <CardAttributeLabel>
+                  <Trans>Stage</Trans>
+                </CardAttributeLabel>
+                <CardAttributeValue>
+                  {routeData?.supplier?.stage ? (
+                    <Enumerable
+                      value={routeData.supplier.stage}
+                      color={
+                        supplierStages.find(
+                          (s) => s.value === routeData.supplier?.supplierStageId
+                        )?.color
+                      }
                     />
                   ) : (
                     "-"

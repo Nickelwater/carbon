@@ -24,12 +24,13 @@ import {
   useMount,
   useRouteData
 } from "@carbon/react";
-import type { TrackedEntityAttributes } from "@carbon/utils";
+import { getTestId } from "@carbon/testing";
+import { getItemReadableId } from "@carbon/utils/items";
 import {
-  getItemReadableId,
   getShipmentBatchTrackingsForLine,
   sumBatchAllocatedQuantities
-} from "@carbon/utils";
+} from "@carbon/utils/shipmentBatchTracking";
+import type { TrackedEntityAttributes } from "@carbon/utils/types";
 import { getLocalTimeZone, parseDate, today } from "@internationalized/date";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
@@ -39,7 +40,10 @@ import { DateTime } from "~/components";
 import { useCompanyToday, useSettings, useUser } from "~/hooks";
 import { useItems } from "~/stores";
 import { path } from "~/utils/path";
-import { getShipmentTracking } from "../../inventory.utils";
+import {
+  getShipmentTracking,
+  serialLineShortfalls
+} from "../../inventory.utils";
 import type { Shipment, ShipmentLine } from "../../types";
 import { isShippable } from "./ShipmentLines";
 
@@ -62,7 +66,7 @@ const ShipmentPostModal = ({
       }}
     >
       <ModalOverlay />
-      <ModalContent>
+      <ModalContent data-testid={getTestId("dialog", "shipment.post")}>
         <ShipmentPostBody onClose={onClose} />
       </ModalContent>
     </Modal>
@@ -196,6 +200,16 @@ const ShipmentPostBody = ({
       expirationDate: string;
     }[] = [];
 
+    const serialShortLineIds = new Set(
+      serialLineShortfalls(
+        routeData?.shipment?.sourceDocument,
+        (routeData?.shipmentLines ?? []).flatMap((line) =>
+          line.id ? [{ ...line, id: line.id }] : []
+        ),
+        shipmentLineTracking.data ?? []
+      ).map((shortfall) => shortfall.lineId)
+    );
+
     routeData?.shipmentLines.forEach((line: ShipmentLine) => {
       if (line.requiresBatchTracking) {
         const batchTrackings = getShipmentBatchTrackingsForLine(
@@ -263,15 +277,7 @@ const ShipmentPostBody = ({
           }
         );
 
-        const quantityAvailable = trackedEntities?.reduce((acc, tracking) => {
-          const trackingQuantity = Number(tracking.quantity);
-
-          return (
-            acc + (isEntityShippable(tracking.status) ? trackingQuantity : 0)
-          );
-        }, 0);
-
-        if (quantityAvailable !== line.shippedQuantity) {
+        if (line.id && serialShortLineIds.has(line.id)) {
           errors.push({
             itemReadableId: getItemReadableId(items, line.itemId) ?? null,
             shippedQuantity: line.shippedQuantity ?? 0,
@@ -429,6 +435,7 @@ const ShipmentPostBody = ({
             }}
           >
             <Button
+              data-testid={getTestId("action", "submit")}
               isLoading={fetcher.state !== "idle"}
               isDisabled={
                 fetcher.state !== "idle" ||
@@ -444,7 +451,7 @@ const ShipmentPostBody = ({
           </form>
         </HStack>
       </ModalFooter>
-      <ruleViolations.ViolationModal />
+      {ruleViolations.violationModal}
     </>
   );
 };

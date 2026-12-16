@@ -23,7 +23,7 @@ import {
   TooltipContent,
   TooltipTrigger
 } from "@carbon/react";
-import { getKanbanOperationQuantities } from "@carbon/utils";
+import { getKanbanOperationQuantities } from "@carbon/utils/kanban-operation-quantity";
 import { useSortable } from "@dnd-kit/sortable";
 import { parseDate } from "@internationalized/date";
 import { useLingui } from "@lingui/react/macro";

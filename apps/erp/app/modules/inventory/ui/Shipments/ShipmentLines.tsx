@@ -42,18 +42,16 @@ import {
   useDisclosure,
   VStack
 } from "@carbon/react";
-import type { TrackedEntityAttributes } from "@carbon/utils";
-import {
-  distinctItemText,
-  getItemReadableId,
-  getShipmentBatchTrackingsForLine
-} from "@carbon/utils";
+import { distinctItemText, getItemReadableId } from "@carbon/utils/items";
+import { getShipmentBatchTrackingsForLine } from "@carbon/utils/shipmentBatchTracking";
+import type { TrackedEntityAttributes } from "@carbon/utils/types";
 import { Trans, useLingui } from "@lingui/react/macro";
 import {
   type ReactNode,
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState
 } from "react";
 import {
@@ -474,7 +472,6 @@ const ShipmentLines = ({
   };
 
   const shipmentsById = new Map<string, ShipmentLine>(
-    // @ts-expect-error
     (routeData?.shipmentLines ?? []).map((line) => [line.id, line])
   );
   const pendingShipmentLines = usePendingShipmentLines();
@@ -619,7 +616,6 @@ const ShipmentLines = ({
     }, {});
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   useEffect(() => {
     setSerialNumbersByLineId(
       shipmentLines.reduce((acc, line) => {
@@ -655,6 +651,7 @@ const ShipmentLines = ({
         };
       }, {})
     );
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
   }, [routeData?.shipment?.sourceDocumentId, routeData?.shipmentLines?.length]);
 
   const onUpdateShipmentLine = useCallback(
@@ -1746,9 +1743,11 @@ function ShipmentLineItem({
   );
 }
 
-// The statuses lines.tracking accepts for this shipment's source: On Hold
-// returned stock or an Available serviced unit on a sales return, Available
-// or Rejected units on a supplier return, Available stock otherwise.
+/**
+ * The statuses lines.tracking accepts for this shipment's source: On Hold
+ * returned stock or an Available serviced unit on a sales return, Available
+ * or Rejected units on a supplier return, Available stock otherwise.
+ */
 export function isShippable(
   shipment: Pick<Shipment, "sourceDocument"> | undefined,
   status: unknown
@@ -2240,6 +2239,9 @@ function SerialForm({
     line.itemId!,
     isReadOnly
   );
+  // Numbers left before the item's serials arrived are checked, and saved,
+  // once they do: they are not "not found".
+  const unchecked = useRef<{ index: number; id: string }[]>([]);
 
   // Check for duplicates within the current form
   const validateSerialNumber = useCallback(
@@ -2293,6 +2295,15 @@ function SerialForm({
   const updateSerialNumber = useCallback(
     async (serialNumber: { index: number; id: string }) => {
       if (!shipment?.id || !serialNumber.id) return;
+      if (!serialNumbersData?.data) {
+        unchecked.current = [
+          ...unchecked.current.filter(
+            (other) => other.index !== serialNumber.index
+          ),
+          serialNumber
+        ];
+        return;
+      }
 
       const error = validateSerialNumber(serialNumber.id, serialNumber.index);
       if (error) {
@@ -2390,6 +2401,13 @@ function SerialForm({
       onSerialNumbersChange
     ]
   );
+
+  useEffect(() => {
+    const waiting = unchecked.current;
+    if (!waiting.length || !serialNumbersData?.data) return;
+    unchecked.current = [];
+    for (const serialNumber of waiting) updateSerialNumber(serialNumber);
+  }, [serialNumbersData?.data, updateSerialNumber]);
 
   // The input stays free-text so a barcode scanner can drive it, but that left
   // no way to discover a valid number without the physical label in hand. The
@@ -2701,10 +2719,7 @@ const usePendingShipmentLines = () => {
       }
 
       return map;
-    }, new Map<
-      string,
-      { id: string; shippedQuantity?: number; storageUnitId?: string | null }
-    >());
+    }, new Map<string, { id: string; shippedQuantity?: number; storageUnitId?: string | null }>());
 
   return Array.from(pendingByLineId.values());
 };
@@ -3186,7 +3201,6 @@ export function useSerialNumbers(itemId?: string, isReadOnly = false) {
   const serialNumbersFetcher =
     useFetcher<Awaited<ReturnType<typeof getSerialNumbersForItem>>>();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   useEffect(() => {
     if (itemId) {
       serialNumbersFetcher.load(path.to.api.serialNumbers(itemId, isReadOnly));
@@ -3200,7 +3214,6 @@ export function useBatchNumbers(itemId?: string) {
   const batchNumbersFetcher =
     useFetcher<Awaited<ReturnType<typeof getBatchNumbersForItem>>>();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   useEffect(() => {
     if (itemId) {
       batchNumbersFetcher.load(path.to.api.batchNumbers(itemId));

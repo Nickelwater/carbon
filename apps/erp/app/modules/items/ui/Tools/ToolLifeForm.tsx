@@ -23,7 +23,7 @@ import {
   useDisclosure,
   VStack
 } from "@carbon/react";
-import { isToolLifeLow } from "@carbon/utils";
+import { isToolLifeLow } from "@carbon/utils/tool-life";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMemo } from "react";
 import { useFetcher } from "react-router";

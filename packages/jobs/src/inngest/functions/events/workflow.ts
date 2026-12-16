@@ -53,9 +53,9 @@ export const workflowFunction = inngest.createFunction(
     concurrency: {
       limit: 1,
       key: "event.data.data.table + '-' + event.data.data.recordId"
-    }
+    },
+    triggers: { event: "carbon/event-workflow" }
   },
-  { event: "carbon/event-workflow" },
   async ({ event, step }) => {
     const payload = workflowPayloadSchema.parse(event.data);
     if (payload.data.operation === "TRUNCATE") {

@@ -2,9 +2,21 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { raisedMessage, ServerFnError } from "@carbon/api/errors";
-import { CarbonError, defineServiceFn } from "@carbon/api/service-fn.server";
+import { anyOfRule } from "@carbon/api/permissions";
+import {
+  ConflictRefusal,
+  InternalFailure,
+  isServiceError,
+  NotFoundRefusal,
+  refusal,
+  RuleRefusal,
+  ValidationRefusal
+} from "@carbon/api/refusal";
+import { defineServiceFn } from "@carbon/api/service-fn.server";
 import { paged, payload, unwrap } from "@carbon/api/service-tools.server";
+import { classify } from "@carbon/database/database-error";
+import { changeOrderStatus } from "@carbon/database/lifecycle";
+import { Result } from "@carbon/database/postgrest";
 import {
   activationRefusalMessage,
   getMethodPartsMissingPullFrom,
@@ -20,18 +32,20 @@ import { onShapeDataValidator } from "@carbon/ee/onshape";
 import { trigger } from "@carbon/jobs";
 import { getLogger } from "@carbon/logger";
 import { NotificationEvent } from "@carbon/notifications";
-import {
-  chunkArray,
-  datetime,
-  isUniqueViolation,
-  pluckUnique,
-  requireAffected
-} from "@carbon/utils";
+import { loadBuildable } from "@carbon/planning";
+import { chunkArray, pluckUnique } from "@carbon/utils/arrays";
+import { datetime } from "@carbon/utils/datetime";
+import { getErrorMessage } from "@carbon/utils/errors";
+import { requireAffected } from "@carbon/utils/require-affected";
 import { z } from "zod";
 import { flattenTree } from "~/components/TreeView";
+import { signRecordFileUrl } from "~/modules/documents/documents.service";
 import { replanAfterItemChange } from "~/modules/production/production.server";
+import { getLocationPlanningTimeFenceDays } from "~/modules/production/production.utils";
 import {
   booleanField,
+  itemDescriptionNote,
+  itemNameNote,
   methodType,
   optionalTiptapDoc,
   requiredTiptapDoc,
@@ -56,9 +70,10 @@ import {
 import {
   applyStorageAndShelfLifeRefines,
   changeNoticeChangeTypes,
-  changeNoticeNotifyStages,
   changeNoticeStatusValidator,
   changeNoticeValidator,
+  configurationParameterGroupValidator,
+  configurationParameterValidator,
   deriveItemMethodUpdate,
   getMethodValidator,
   itemBulkUpdateValidator,
@@ -75,6 +90,7 @@ import {
   toolFields
 } from "./items.models";
 import * as service from "./items.service";
+import { newMaterialIdentity } from "./items.service";
 import * as utils from "./items.utils";
 
 const logger = getLogger("erp", "change-orders");
@@ -105,7 +121,7 @@ export const setItemTrackingType = defineServiceFn({
     ids: itemIdsInput,
     itemTrackingType: z.enum(itemTrackingTypes)
   }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "ids" }),
 
   async run(ctx, { ids, itemTrackingType }) {
     const update = await ctx.asCaller.supabase
@@ -118,35 +134,41 @@ export const setItemTrackingType = defineServiceFn({
       .in("id", ids)
       .eq("companyId", ctx.company.id);
     if (update.error) {
-      const refusal = raisedMessage(update.error);
-      if (refusal) return ctx.error("rule", refusal, update.error);
-      return ctx.error(
-        "internal",
-        "Failed to change the tracking type",
-        update.error
-      );
+      return new InternalFailure({
+        message: "Failed to change the tracking type",
+        cause: update.error
+      });
     }
     return { ids };
   }
 });
 
 /**
- * Change items' name, description, manufacturer part number or unit of measure.
+ * Change items' name, description, manufacturer part number, unit of measure
+ * or whether each is a kit of loose parts.
  *
  * @remarks
- * A field left out is unchanged; every item gets the same value.
+ * A field left out is unchanged; every item gets the same value. A
+ * `looseKit` item pulled into a job is scrapped by the parts inside it, not
+ * whole (`getScrappableParts`).
  *
  * @mcp
  */
 export const setItemFields = defineServiceFn({
   input: z.object({
     ids: itemIdsInput,
-    name: z.string().optional(),
-    description: z.string().optional(),
+    name: z.string().optional().describe(itemNameNote),
+    description: z.string().optional().describe(itemDescriptionNote),
     mpn: z.string().optional(),
-    unitOfMeasureCode: z.string().optional()
+    unitOfMeasureCode: z.string().optional(),
+    looseKit: z
+      .boolean()
+      .optional()
+      .describe(
+        "A kit: a container of loose parts, such as a tote. The line feed shows it as a kit, and Scrap parts lists the parts inside it, wherever it is stored."
+      )
   }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "ids" }),
 
   async run(ctx, { ids, ...fields }) {
     const update = await ctx.asCaller.supabase
@@ -161,7 +183,10 @@ export const setItemFields = defineServiceFn({
       .in("id", ids)
       .eq("companyId", ctx.company.id);
     if (update.error) {
-      return ctx.error("internal", update.error.message, update.error);
+      return new InternalFailure({
+        message: update.error.message,
+        cause: update.error
+      });
     }
     return { ids };
   }
@@ -200,7 +225,7 @@ export const setItemSourcing = defineServiceFn({
           "Set exactly one of replenishmentSystem, defaultMethodType or sourcingType"
       }
     ),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "ids" }),
 
   async run(
     ctx,
@@ -211,17 +236,19 @@ export const setItemSourcing = defineServiceFn({
       : defaultMethodType
         ? deriveItemMethodUpdate("defaultMethodType", defaultMethodType)
         : deriveItemMethodUpdate("sourcingType", sourcingType ?? "");
-    try {
-      await service.updateItemMethodAndSourcing(ctx.asSystem.pg, {
-        itemIds: ids,
-        companyId: ctx.company.id,
-        userId: ctx.auditUserId,
-        itemUpdate,
-        cascade
-      });
-    } catch (err) {
-      return ctx.error("internal", "Failed to update item", err);
-    }
+    const updated = await Result.tryPromise({
+      try: () =>
+        service.updateItemMethodAndSourcing(ctx.asSystem.pg, {
+          itemIds: ids,
+          companyId: ctx.company.id,
+          userId: ctx.auditUserId,
+          itemUpdate,
+          cascade
+        }),
+      catch: (cause) =>
+        new InternalFailure({ message: "Failed to update item", cause })
+    });
+    if (updated.isErr()) return updated.error;
     return { ids };
   }
 });
@@ -239,7 +266,7 @@ export const setItemSourcing = defineServiceFn({
  */
 export const setItemActive = defineServiceFn({
   input: z.object({ ids: itemIdsInput, active: z.boolean() }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "ids" }),
 
   async run(ctx, { ids, active }) {
     const companyId = ctx.company.id;
@@ -248,14 +275,14 @@ export const setItemActive = defineServiceFn({
         ctx.asSystem.supabase,
         { itemIds: ids, companyId }
       );
-      if (unreleased.error) return ctx.error("internal", unreleased.error);
+      if (unreleased.error)
+        return new InternalFailure({ message: unreleased.error });
       if (unreleased.data.length > 0) {
-        return ctx.error(
-          "rule",
-          `${service.unreleasedChangeOrderItemsMessage(
+        return new RuleRefusal({
+          message: `${service.unreleasedChangeOrderItemsMessage(
             unreleased.data
           )} Release the change notice to activate it.`
-        );
+        });
       }
     }
 
@@ -269,7 +296,40 @@ export const setItemActive = defineServiceFn({
       .in("id", ids)
       .eq("companyId", companyId);
     if (update.error) {
-      return ctx.error("internal", update.error.message, update.error);
+      return new InternalFailure({
+        message: update.error.message,
+        cause: update.error
+      });
+    }
+    return { ids };
+  }
+});
+
+/**
+ * Mark items taxable or not taxable.
+ *
+ * @remarks
+ * A taxable item's sales and purchase lines take the tax code's rate; a line
+ * for a non-taxable item charges no tax.
+ *
+ * @mcp
+ */
+export const setItemTaxable = defineServiceFn({
+  input: z.object({ ids: itemIdsInput, taxable: z.boolean() }),
+  permission: service.itemRule("Edit", { id: "ids" }),
+
+  async run(ctx, { ids, taxable }) {
+    const update = await service.updateItemTaxable(ctx.asCaller.supabase, {
+      ids,
+      taxable,
+      companyId: ctx.company.id,
+      userId: ctx.auditUserId
+    });
+    if (update.error) {
+      return new InternalFailure({
+        message: update.error.message,
+        cause: update.error
+      });
     }
     return { ids };
   }
@@ -290,7 +350,7 @@ export const setItemPostingGroup = defineServiceFn({
     ids: itemIdsInput,
     itemPostingGroupId: z.string().nullable()
   }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "ids" }),
 
   async run(ctx, { ids, itemPostingGroupId }) {
     const client = ctx.asCaller.supabase;
@@ -304,7 +364,10 @@ export const setItemPostingGroup = defineServiceFn({
       .in("itemId", ids)
       .eq("companyId", companyId);
     if (existing.error) {
-      return ctx.error("internal", existing.error.message, existing.error);
+      return new InternalFailure({
+        message: existing.error.message,
+        cause: existing.error
+      });
     }
     const costed = new Set(existing.data.map((row) => row.itemId));
     const uncosted = ids.filter((id) => !costed.has(id));
@@ -316,7 +379,10 @@ export const setItemPostingGroup = defineServiceFn({
         .in("itemId", [...costed])
         .eq("companyId", companyId);
       if (update.error) {
-        return ctx.error("internal", update.error.message, update.error);
+        return new InternalFailure({
+          message: update.error.message,
+          cause: update.error
+        });
       }
     }
     if (uncosted.length > 0) {
@@ -336,7 +402,10 @@ export const setItemPostingGroup = defineServiceFn({
         }))
       );
       if (insert.error) {
-        return ctx.error("internal", insert.error.message, insert.error);
+        return new InternalFailure({
+          message: insert.error.message,
+          cause: insert.error
+        });
       }
     }
     return { ids };
@@ -357,7 +426,7 @@ export const setItemPostingGroup = defineServiceFn({
  */
 export const updateItems = defineServiceFn({
   input: z.object({ ids: itemIdsInput, change: itemBulkUpdateValidator }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "ids" }),
 
   async run(ctx, { ids, change }) {
     const unique = [...new Set(ids)];
@@ -371,7 +440,10 @@ export const updateItems = defineServiceFn({
         .in("id", chunk)
         .eq("companyId", ctx.company.id);
       if (items.error) {
-        return ctx.error("internal", "Failed to read the items", items.error);
+        return new InternalFailure({
+          message: "Failed to read the items",
+          cause: items.error
+        });
       }
       const owned = items.data.map((item) => item.id);
       if (owned.length === 0) continue;
@@ -391,13 +463,12 @@ export const updateItems = defineServiceFn({
                 ids: owned,
                 [change.field]: change.value
               });
-      if (update.error) {
+      if (update.isErr()) {
         return done > 0
-          ? ctx.error(
-              "internal",
-              `Updated ${done} items, then the update failed: ${update.error.message}`,
-              update.error
-            )
+          ? new InternalFailure({
+              message: `Updated ${done} items, then the update failed: ${update.error.message}`,
+              cause: update.error
+            })
           : update.error;
       }
       done += owned.length;
@@ -429,7 +500,7 @@ export const setItemReadableId = defineServiceFn({
     type: z.enum(["Part", "Consumable", "Material", "Tool"]),
     readableId: z.string().min(1)
   }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "id" }),
 
   async run(ctx, { id, type, readableId }) {
     const client = ctx.asCaller.supabase;
@@ -442,10 +513,15 @@ export const setItemReadableId = defineServiceFn({
       .eq("companyId", companyId)
       .maybeSingle();
     if (item.error) {
-      return ctx.error("internal", item.error.message, item.error);
+      return new InternalFailure({
+        message: item.error.message,
+        cause: item.error
+      });
     }
     if (!item.data) {
-      return ctx.error("notFound", `Item is not a ${type.toLowerCase()}`);
+      return new NotFoundRefusal({
+        message: `Item is not a ${type.toLowerCase()}`
+      });
     }
     const current = item.data.readableId;
 
@@ -453,32 +529,29 @@ export const setItemReadableId = defineServiceFn({
       updatedBy: ctx.auditUserId,
       updatedAt: datetime.timestamp()
     };
-    try {
-      // The type row is keyed by the readable id, so both renames land or
-      // neither does. The function's gate is the update policy of both tables.
-      await ctx.transaction(async (tx) => {
-        await tx.asSystem.pg
-          .updateTable("item")
-          .set({ readableId, ...audit })
-          .where("readableId", "=", current)
-          .where("type", "=", type)
-          .where("companyId", "=", companyId)
-          .execute();
-        await tx.asSystem.pg
-          .updateTable(renumberedTable[type] as "part")
-          .set({ id: readableId, ...audit })
-          .where("id", "=", current)
-          .where("companyId", "=", companyId)
-          .execute();
-      });
-    } catch (err) {
-      if (isUniqueViolation(err)) {
-        return ctx.error(
-          "conflict",
-          `A ${type.toLowerCase()} with this number already exists`
-        );
-      }
-      throw err;
+    // The type row is keyed by the readable id, so both renames land or
+    // neither does. The function's gate is the update policy of both tables.
+    const renamed = await ctx.transaction(async (tx) => {
+      await tx.asSystem.pg
+        .updateTable("item")
+        .set({ readableId, ...audit })
+        .where("readableId", "=", current)
+        .where("type", "=", type)
+        .where("companyId", "=", companyId)
+        .execute();
+      await tx.asSystem.pg
+        .updateTable(renumberedTable[type] as "part")
+        .set({ id: readableId, ...audit })
+        .where("id", "=", current)
+        .where("companyId", "=", companyId)
+        .execute();
+    });
+    if (renamed.isErr()) {
+      return classify(renamed.error.cause)?.kind === "duplicate"
+        ? new ConflictRefusal({
+            message: `A ${type.toLowerCase()} with this number already exists`
+          })
+        : renamed.error;
     }
     return { id, readableId };
   }
@@ -495,22 +568,28 @@ export const setItemReadableId = defineServiceFn({
  * @mcp
  */
 export const renameService = defineServiceFn({
-  input: z.object({ itemId: z.string(), name: z.string() }),
-  permission: { update: "parts" },
+  input: z.object({
+    itemId: z.string(),
+    name: z.string().describe(itemNameNote)
+  }),
+  permission: { "parts.services": "Edit" },
 
   async run(ctx, { itemId, name }) {
-    let renamed: Awaited<ReturnType<typeof service.updateServiceName>>;
-    try {
-      renamed = await service.updateServiceName(ctx.asSystem.pg, {
-        itemId,
-        name,
-        companyId: ctx.company.id,
-        userId: ctx.auditUserId
-      });
-    } catch (err) {
-      return ctx.error("internal", "Failed to update service name", err);
-    }
-    if (renamed.error) return ctx.error("rule", renamed.error.message);
+    const renaming = await Result.tryPromise({
+      try: () =>
+        service.updateServiceName(ctx.asSystem.pg, {
+          itemId,
+          name,
+          companyId: ctx.company.id,
+          userId: ctx.auditUserId
+        }),
+      catch: (cause) =>
+        new InternalFailure({ message: "Failed to update service name", cause })
+    });
+    if (renaming.isErr()) return renaming.error;
+    const renamed = renaming.value;
+    if (renamed.error)
+      return new RuleRefusal({ message: renamed.error.message });
     return renamed.data;
   }
 });
@@ -537,7 +616,7 @@ export const setMaterialProperties = defineServiceFn({
     gradeId: z.string().nullable().optional(),
     dimensionId: z.string().nullable().optional()
   }),
-  permission: { update: "parts" },
+  permission: { "parts.materials": "Edit" },
 
   async run(ctx, { ids, ...properties }) {
     const client = ctx.asCaller.supabase;
@@ -548,11 +627,14 @@ export const setMaterialProperties = defineServiceFn({
       .in("id", ids)
       .eq("companyId", companyId);
     if (items.error) {
-      return ctx.error("internal", items.error.message, items.error);
+      return new InternalFailure({
+        message: items.error.message,
+        cause: items.error
+      });
     }
     const materialIds = [...new Set(items.data.map((item) => item.readableId))];
     if (materialIds.length === 0) {
-      return ctx.error("notFound", "No materials found");
+      return new NotFoundRefusal({ message: "No materials found" });
     }
 
     const changes = Object.fromEntries(
@@ -574,7 +656,8 @@ export const setMaterialProperties = defineServiceFn({
       );
       if (update.error) failures.push(`${materialId}: ${update.error.message}`);
     }
-    if (failures.length > 0) return ctx.error("rule", failures.join("; "));
+    if (failures.length > 0)
+      return new RuleRefusal({ message: failures.join("; ") });
     return { materialIds };
   }
 });
@@ -582,35 +665,40 @@ export const setMaterialProperties = defineServiceFn({
 // ── Part and tool details, manufacturing and planning ───────────────────────
 
 const partInput = applyStorageAndShelfLifeRefines(
-  partFields.extend({ customFields: customFieldsInput })
+  partFields.extend({
+    name: partFields.shape.name.describe(itemNameNote),
+    description: partFields.shape.description.describe(itemDescriptionNote),
+    customFields: customFieldsInput
+  })
 );
 
 /**
- * Create a part.
+ * Create a part, with its cost, batch size, storage unit and shelf life.
  *
  * @remarks
  * Writes the item and its part row, its item group and unit cost, batch size,
- * default storage unit and shelf life (`upsertPart`).
+ * default storage unit and shelf life together (`insertTypedItem`): a refused
+ * step creates nothing and leaves the number free. A number another item has
+ * is a conflict. Returns the new item's id.
  *
  * @mcp
  */
 export const createPart = defineServiceFn({
   input: partInput,
-  permission: { create: "parts" },
+  permission: { "parts.parts": "Create" },
 
   async run(ctx, part) {
-    const companyId = ctx.company.id;
-    const created = await service.upsertPart(ctx.asCaller.supabase, {
-      ...part,
-      companyId,
-      createdBy: ctx.auditUserId
-    });
-    const id = created.data?.id;
-    if (created.error || !id) {
-      return ctx.error("internal", "Failed to insert part", created.error);
-    }
-
-    return { id };
+    const created = unwrap(
+      ctx,
+      await service.insertTypedItem(
+        ctx.asCaller.supabase,
+        ctx.asSystem.pg,
+        "Part",
+        payload(ctx, part).forCreate() as never
+      )
+    );
+    if (isServiceError(created)) return created;
+    return { id: created.id };
   }
 });
 
@@ -620,13 +708,14 @@ export const createPart = defineServiceFn({
  * @remarks
  * `id` is the item id or the part number. A full replace: an optional field
  * left out is cleared (`upsertPart`), including the default storage unit and
- * shelf life.
+ * shelf life. It never changes whether the part is active: `setItemActive`
+ * does. `looseKit` left out stays as stored.
  *
  * @mcp
  */
 export const updatePart = defineServiceFn({
   input: partInput,
-  permission: { update: "parts" },
+  permission: { "parts.parts": "Edit" },
 
   async run(ctx, part) {
     const updated = await service.upsertPart(ctx.asCaller.supabase, {
@@ -635,7 +724,10 @@ export const updatePart = defineServiceFn({
       updatedBy: ctx.auditUserId
     });
     if (updated.error) {
-      return ctx.error("internal", "Failed to update part", updated.error);
+      return new InternalFailure({
+        message: "Failed to update part",
+        cause: updated.error
+      });
     }
     return { id: part.id };
   }
@@ -646,15 +738,20 @@ export const updatePart = defineServiceFn({
  *
  * @remarks
  * `id` is the item id or the tool number. A full replace: an optional field
- * left out is cleared (`upsertTool`).
+ * left out is cleared (`upsertTool`). It never changes whether the tool is
+ * active: `setItemActive` does.
  *
  * @mcp
  */
 export const updateTool = defineServiceFn({
   input: applyStorageAndShelfLifeRefines(
-    toolFields.extend({ customFields: customFieldsInput })
+    toolFields.extend({
+      name: toolFields.shape.name.describe(itemNameNote),
+      description: toolFields.shape.description.describe(itemDescriptionNote),
+      customFields: customFieldsInput
+    })
   ),
-  permission: { update: "parts" },
+  permission: { "parts.tools": "Edit" },
 
   async run(ctx, tool) {
     const updated = await service.upsertTool(ctx.asCaller.supabase, {
@@ -663,7 +760,10 @@ export const updateTool = defineServiceFn({
       updatedBy: ctx.auditUserId
     });
     if (updated.error) {
-      return ctx.error("internal", "Failed to update tool", updated.error);
+      return new InternalFailure({
+        message: "Failed to update tool",
+        cause: updated.error
+      });
     }
     return { id: tool.id };
   }
@@ -684,7 +784,7 @@ export const updateItemManufacturing = defineServiceFn({
   input: itemManufacturingValidator.safeExtend({
     customFields: customFieldsInput
   }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "itemId" }),
 
   async run(ctx, { customFields, ...manufacturing }) {
     const update = await service.upsertItemManufacturing(
@@ -696,11 +796,10 @@ export const updateItemManufacturing = defineServiceFn({
       }
     );
     if (update.error) {
-      return ctx.error(
-        "internal",
-        "Failed to update item manufacturing",
-        update.error
-      );
+      return new InternalFailure({
+        message: "Failed to update item manufacturing",
+        cause: update.error
+      });
     }
     await replanAfterItemChange(ctx, { itemId: manufacturing.itemId });
     return { itemId: manufacturing.itemId };
@@ -711,19 +810,22 @@ export const updateItemManufacturing = defineServiceFn({
  * Save an item's planning settings at a location, then re-plan it.
  *
  * @remarks
- * The reordering policy and its sizing parameters, the planning horizon and
- * the responsible employee. A full replace: an optional field left out is
- * cleared. The responsible employee must be an active employee of the
- * company. MRP then re-plans the item, so the planning pages' suggestions
- * follow the new settings now; a failed run does not fail the save.
+ * The reordering policy and its sizing parameters, the planning horizon, the
+ * planning time fence and the responsible employee. A full replace: an
+ * optional field left out is cleared, except the planning time fence, which
+ * keeps its stored value when left out (null inherits the location's fence,
+ * 0 is no fence), as a location update keeps its own. The responsible
+ * employee must be an active employee of the company. MRP then
+ * re-plans the item, so the planning pages' suggestions follow the new
+ * settings now; a failed run does not fail the save.
  *
  * @mcp
  */
 export const updateItemPlanning = defineServiceFn({
   input: itemPlanningValidator.safeExtend({ customFields: customFieldsInput }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "itemId" }),
 
-  async run(ctx, { customFields, ...planning }) {
+  async run(ctx, { customFields, planningTimeFenceDays, ...planning }) {
     const client = ctx.asCaller.supabase;
     // The column references the global user table, so the database would
     // take a person from another company, or one since deactivated.
@@ -735,20 +837,22 @@ export const updateItemPlanning = defineServiceFn({
         planning.responsibleEmployee
       ))
     ) {
-      return ctx.error("rule", "Choose an employee of this company");
+      return new RuleRefusal({ message: "Choose an employee of this company" });
     }
 
     const update = await service.upsertItemPlanning(client, {
       ...planning,
+      // Left out (an API or MCP caller that never heard of the fence), the
+      // stored fence stays: written as null it would undo an item's explicit 0.
+      ...(planningTimeFenceDays !== undefined && { planningTimeFenceDays }),
       ...(customFields && { customFields }),
       updatedBy: ctx.auditUserId
     });
     if (update.error) {
-      return ctx.error(
-        "internal",
-        "Failed to update item planning",
-        update.error
-      );
+      return new InternalFailure({
+        message: "Failed to update item planning",
+        cause: update.error
+      });
     }
     await replanAfterItemChange(ctx, { itemId: planning.itemId });
     return { itemId: planning.itemId, locationId: planning.locationId };
@@ -770,7 +874,7 @@ export const updateItemPlanning = defineServiceFn({
  */
 export const setItemSupersession = defineServiceFn({
   input: itemSupersessionValidator,
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "itemId" }),
 
   async run(ctx, supersession) {
     const upsert = await service.upsertItemSupersession(ctx.asCaller.supabase, {
@@ -781,8 +885,11 @@ export const setItemSupersession = defineServiceFn({
     });
     if (upsert.error) {
       return upsert.error.code === service.SUPERSESSION_CYCLE_CODE
-        ? ctx.error("rule", upsert.error.message)
-        : ctx.error("internal", "Failed to update supersession", upsert.error);
+        ? new RuleRefusal({ message: upsert.error.message })
+        : new InternalFailure({
+            message: "Failed to update supersession",
+            cause: upsert.error
+          });
     }
     return { itemId: supersession.itemId };
   }
@@ -802,13 +909,15 @@ export const setItemSupersession = defineServiceFn({
  */
 export const addItemPredecessor = defineServiceFn({
   input: predecessorSupersessionValidator.safeExtend({ itemId: z.string() }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "predecessorItemId" }),
 
   async run(ctx, { itemId, predecessorItemId, ...supersession }) {
     const client = ctx.asCaller.supabase;
     const companyId = ctx.company.id;
     if (predecessorItemId === itemId) {
-      return ctx.error("rule", "A part cannot be its own predecessor");
+      return new RuleRefusal({
+        message: "A part cannot be its own predecessor"
+      });
     }
 
     const [predecessor, existing] = await Promise.all([
@@ -820,22 +929,21 @@ export const addItemPredecessor = defineServiceFn({
         .maybeSingle(),
       service.getItemSupersession(client, predecessorItemId, companyId)
     ]);
-    if (!predecessor.data) return ctx.error("notFound", "Part not found");
+    if (!predecessor.data)
+      return new NotFoundRefusal({ message: "Part not found" });
     if (existing.error) {
-      return ctx.error(
-        "internal",
-        "Failed to read the part's supersession",
-        existing.error
-      );
+      return new InternalFailure({
+        message: "Failed to read the part's supersession",
+        cause: existing.error
+      });
     }
     if (
       existing.data?.successorItemId &&
       existing.data.successorItemId !== itemId
     ) {
-      return ctx.error(
-        "rule",
-        `${predecessor.data.readableIdWithRevision ?? predecessorItemId} already has a successor (${existing.data.successor?.readableIdWithRevision ?? existing.data.successorItemId}). Change it from that part's planning page.`
-      );
+      return new RuleRefusal({
+        message: `${predecessor.data.readableIdWithRevision ?? predecessorItemId} already has a successor (${existing.data.successor?.readableIdWithRevision ?? existing.data.successorItemId}). Change it from that part's planning page.`
+      });
     }
 
     const upsert = await service.upsertItemSupersession(client, {
@@ -848,8 +956,11 @@ export const addItemPredecessor = defineServiceFn({
     });
     if (upsert.error) {
       return upsert.error.code === service.SUPERSESSION_CYCLE_CODE
-        ? ctx.error("rule", upsert.error.message)
-        : ctx.error("internal", "Failed to add predecessor", upsert.error);
+        ? new RuleRefusal({ message: upsert.error.message })
+        : new InternalFailure({
+            message: "Failed to add predecessor",
+            cause: upsert.error
+          });
     }
     return { itemId: predecessorItemId, successorItemId: itemId };
   }
@@ -880,7 +991,7 @@ const supplierPartTaken =
  */
 export const createSupplierPart = defineServiceFn({
   input: supplierPartInput,
-  permission: { create: "parts" },
+  permission: service.itemRule("Create", { id: "itemId" }),
 
   async run(ctx, { priceBreaks, customFields, ...supplierPart }) {
     const client = ctx.asCaller.supabase;
@@ -890,15 +1001,14 @@ export const createSupplierPart = defineServiceFn({
       companyId: ctx.company.id,
       createdBy: ctx.auditUserId
     });
-    if (isUniqueViolation(created.error)) {
-      return ctx.error("conflict", supplierPartTaken);
+    if (classify(created.error)?.kind === "duplicate") {
+      return new ConflictRefusal({ message: supplierPartTaken });
     }
     if (created.error) {
-      return ctx.error(
-        "internal",
-        "Failed to create supplier part",
-        created.error
-      );
+      return new InternalFailure({
+        message: "Failed to create supplier part",
+        cause: created.error
+      });
     }
     const id = created.data.id;
 
@@ -931,7 +1041,11 @@ export const createSupplierPart = defineServiceFn({
  */
 export const updateSupplierPart = defineServiceFn({
   input: supplierPartInput.extend({ id: z.string() }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", {
+    id: "id",
+    from: "supplierPart",
+    path: [["itemId", "item"]]
+  }),
 
   async run(ctx, { id, priceBreaks, customFields, ...supplierPart }) {
     const companyId = ctx.company.id;
@@ -942,20 +1056,19 @@ export const updateSupplierPart = defineServiceFn({
       companyId,
       updatedBy: ctx.auditUserId
     });
-    if (isUniqueViolation(updated.error)) {
-      return ctx.error("conflict", supplierPartTaken);
+    if (classify(updated.error)?.kind === "duplicate") {
+      return new ConflictRefusal({ message: supplierPartTaken });
     }
     if (updated.error) {
-      return ctx.error(
-        "internal",
-        "Failed to update supplier part",
-        updated.error
-      );
+      return new InternalFailure({
+        message: "Failed to update supplier part",
+        cause: updated.error
+      });
     }
 
     // The caller's update above proved the supplier part is the company's.
     if (priceBreaks) {
-      await ctx.transaction(async (tx) => {
+      const saved = await ctx.transaction(async (tx) => {
         await tx.asSystem.pg
           .deleteFrom("supplierPartPrice")
           .where("supplierPartId", "=", id)
@@ -968,6 +1081,7 @@ export const updateSupplierPart = defineServiceFn({
             .execute();
         }
       });
+      if (saved.isErr()) return saved.error;
     }
     return { id };
   }
@@ -990,9 +1104,20 @@ export const updateSupplierPart = defineServiceFn({
  */
 export const copyMethod = defineServiceFn({
   input: getMethodValidator,
-  permission: { update: "parts" },
+  // Each id is an item or a make method: the rows are checked in `run`.
+  permission: anyOfRule("item", "Edit"),
 
   async run(ctx, input) {
+    const refused =
+      (await ctx.check(
+        service.itemOrMethodRule("Edit", "targetId", input.targetId),
+        input
+      )) ??
+      (await ctx.check(
+        service.itemOrMethodRule("View", "sourceId", input.sourceId),
+        input
+      ));
+    if (refused) return refused;
     const companyId = ctx.company.id;
     const system = ctx.asSystem.supabase;
     // Copying overwrites the target's materials and operations.
@@ -1001,7 +1126,7 @@ export const copyMethod = defineServiceFn({
       id: input.targetId,
       companyId
     });
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
 
     const args = { ...input, companyId, userId: ctx.auditUserId };
     const copy =
@@ -1010,7 +1135,10 @@ export const copyMethod = defineServiceFn({
         ? await service.copyMakeMethod(system, ctx.asSystem.pg, args)
         : await service.copyItem(system, ctx.asSystem.pg, args);
     if (copy.error) {
-      return ctx.error("internal", "Failed to copy method", copy.error);
+      return new InternalFailure({
+        message: "Failed to copy method",
+        cause: copy.error
+      });
     }
     return {
       targetId: input.targetId,
@@ -1035,16 +1163,19 @@ export const copyMethod = defineServiceFn({
  */
 export const createMethodVersion = defineServiceFn({
   input: makeMethodVersionValidator,
-  permission: { create: "parts" },
+  permission: service.itemRule("Create", {
+    id: "copyFromId",
+    from: "makeMethod",
+    path: [["itemId", "item"]]
+  }),
 
   async run(ctx, input) {
     const { copyFromId, activeVersionId, version } = input;
     // Any other id could be another item's version, set Active beside its own.
     if (activeVersionId && activeVersionId !== copyFromId) {
-      return ctx.error(
-        "rule",
-        "Only the version being copied can be set Active"
-      );
+      return new RuleRefusal({
+        message: "Only the version being copied can be set Active"
+      });
     }
     if (activeVersionId) {
       const db = ctx.asSystem.pg;
@@ -1055,7 +1186,7 @@ export const createMethodVersion = defineServiceFn({
           companyId: ctx.company.id
         });
         if (parts.length > 0) {
-          return ctx.error("rule", activationRefusalMessage(parts));
+          return new RuleRefusal({ message: activationRefusalMessage(parts) });
         }
       }
     }
@@ -1072,17 +1203,16 @@ export const createMethodVersion = defineServiceFn({
       }
     );
     // The copy runs as the system, so its refusal is ours, as `copyMethod` reads it.
-    if (result.error instanceof ServerFnError) {
-      return ctx.error(
-        "internal",
-        "Failed to create new version",
-        result.error
-      );
+    if (isServiceError(result.error)) {
+      return new InternalFailure({
+        message: "Failed to create new version",
+        cause: result.error
+      });
     }
     // `data` is set whenever `error` is not; the null is the union's, not a case.
     return (
       unwrap(ctx, result) ??
-      ctx.error("internal", "Failed to create new version")
+      new InternalFailure({ message: "Failed to create new version" })
     );
   }
 });
@@ -1096,6 +1226,12 @@ export const createMethodVersion = defineServiceFn({
  * or updates the parts it names and rewrites the method's materials. The
  * method's item is then mapped to the Onshape document, version and element
  * (replacing its earlier mapping), stamped with the sync time.
+ *
+ * It writes nothing into a Draft a change notice holds, or into a released
+ * (Production) revision when release control enforces it, as the Onshape
+ * panel refuses them (`loadMethodWriteRefusals`): a refused method given is
+ * a `rule` error and nothing is written; a refused sub-assembly keeps its
+ * BOM and is listed in `skipped` as `<part number>: <reason>`.
  */
 export const syncOnshapeMethod = defineServiceFn({
   input: z.object({
@@ -1105,7 +1241,11 @@ export const syncOnshapeMethod = defineServiceFn({
     elementId: z.string(),
     rows: onShapeDataValidator
   }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", {
+    id: "makeMethodId",
+    from: "makeMethod",
+    path: [["itemId", "item"]]
+  }),
 
   async run(ctx, input) {
     const companyId = ctx.company.id;
@@ -1115,7 +1255,7 @@ export const syncOnshapeMethod = defineServiceFn({
       .eq("id", input.makeMethodId)
       .maybeSingle();
     if (method.data?.companyId !== companyId) {
-      return ctx.error("notFound", "Invalid make method id");
+      return new NotFoundRefusal({ message: "Invalid make method id" });
     }
     const { itemId } = method.data;
 
@@ -1130,7 +1270,13 @@ export const syncOnshapeMethod = defineServiceFn({
       service.syncMakeMethod
     );
     if (synced.error) {
-      return ctx.error("internal", "Failed to sync onshape data", synced.error);
+      // Below 500 the sync refused, in words for the person.
+      return synced.error.status < 500
+        ? synced.error
+        : new InternalFailure({
+            message: "Failed to sync onshape data",
+            cause: synced.error
+          });
     }
 
     const cleared = await ctx.asSystem.supabase
@@ -1163,7 +1309,7 @@ export const syncOnshapeMethod = defineServiceFn({
       });
     }
 
-    return { itemId };
+    return { itemId, skipped: synced.data.skipped };
   }
 });
 
@@ -1179,7 +1325,7 @@ export const syncOnshapeMethod = defineServiceFn({
  */
 export const deleteMethodOperation = defineServiceFn({
   input: z.object({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: service.itemRule("Full", { id: "id", from: "methodOperation" }),
 
   async run(ctx, { id }) {
     const client = ctx.asCaller.supabase;
@@ -1189,7 +1335,7 @@ export const deleteMethodOperation = defineServiceFn({
       id,
       companyId
     });
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
 
     const deleted = await requireAffected(
       client
@@ -1200,7 +1346,10 @@ export const deleteMethodOperation = defineServiceFn({
         .select("id")
     );
     if (deleted.error) {
-      return ctx.error("internal", deleted.error.message, deleted.error);
+      return new InternalFailure({
+        message: deleted.error.message,
+        cause: deleted.error
+      });
     }
     return { id, notice: lock.warn ? lock.message : undefined };
   }
@@ -1216,7 +1365,7 @@ export const deleteMethodOperation = defineServiceFn({
  */
 export const deleteMethodOperations = defineServiceFn({
   input: z.object({ ids: z.array(z.string()).min(1) }),
-  permission: { delete: "parts" },
+  permission: service.itemRule("Full", { id: "ids", from: "methodOperation" }),
 
   async run(ctx, { ids }) {
     const client = ctx.asCaller.supabase;
@@ -1228,24 +1377,22 @@ export const deleteMethodOperations = defineServiceFn({
       ids
     );
     if (makeMethod.error) {
-      return ctx.error(
-        "internal",
-        "Failed to load the operations",
-        makeMethod.error
-      );
+      return new InternalFailure({
+        message: "Failed to load the operations",
+        cause: makeMethod.error
+      });
     }
     if (!makeMethod.data) {
-      return ctx.error(
-        "validation",
-        "The operations must belong to one bill of process"
-      );
+      return new ValidationRefusal({
+        message: "The operations must belong to one bill of process"
+      });
     }
     const lock = await service.checkRevisionLock(client, {
       kind: "makeMethod",
       id: makeMethod.data,
       companyId
     });
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
 
     const deleted = await client
       .from("methodOperation")
@@ -1254,7 +1401,10 @@ export const deleteMethodOperations = defineServiceFn({
       .eq("makeMethodId", makeMethod.data)
       .eq("companyId", companyId);
     if (deleted.error) {
-      return ctx.error("internal", deleted.error.message, deleted.error);
+      return new InternalFailure({
+        message: deleted.error.message,
+        cause: deleted.error
+      });
     }
     return { ids, notice: lock.warn ? lock.message : undefined };
   }
@@ -1274,7 +1424,7 @@ export const deleteMethodOperations = defineServiceFn({
  */
 export const recalculateItemCost = defineServiceFn({
   input: z.object({ itemId: z.string() }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "itemId" }),
 
   async run(ctx, { itemId }) {
     const client = ctx.asCaller.supabase;
@@ -1287,25 +1437,25 @@ export const recalculateItemCost = defineServiceFn({
       .eq("companyId", companyId)
       .maybeSingle();
     if (makeMethod.error || !makeMethod.data?.id) {
-      return ctx.error(
-        "notFound",
-        "No make method found for this item",
-        makeMethod.error
-      );
+      return new NotFoundRefusal({
+        message: "No make method found for this item",
+        cause: makeMethod.error
+      });
     }
 
     const methodTree = await service.getMethodTree(client, makeMethod.data.id);
     if (methodTree.error) {
-      return ctx.error(
-        "internal",
-        "Failed to load method tree",
-        methodTree.error
-      );
+      return new InternalFailure({
+        message: "Failed to load method tree",
+        cause: methodTree.error
+      });
     }
     const methods =
       methodTree.data.length > 0 ? flattenTree(methodTree.data[0]) : [];
     if (methods.length === 0) {
-      return ctx.error("notFound", "No methods found in the method tree");
+      return new NotFoundRefusal({
+        message: "No methods found in the method tree"
+      });
     }
 
     const makeMethodIds = pluckUnique(methods, (m) => m.data.makeMethodId);
@@ -1318,7 +1468,9 @@ export const recalculateItemCost = defineServiceFn({
             "*, ...process(processName:name), ...workCenter(workCenterName:name, setupRate, laborRate, machineRate, overheadRate)"
           )
           .in("makeMethodId", makeMethodIds)
-          .eq("companyId", companyId),
+          .eq("companyId", companyId)
+          // Corrections are exceptional work, not part of the standard cost.
+          .is("methodCorrectionId", null),
         client
           .from("workCenters")
           .select(
@@ -1387,7 +1539,10 @@ export const recalculateItemCost = defineServiceFn({
       .eq("itemId", itemId)
       .eq("companyId", companyId);
     if (update.error) {
-      return ctx.error("internal", "Failed to update item cost", update.error);
+      return new InternalFailure({
+        message: "Failed to update item cost",
+        cause: update.error
+      });
     }
     return { itemId, unitCost };
   }
@@ -1417,7 +1572,7 @@ export const createChangeNotice = defineServiceFn({
     description: optionalTiptapDoc,
     customFields: customFieldsInput
   }),
-  permission: { create: "parts" },
+  permission: { "parts.changeNotices": "Create" },
 
   async run(ctx, input) {
     const client = ctx.asCaller.supabase;
@@ -1442,11 +1597,10 @@ export const createChangeNotice = defineServiceFn({
       customFields: input.customFields
     });
     if (created.error || !created.data) {
-      return ctx.error(
-        "internal",
-        "Failed to create change notice",
-        created.error
-      );
+      return new InternalFailure({
+        message: "Failed to create change notice",
+        cause: created.error
+      });
     }
     const id = created.data.id;
 
@@ -1515,7 +1669,7 @@ export const createChangeNoticeForItem = defineServiceFn({
     changeType: z.enum(changeNoticeChangeTypes).default("Version"),
     revision: z.string().optional()
   }),
-  permission: { create: "parts" },
+  permission: { "parts.changeNotices": "Create" },
 
   async run(ctx, { itemId, changeType, revision }) {
     const client = ctx.asCaller.supabase;
@@ -1537,11 +1691,10 @@ export const createChangeNoticeForItem = defineServiceFn({
         .toString()
     });
     if (created.error || !created.data) {
-      return ctx.error(
-        "internal",
-        "Failed to create change notice",
-        created.error
-      );
+      return new InternalFailure({
+        message: "Failed to create change notice",
+        cause: created.error
+      });
     }
     const id = created.data.id;
 
@@ -1592,7 +1745,7 @@ export const createChangeNoticeForItem = defineServiceFn({
  */
 export const setChangeNoticeStatus = defineServiceFn({
   input: changeNoticeStatusValidator,
-  permission: { update: "parts" },
+  permission: { "parts.changeNotices": "Edit" },
 
   async run(ctx, { id, fromStatus, status, assignee }) {
     const client = ctx.asCaller.supabase;
@@ -1610,11 +1763,10 @@ export const setChangeNoticeStatus = defineServiceFn({
         .eq("companyId", companyId)
         .maybeSingle();
       if (current.data?.status !== fromStatus) {
-        return ctx.error(
-          "conflict",
-          service.changeNoticeUpdatedElsewhere,
-          current.error
-        );
+        return new ConflictRefusal({
+          message: service.changeNoticeUpdatedElsewhere,
+          cause: current.error
+        });
       }
 
       const opened = await openApprovalRequests(ctx.asSystem.supabase, {
@@ -1624,30 +1776,36 @@ export const setChangeNoticeStatus = defineServiceFn({
         userId
       });
       if (opened.status === "opened" && opened.approverIds.length > 0) {
-        await trigger("notify", {
-          event: NotificationEvent.ApprovalRequested,
-          companyId,
-          documentId: id,
-          documentType: "changeOrder",
-          recipient: { type: "users", userIds: opened.approverIds },
-          from: userId
-        }).catch((e) =>
+        const notified = await Result.tryPromise({
+          try: () =>
+            trigger("notify", {
+              event: NotificationEvent.ApprovalRequested,
+              companyId,
+              documentId: id,
+              documentType: "changeOrder",
+              recipient: { type: "users", userIds: opened.approverIds },
+              from: userId
+            }),
+          catch: (error) => error
+        });
+        if (notified.isErr()) {
           logger.error("Failed to notify change notice approvers", {
             companyId,
             changeNoticeId: id,
-            error: e
-          })
-        );
+            error: notified.error
+          });
+        }
       }
       if (opened.status === "failed") {
-        return ctx.error("internal", "Failed to submit for approval");
+        return new InternalFailure({
+          message: "Failed to submit for approval"
+        });
       }
       if (opened.status === "opened") {
         if (opened.requested.length === 0) {
-          return ctx.error(
-            "conflict",
-            "This change notice is already waiting for approval"
-          );
+          return new ConflictRefusal({
+            message: "This change notice is already waiting for approval"
+          });
         }
         return { id, status: fromStatus, approvalRequested: true };
       }
@@ -1700,7 +1858,7 @@ export const setChangeNoticeStatus = defineServiceFn({
       }
     }
 
-    if (changeNoticeNotifyStages.includes(status)) {
+    if (changeOrderStatus.is("notifyOnEntry", status)) {
       await service.notifyChangeNoticeTransition({
         client,
         event: service.changeNoticeStageEvent[status],
@@ -1726,7 +1884,7 @@ export const setChangeNoticeStatus = defineServiceFn({
  */
 export const decideChangeNoticeApproval = defineServiceFn({
   input: approvalDecisionValidator.extend({ changeNoticeId: z.string() }),
-  permission: { update: "parts" },
+  permission: { "parts.changeNotices": "Edit" },
 
   async run(ctx, { changeNoticeId, approvalRequestId, decision, notes }) {
     const companyId = ctx.company.id;
@@ -1750,35 +1908,39 @@ export const decideChangeNoticeApproval = defineServiceFn({
       }
     );
     if (result.error) {
-      return ctx.error(
+      return refusal(
         result.error.code === "not-found"
           ? "notFound"
           : result.error.code === "forbidden"
             ? "forbidden"
             : "internal",
-        result.error.message,
-        result.error
+        { message: result.error.message, cause: result.error }
       );
     }
 
     if (result.requestedBy !== userId) {
-      await trigger("notify", {
-        event:
-          decision === "Approved"
-            ? NotificationEvent.ApprovalApproved
-            : NotificationEvent.ApprovalRejected,
-        companyId,
-        documentId: changeNoticeId,
-        documentType: "changeOrder",
-        recipient: { type: "user", userId: result.requestedBy },
-        from: userId
-      }).catch((e) =>
+      const notified = await Result.tryPromise({
+        try: () =>
+          trigger("notify", {
+            event:
+              decision === "Approved"
+                ? NotificationEvent.ApprovalApproved
+                : NotificationEvent.ApprovalRejected,
+            companyId,
+            documentId: changeNoticeId,
+            documentType: "changeOrder",
+            recipient: { type: "user", userId: result.requestedBy },
+            from: userId
+          }),
+        catch: (error) => error
+      });
+      if (notified.isErr()) {
         logger.error("Failed to notify the approval requester", {
           companyId,
           changeNoticeId,
-          error: e
-        })
-      );
+          error: notified.error
+        });
+      }
     }
 
     if (decision === "Approved") {
@@ -1794,20 +1956,35 @@ export const decideChangeNoticeApproval = defineServiceFn({
   }
 });
 /**
- * Activate method version
+ * Make a make method version the item's Active version.
+ *
+ * @remarks
+ * Sets the version with `id` to Active and archives the item's other Active
+ * versions. Bill of materials lines that pull another Active or Draft
+ * version of the same item as a sub-assembly are pointed at this version.
+ * Refused when the version's status cannot become Active, when the revision
+ * is locked (with release control on warn, the call goes ahead and `notice`
+ * says why), or, with strict backflush on, when a pulled line has no Pull
+ * From storage unit.
+ *
+ * @param id - The make method version to activate (`make_…`).
  *
  * @mcp
  */
 export const activateMethodVersion = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", {
+    id: "id",
+    from: "makeMethod",
+    path: [["itemId", "item"]]
+  }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLocks(
       ctx.asSystem.supabase,
       ctx.company.id,
       [{ kind: "makeMethod", id: input.id }]
     );
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     return service.withLockNotice(
       lock,
       unwrap(
@@ -1823,7 +2000,20 @@ export const activateMethodVersion = defineServiceFn({
 });
 
 /**
- * Create revision
+ * Create a new revision of an item, copied from a source item.
+ *
+ * @remarks
+ * Inserts an item with the source's readable id and the new revision label,
+ * copying its name, type, tracking, unit of measure, planning and purchasing
+ * settings. It is active unless `active` is false. When the item is not Buy-
+ * only, the source's make method is copied onto the revision; a failed copy
+ * is logged and the revision stands. Needs Create on the page of the item's
+ * type. Answers the new item's `id`.
+ *
+ * @param item - The source item's row: `id`, `readableId`, `type` and the
+ *   fields the revision copies.
+ * @param revision - The new revision label.
+ * @param active - False creates the revision inactive. Default true.
  *
  * @mcp
  */
@@ -1857,13 +2047,19 @@ export const createRevision = defineServiceFn({
       mpn: z.string().nullable(),
       replenishmentSystem: z.enum(["Buy", "Make", "Buy and Make"]),
       sourcingType: z.enum(["Specified", "Drop Ship", "Ship from Inventory"]),
-      thumbnailPath: z.string().nullable()
+      thumbnailPath: z.string().nullable(),
+      looseKit: z.boolean().optional()
     }),
     revision: z.string(),
     active: z.boolean().optional()
   }),
-  permission: { create: "parts" },
+  permission: anyOfRule("item", "Create"),
   async run(ctx, input) {
+    // The source item sits inside `item`: its type is checked here.
+    const refused = await ctx.check(service.itemRule("Create", { id: "id" }), {
+      id: input.item.id
+    });
+    if (refused) return refused;
     return unwrap(
       ctx,
       await service.createRevision(
@@ -1876,13 +2072,21 @@ export const createRevision = defineServiceFn({
 });
 
 /**
- * Delete configuration parameter
+ * Delete a configuration parameter from an item.
+ *
+ * @remarks
+ * Removes the parameter with `id`. Fails when no such parameter can be
+ * deleted by the caller.
  *
  * @mcp destructive
  */
 export const deleteConfigurationParameter = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: service.itemRule("Full", {
+    id: "id",
+    from: "configurationParameter",
+    path: [["itemId", "item"]]
+  }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -1895,13 +2099,18 @@ export const deleteConfigurationParameter = defineServiceFn({
 });
 
 /**
- * Delete configuration rule
+ * Delete the configuration rule for a field of an item.
+ *
+ * @remarks
+ * Removes the rule of `field` on the item.
+ *
+ * @param field - The field the rule sets.
  *
  * @mcp destructive
  */
 export const deleteConfigurationRule = defineServiceFn({
   input: z.looseObject({ field: z.string(), itemId: z.string() }),
-  permission: { delete: "parts" },
+  permission: service.itemRule("Full", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -1915,13 +2124,21 @@ export const deleteConfigurationRule = defineServiceFn({
 });
 
 /**
- * Delete item customer part
+ * Delete a customer's part number mapping for an item.
+ *
+ * @remarks
+ * Removes the mapping with `id`. Fails when no such mapping can be deleted
+ * by the caller.
  *
  * @mcp destructive
  */
 export const deleteItemCustomerPart = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: service.itemRule("Full", {
+    id: "id",
+    from: "customerPartToItem",
+    path: [["itemId", "item"]]
+  }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -1935,13 +2152,21 @@ export const deleteItemCustomerPart = defineServiceFn({
 });
 
 /**
- * Delete supplier part
+ * Delete a supplier part of an item.
+ *
+ * @remarks
+ * Removes the supplier part with `id`. Fails when no such supplier part can
+ * be deleted by the caller.
  *
  * @mcp destructive
  */
 export const deleteSupplierPart = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: service.itemRule("Full", {
+    id: "id",
+    from: "supplierPart",
+    path: [["itemId", "item"]]
+  }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -1955,32 +2180,47 @@ export const deleteSupplierPart = defineServiceFn({
 });
 
 /**
- * Delete configuration parameter group
+ * Delete a configuration parameter group, keeping its parameters.
+ *
+ * @remarks
+ * As the group's Delete menu item does: the group's parameters move to the
+ * item's Ungrouped group, in the same transaction as the delete. The Ungrouped
+ * group itself cannot be deleted.
  *
  * @mcp destructive
  */
 export const deleteConfigurationParameterGroup = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: service.itemRule("Full", {
+    id: "id",
+    from: "configurationParameterGroup",
+    path: [["itemId", "item"]]
+  }),
   async run(ctx, input) {
     return unwrap(
       ctx,
       await service.deleteConfigurationParameterGroup(
         ctx.asCaller.supabase,
-        input.id as never
+        ctx.asSystem.pg,
+        { id: input.id, companyId: ctx.company.id }
       )
     );
   }
 });
 
 /**
- * Delete item
+ * Delete an item.
+ *
+ * @remarks
+ * Removes the item with `id`, and any unused inspection plans made from its
+ * model, in one transaction. Needs Delete on the page of the item's type.
+ * Refused when the item has inventory history or tracked entities.
  *
  * @mcp destructive
  */
 export const deleteItem = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: service.itemRule("Full", { id: "id" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -1995,13 +2235,17 @@ export const deleteItem = defineServiceFn({
 });
 
 /**
- * Delete item posting group
+ * Delete an item posting group.
+ *
+ * @remarks
+ * Removes the group with `id`. Fails when no such group can be deleted by
+ * the caller, or the database refuses it.
  *
  * @mcp destructive
  */
 export const deleteItemPostingGroup = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: { "parts.itemGroups": "Full" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2014,13 +2258,17 @@ export const deleteItemPostingGroup = defineServiceFn({
 });
 
 /**
- * Delete material dimension
+ * Delete a material dimension.
+ *
+ * @remarks
+ * Removes the dimension with `id`. Fails when no such dimension can be
+ * deleted by the caller, or the database refuses it.
  *
  * @mcp destructive
  */
 export const deleteMaterialDimension = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: { "parts.dimensions": "Full" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2033,13 +2281,17 @@ export const deleteMaterialDimension = defineServiceFn({
 });
 
 /**
- * Delete material finish
+ * Delete a material finish.
+ *
+ * @remarks
+ * Removes the finish with `id`. Fails when no such finish can be deleted by
+ * the caller, or the database refuses it.
  *
  * @mcp destructive
  */
 export const deleteMaterialFinish = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: { "parts.finishes": "Full" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2052,13 +2304,17 @@ export const deleteMaterialFinish = defineServiceFn({
 });
 
 /**
- * Delete material form
+ * Delete a material form (shape).
+ *
+ * @remarks
+ * Removes the form with `id`. Fails when no such form can be deleted by the
+ * caller, or the database refuses it.
  *
  * @mcp destructive
  */
 export const deleteMaterialForm = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: { "parts.shapes": "Full" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2068,13 +2324,17 @@ export const deleteMaterialForm = defineServiceFn({
 });
 
 /**
- * Delete material grade
+ * Delete a material grade.
+ *
+ * @remarks
+ * Removes the grade with `id`. Fails when no such grade can be deleted by
+ * the caller, or the database refuses it.
  *
  * @mcp destructive
  */
 export const deleteMaterialGrade = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: { "parts.grades": "Full" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2087,13 +2347,17 @@ export const deleteMaterialGrade = defineServiceFn({
 });
 
 /**
- * Delete material substance
+ * Delete a material substance.
+ *
+ * @remarks
+ * Removes the substance with `id`. Fails when no such substance can be
+ * deleted by the caller, or the database refuses it.
  *
  * @mcp destructive
  */
 export const deleteMaterialSubstance = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: { "parts.substances": "Full" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2106,20 +2370,25 @@ export const deleteMaterialSubstance = defineServiceFn({
 });
 
 /**
- * Delete method material
+ * Delete a material from a make method's bill of materials.
+ *
+ * @remarks
+ * Refused when the method's revision is released and release control
+ * enforces it, or a change notice holds it; with release control on warn the
+ * call goes ahead and `notice` says why it would have been held.
  *
  * @mcp destructive
  */
 export const deleteMethodMaterial = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: service.itemRule("Full", { id: "id", from: "methodMaterial" }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLocks(
       ctx.asCaller.supabase,
       ctx.company.id,
       [{ kind: "material", id: input.id }]
     );
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     return service.withLockNotice(
       lock,
       unwrap(
@@ -2143,7 +2412,7 @@ export const deleteMethodMaterial = defineServiceFn({
  */
 export const deleteMethodMaterials = defineServiceFn({
   input: z.object({ ids: z.array(z.string()).min(1) }),
-  permission: { delete: "parts" },
+  permission: service.itemRule("Full", { id: "ids", from: "methodMaterial" }),
 
   async run(ctx, { ids }) {
     const client = ctx.asCaller.supabase;
@@ -2155,24 +2424,22 @@ export const deleteMethodMaterials = defineServiceFn({
       ids
     );
     if (makeMethod.error) {
-      return ctx.error(
-        "internal",
-        "Failed to load the materials",
-        makeMethod.error
-      );
+      return new InternalFailure({
+        message: "Failed to load the materials",
+        cause: makeMethod.error
+      });
     }
     if (!makeMethod.data) {
-      return ctx.error(
-        "validation",
-        "The materials must belong to one bill of material"
-      );
+      return new ValidationRefusal({
+        message: "The materials must belong to one bill of material"
+      });
     }
     const lock = await service.checkRevisionLock(client, {
       kind: "makeMethod",
       id: makeMethod.data,
       companyId
     });
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
 
     const deleted = await client
       .from("methodMaterial")
@@ -2181,61 +2448,79 @@ export const deleteMethodMaterials = defineServiceFn({
       .eq("makeMethodId", makeMethod.data)
       .eq("companyId", companyId);
     if (deleted.error) {
-      return ctx.error(
-        "internal",
-        "Failed to delete method material",
-        deleted.error
-      );
+      return new InternalFailure({
+        message: "Failed to delete method material",
+        cause: deleted.error
+      });
     }
     return { ids, notice: lock.warn ? lock.message : undefined };
   }
 });
 
 /**
- * Assert method operation is draft
+ * Check that a method operation belongs to a Draft make method version.
+ *
+ * @remarks
+ * Answers an error when the version is Active or Archived. Changes nothing.
+ *
+ * @param operationId - The method operation to check.
  *
  * @mcp
  */
 export const assertMethodOperationIsDraft = defineServiceFn({
   input: z.looseObject({ operationId: z.string() }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", {
+    id: "operationId",
+    from: "methodOperation"
+  }),
   async run(ctx, input) {
-    try {
-      await service.assertMethodOperationIsDraft(
-        ctx.asCaller.supabase,
-        input.operationId
-      );
-    } catch (err) {
-      return ctx.error(
-        "rule",
-        err instanceof Error ? err.message : "Failed to find method operation"
-      );
+    const draft = await Result.tryPromise({
+      try: () =>
+        service.assertMethodOperationIsDraft(
+          ctx.asCaller.supabase,
+          input.operationId
+        ),
+      catch: (error) => error
+    });
+    if (draft.isErr()) {
+      return new RuleRefusal({
+        message: getErrorMessage(draft.error, "Failed to find method operation")
+      });
     }
     return { operationId: input.operationId };
   }
 });
 
 /**
- * Delete method operation step
+ * Delete a step from a method operation.
+ *
+ * @remarks
+ * Only a Draft method version can change. Refused when the method's revision
+ * is released and release control enforces it, or a change notice holds it;
+ * with release control on warn the call goes ahead and `notice` says why it
+ * would have been held.
  *
  * @mcp destructive
  */
 export const deleteMethodOperationStep = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: service.itemRule("Full", {
+    id: "id",
+    from: "methodOperationStep"
+  }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLock(ctx.asCaller.supabase, {
       kind: "step",
       id: input.id,
       companyId: ctx.company.id
     });
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     const refusal = await service.methodStepRefusal(
       ctx.asCaller.supabase,
       ctx.company.id,
       { stepId: input.id }
     );
-    if (refusal) return ctx.error("rule", refusal);
+    if (refusal) return new RuleRefusal({ message: refusal });
     return service.withLockNotice(
       lock,
       unwrap(
@@ -2247,20 +2532,26 @@ export const deleteMethodOperationStep = defineServiceFn({
 });
 
 /**
- * Delete method operation step slide
+ * Delete a slide from a method operation step.
+ *
+ * @remarks
+ * Only a Draft method version can change.
  *
  * @mcp destructive
  */
 export const deleteMethodOperationStepSlide = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: service.itemRule("Full", {
+    id: "id",
+    from: "methodOperationStepSlide"
+  }),
   async run(ctx, input) {
     const refusal = await service.methodStepRefusal(
       ctx.asCaller.supabase,
       ctx.company.id,
       { slideId: input.id }
     );
-    if (refusal) return ctx.error("rule", refusal);
+    if (refusal) return new RuleRefusal({ message: refusal });
     return unwrap(
       ctx,
       await service.deleteMethodOperationStepSlide(
@@ -2272,20 +2563,28 @@ export const deleteMethodOperationStepSlide = defineServiceFn({
 });
 
 /**
- * Delete method operation parameter
+ * Delete a parameter from a method operation.
+ *
+ * @remarks
+ * Refused when the method's revision is released and release control
+ * enforces it, or a change notice holds it; with release control on warn the
+ * call goes ahead and `notice` says why it would have been held.
  *
  * @mcp destructive
  */
 export const deleteMethodOperationParameter = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: service.itemRule("Full", {
+    id: "id",
+    from: "methodOperationParameter"
+  }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLocks(
       ctx.asCaller.supabase,
       ctx.company.id,
       [{ kind: "parameter", id: input.id }]
     );
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     return service.withLockNotice(
       lock,
       unwrap(
@@ -2300,20 +2599,28 @@ export const deleteMethodOperationParameter = defineServiceFn({
 });
 
 /**
- * Delete method operation tool
+ * Delete a tool from a method operation.
+ *
+ * @remarks
+ * Refused when the method's revision is released and release control
+ * enforces it, or a change notice holds it; with release control on warn the
+ * call goes ahead and `notice` says why it would have been held.
  *
  * @mcp destructive
  */
 export const deleteMethodOperationTool = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: service.itemRule("Full", {
+    id: "id",
+    from: "methodOperationTool"
+  }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLocks(
       ctx.asCaller.supabase,
       ctx.company.id,
       [{ kind: "tool", id: input.id }]
     );
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     return service.withLockNotice(
       lock,
       unwrap(
@@ -2328,32 +2635,36 @@ export const deleteMethodOperationTool = defineServiceFn({
 });
 
 /**
- * Delete unit of measure
+ * Delete a unit of measure.
+ *
+ * @remarks
+ * Removes the unit with `id`. Fails when no such unit can be deleted by the
+ * caller, or the database refuses it. Use getUnitOfMeasureUsage first to see
+ * what still uses it.
  *
  * @mcp destructive
  */
 export const deleteUnitOfMeasure = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: { "parts.units": "Full" },
   async run(ctx, input) {
-    return unwrap(
-      ctx,
-      await service.deleteUnitOfMeasure(
-        ctx.asCaller.supabase,
-        input.id as never
-      )
-    );
+    const deleted = await service.deleteUnitOfMeasure(ctx.db, input.id);
+    // The tool has always answered with the deleted rows.
+    return deleted.map((row) => [row]);
   }
 });
 
 /**
- * Get configuration parameters
+ * List an item's configuration parameters and their groups.
+ *
+ * @remarks
+ * Answers `groups` and `parameters`.
  *
  * @mcp read
  */
 export const getConfigurationParameters = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return await utils.getConfigurationParameters(
       ctx.asCaller.supabase,
@@ -2364,13 +2675,13 @@ export const getConfigurationParameters = defineServiceFn({
 });
 
 /**
- * Get configuration rules
+ * List an item's configuration rules.
  *
  * @mcp read
  */
 export const getConfigurationRules = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return await service.getConfigurationRules(
       ctx.asCaller.supabase,
@@ -2381,13 +2692,13 @@ export const getConfigurationRules = defineServiceFn({
 });
 
 /**
- * Get consumable
+ * Get a consumable's details by item id.
  *
  * @mcp read
  */
 export const getConsumable = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.consumables": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2401,7 +2712,12 @@ export const getConsumable = defineServiceFn({
 });
 
 /**
- * Get consumables
+ * List the company's consumables.
+ *
+ * @remarks
+ * `search` matches the readable id, name, description, supplier ids and
+ * manufacturer part number. `supplierId` keeps consumables with that
+ * supplier.
  *
  * @mcp read
  */
@@ -2416,7 +2732,7 @@ export const getConsumables = defineServiceFn({
     search: z.string().nullable().optional(),
     supplierId: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.consumables": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -2430,13 +2746,13 @@ export const getConsumables = defineServiceFn({
 });
 
 /**
- * Get item
+ * Get an item's own row by id.
  *
  * @mcp read
  */
 export const getItem = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: "employee",
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2446,13 +2762,13 @@ export const getItem = defineServiceFn({
 });
 
 /**
- * Get item cost
+ * Get an item's cost row, with its readable id.
  *
  * @mcp read
  */
 export const getItemCost = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2466,13 +2782,16 @@ export const getItemCost = defineServiceFn({
 });
 
 /**
- * Get item cost history
+ * List an item's cost ledger entries from the last year, newest first.
+ *
+ * @remarks
+ * At most 500 entries.
  *
  * @mcp read
  */
 export const getItemCostHistory = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2486,13 +2805,17 @@ export const getItemCostHistory = defineServiceFn({
 });
 
 /**
- * Get item customer part
+ * Get a customer part mapping by id, with the customer's id and name.
  *
  * @mcp read
  */
 export const getItemCustomerPart = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", {
+    id: "id",
+    from: "customerPartToItem",
+    path: [["itemId", "item"]]
+  }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2506,13 +2829,13 @@ export const getItemCustomerPart = defineServiceFn({
 });
 
 /**
- * Get item customer parts
+ * List the customer part mappings of an item, each with the customer's id and name.
  *
  * @mcp read
  */
 export const getItemCustomerParts = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2526,7 +2849,14 @@ export const getItemCustomerParts = defineServiceFn({
 });
 
 /**
- * Get item demand
+ * List an item's weekly demand at a location for the given periods.
+ *
+ * @remarks
+ * Answers the item's actual demand, forecasts, projections and planning for
+ * the periods.
+ *
+ * @param periods - The weekly period ids, earliest first, from
+ *   `shared_getPlanningPeriods` for the same location.
  *
  * @mcp read
  */
@@ -2536,7 +2866,7 @@ export const getItemDemand = defineServiceFn({
     locationId: z.string(),
     periods: z.array(z.string())
   }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2549,7 +2879,10 @@ export const getItemDemand = defineServiceFn({
 });
 
 /**
- * Get demand forecast sources
+ * List what feeds an item's demand forecast at a location for the given periods.
+ *
+ * @param periods - The weekly period ids, earliest first, from
+ *   `shared_getPlanningPeriods` for the same location.
  *
  * @mcp read
  */
@@ -2559,7 +2892,7 @@ export const getDemandForecastSources = defineServiceFn({
     locationId: z.string(),
     periods: z.array(z.string())
   }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2572,13 +2905,13 @@ export const getDemandForecastSources = defineServiceFn({
 });
 
 /**
- * Get item files
+ * List the files on an item's Files tab.
  *
  * @mcp read
  */
 export const getItemFiles = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return await service.getItemFiles(
       ctx.asCaller.supabase,
@@ -2589,13 +2922,13 @@ export const getItemFiles = defineServiceFn({
 });
 
 /**
- * Get item posting group
+ * Get an item posting group by id.
  *
  * @mcp read
  */
 export const getItemPostingGroup = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.itemGroups": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2608,7 +2941,10 @@ export const getItemPostingGroup = defineServiceFn({
 });
 
 /**
- * Get item posting groups
+ * List the company's item posting groups.
+ *
+ * @remarks
+ * `search` matches the name.
  *
  * @mcp read
  */
@@ -2622,7 +2958,7 @@ export const getItemPostingGroups = defineServiceFn({
     offset: z.number().int().default(0),
     search: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.itemGroups": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -2636,13 +2972,13 @@ export const getItemPostingGroups = defineServiceFn({
 });
 
 /**
- * Get item posting groups list
+ * List every item posting group's id and name, sorted by name.
  *
  * @mcp read
  */
 export const getItemPostingGroupsList = defineServiceFn({
   input: z.record(z.string(), z.unknown()),
-  permission: { view: "parts" },
+  permission: { "parts.itemGroups": "View" },
   async run(ctx) {
     return unwrap(
       ctx,
@@ -2655,13 +2991,18 @@ export const getItemPostingGroupsList = defineServiceFn({
 });
 
 /**
- * Get item manufacturing
+ * Get an item's manufacturing settings: batch size, scrap percentage, lead time.
+ *
+ * @remarks
+ * Reads the item's replenishment row.
+ *
+ * @param id - The item's id.
  *
  * @mcp read
  */
 export const getItemManufacturing = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "id" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2675,34 +3016,57 @@ export const getItemManufacturing = defineServiceFn({
 });
 
 /**
- * Get item planning
+ * Get an item's planning settings at a location.
+ *
+ * @remarks
+ * The item's planning row at the location, with
+ * `locationPlanningTimeFenceDays`: the location's planning time fence, which
+ * an item with no fence of its own inherits (null when it could not be read).
  *
  * @mcp read
  */
 export const getItemPlanning = defineServiceFn({
   input: z.looseObject({ itemId: z.string(), locationId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
-    return unwrap(
-      ctx,
-      await service.getItemPlanning(
+    const [planning, location] = await Promise.all([
+      service.getItemPlanning(
         ctx.asCaller.supabase,
         input.itemId as never,
         ctx.company.id,
         input.locationId as never
-      )
-    );
+      ),
+      getLocationPlanningTimeFenceDays(ctx.asCaller.supabase, {
+        companyId: ctx.company.id,
+        locationId: input.locationId
+      })
+    ]);
+    const row = unwrap(ctx, planning);
+    if (isServiceError(row) || !row) return row;
+    // The location's fence only labels the item's empty field, so the row
+    // is still answered without it.
+    if (location.error) {
+      logger.warning("Failed to read the location's planning time fence", {
+        locationId: input.locationId,
+        error: location.error
+      });
+    }
+    return {
+      ...row,
+      locationPlanningTimeFenceDays:
+        location.data?.planningTimeFenceDays ?? null
+    };
   }
 });
 
 /**
- * Get item quantities
+ * Get an item's stock quantities at a location.
  *
  * @mcp read
  */
 export const getItemQuantities = defineServiceFn({
   input: z.looseObject({ itemId: z.string(), locationId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2717,13 +3081,17 @@ export const getItemQuantities = defineServiceFn({
 });
 
 /**
- * On-hand quantity per item for the Item picker's badge, as a plain map
+ * Get the on-hand quantity of every item at a location, as a map of item id to quantity.
+ *
+ * @remarks
+ * Items with nothing on hand are left out. Pass `all` as `locationId` to
+ * total every location.
  *
  * @mcp read
  */
 export const getItemStockQuantitiesByLocation = defineServiceFn({
   input: z.looseObject({ locationId: z.string() }),
-  permission: { view: "parts" },
+  permission: "employee",
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2737,13 +3105,13 @@ export const getItemStockQuantitiesByLocation = defineServiceFn({
 });
 
 /**
- * Get item replenishment
+ * Get an item's replenishment settings, including the preferred supplier.
  *
  * @mcp read
  */
 export const getItemReplenishment = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2757,13 +3125,16 @@ export const getItemReplenishment = defineServiceFn({
 });
 
 /**
- * Get item supersession
+ * Get the supersession set on an item, with its successor's id, number and name.
+ *
+ * @remarks
+ * Null when the item has none.
  *
  * @mcp read
  */
 export const getItemSupersession = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2777,13 +3148,17 @@ export const getItemSupersession = defineServiceFn({
 });
 
 /**
- * Get item supersessions for items
+ * List the supersession of each of the given items.
+ *
+ * @remarks
+ * Each row has the mode, successor, effectivity date and conversion factor.
+ * Items with no supersession are left out.
  *
  * @mcp read
  */
 export const getItemSupersessionsForItems = defineServiceFn({
   input: z.looseObject({ itemIds: z.array(z.string()) }),
-  permission: { view: "parts" },
+  permission: "employee",
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2797,13 +3172,16 @@ export const getItemSupersessionsForItems = defineServiceFn({
 });
 
 /**
- * Get supersession chain
+ * Follow an item's successors, one after another, up to five links.
+ *
+ * @remarks
+ * Stops at an item with no successor, or when a loop is found.
  *
  * @mcp read
  */
 export const getSupersessionChain = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return await service.getSupersessionChain(
       ctx.asCaller.supabase,
@@ -2814,13 +3192,13 @@ export const getSupersessionChain = defineServiceFn({
 });
 
 /**
- * Get item storage unit quantities
+ * List an item's quantities at a location, by tracking id.
  *
  * @mcp read
  */
 export const getItemStorageUnitQuantities = defineServiceFn({
   input: z.looseObject({ itemId: z.string(), locationId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2835,13 +3213,15 @@ export const getItemStorageUnitQuantities = defineServiceFn({
 });
 
 /**
- * Get item unit sale price
+ * Get an item's sales settings: unit sale price and warranty months.
+ *
+ * @param id - The item's id.
  *
  * @mcp read
  */
 export const getItemUnitSalePrice = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "id" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2855,13 +3235,18 @@ export const getItemUnitSalePrice = defineServiceFn({
 });
 
 /**
- * Where a material or consumable is used
+ * List the records that use a material or consumable.
+ *
+ * @remarks
+ * Answers the issues, job materials, bill of materials lines, purchase order
+ * lines, receipts, quotes, sales order lines, shipments, supplier quotes,
+ * inspections and job material usage that name it.
  *
  * @mcp read
  */
 export const getMaterialUsedIn = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return await service.getMaterialUsedIn(
       ctx.asCaller.supabase,
@@ -2872,13 +3257,13 @@ export const getMaterialUsedIn = defineServiceFn({
 });
 
 /**
- * Get make methods
+ * List every make method version of an item.
  *
  * @mcp read
  */
 export const getMakeMethods = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2892,13 +3277,17 @@ export const getMakeMethods = defineServiceFn({
 });
 
 /**
- * Get make method by id
+ * Get a make method version by id.
  *
  * @mcp read
  */
 export const getMakeMethodById = defineServiceFn({
   input: z.looseObject({ makeMethodId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", {
+    id: "makeMethodId",
+    from: "makeMethod",
+    path: [["itemId", "item"]]
+  }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2912,13 +3301,13 @@ export const getMakeMethodById = defineServiceFn({
 });
 
 /**
- * Get material
+ * Get a material's details by item id.
  *
  * @mcp read
  */
 export const getMaterial = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.materials": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2932,7 +3321,11 @@ export const getMaterial = defineServiceFn({
 });
 
 /**
- * Get materials
+ * List the company's materials.
+ *
+ * @remarks
+ * `search` matches the readable id, name, description, supplier ids and
+ * manufacturer part number. `supplierId` keeps materials with that supplier.
  *
  * @mcp read
  */
@@ -2947,7 +3340,7 @@ export const getMaterials = defineServiceFn({
     search: z.string().nullable().optional(),
     supplierId: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.materials": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -2961,13 +3354,13 @@ export const getMaterials = defineServiceFn({
 });
 
 /**
- * Get material dimension
+ * Get a material dimension by id.
  *
  * @mcp read
  */
 export const getMaterialDimension = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.dimensions": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -2980,7 +3373,13 @@ export const getMaterialDimension = defineServiceFn({
 });
 
 /**
- * Get material dimensions
+ * List material dimensions, metric or imperial.
+ *
+ * @remarks
+ * Includes the built-in dimensions. `search` matches the name, form name and
+ * id.
+ *
+ * @param isMetric - True for metric dimensions, false for imperial.
  *
  * @mcp read
  */
@@ -2995,7 +3394,7 @@ export const getMaterialDimensions = defineServiceFn({
     search: z.string().nullable().optional(),
     isMetric: z.boolean()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.dimensions": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -3009,13 +3408,18 @@ export const getMaterialDimensions = defineServiceFn({
 });
 
 /**
- * Get material dimension list
+ * List the dimensions of a material form, metric or imperial.
+ *
+ * @remarks
+ * Includes the built-in dimensions.
+ *
+ * @param isMetric - True for metric dimensions, false for imperial.
  *
  * @mcp read
  */
 export const getMaterialDimensionList = defineServiceFn({
   input: z.looseObject({ materialFormId: z.string(), isMetric: z.boolean() }),
-  permission: { view: "parts" },
+  permission: { "parts.dimensions": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3030,13 +3434,13 @@ export const getMaterialDimensionList = defineServiceFn({
 });
 
 /**
- * Get material finish
+ * Get a material finish by id.
  *
  * @mcp read
  */
 export const getMaterialFinish = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.finishes": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3046,7 +3450,11 @@ export const getMaterialFinish = defineServiceFn({
 });
 
 /**
- * Get material finishes
+ * List material finishes, each with its substance name.
+ *
+ * @remarks
+ * Includes the built-in finishes. `search` matches the name, substance name
+ * and id.
  *
  * @mcp read
  */
@@ -3060,7 +3468,7 @@ export const getMaterialFinishes = defineServiceFn({
     offset: z.number().int().default(0),
     search: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.finishes": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -3074,13 +3482,16 @@ export const getMaterialFinishes = defineServiceFn({
 });
 
 /**
- * Get material finish list
+ * List the finishes of a material substance.
+ *
+ * @remarks
+ * Includes the built-in finishes.
  *
  * @mcp read
  */
 export const getMaterialFinishList = defineServiceFn({
   input: z.looseObject({ materialSubstanceId: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.finishes": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3094,13 +3505,13 @@ export const getMaterialFinishList = defineServiceFn({
 });
 
 /**
- * Get material form
+ * Get a material form (shape) by id.
  *
  * @mcp read
  */
 export const getMaterialForm = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.shapes": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3110,7 +3521,10 @@ export const getMaterialForm = defineServiceFn({
 });
 
 /**
- * Get material forms
+ * List material forms (shapes).
+ *
+ * @remarks
+ * Includes the built-in forms. `search` matches the name.
  *
  * @mcp read
  */
@@ -3124,7 +3538,7 @@ export const getMaterialForms = defineServiceFn({
     offset: z.number().int().default(0),
     search: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.shapes": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -3138,13 +3552,16 @@ export const getMaterialForms = defineServiceFn({
 });
 
 /**
- * Get material forms list
+ * List every material form's id, name and code, sorted by name.
+ *
+ * @remarks
+ * Includes the built-in forms.
  *
  * @mcp read
  */
 export const getMaterialFormsList = defineServiceFn({
   input: z.record(z.string(), z.unknown()),
-  permission: { view: "parts" },
+  permission: { "parts.shapes": "View" },
   async run(ctx) {
     return unwrap(
       ctx,
@@ -3154,7 +3571,11 @@ export const getMaterialFormsList = defineServiceFn({
 });
 
 /**
- * Get material grades
+ * List material grades, each with its substance name.
+ *
+ * @remarks
+ * Includes the built-in grades. `search` matches the name, substance name
+ * and id.
  *
  * @mcp read
  */
@@ -3168,7 +3589,7 @@ export const getMaterialGrades = defineServiceFn({
     offset: z.number().int().default(0),
     search: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.grades": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -3182,13 +3603,13 @@ export const getMaterialGrades = defineServiceFn({
 });
 
 /**
- * Get material grade
+ * Get a material grade by id.
  *
  * @mcp read
  */
 export const getMaterialGrade = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.grades": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3198,13 +3619,16 @@ export const getMaterialGrade = defineServiceFn({
 });
 
 /**
- * Get material grade list
+ * List the grades of a material substance.
+ *
+ * @remarks
+ * Includes the built-in grades.
  *
  * @mcp read
  */
 export const getMaterialGradeList = defineServiceFn({
   input: z.looseObject({ materialSubstanceId: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.grades": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3218,13 +3642,13 @@ export const getMaterialGradeList = defineServiceFn({
 });
 
 /**
- * Get material substance
+ * Get a material substance by id.
  *
  * @mcp read
  */
 export const getMaterialSubstance = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.substances": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3237,7 +3661,10 @@ export const getMaterialSubstance = defineServiceFn({
 });
 
 /**
- * Get material substances
+ * List material substances.
+ *
+ * @remarks
+ * Includes the built-in substances. `search` matches the name.
  *
  * @mcp read
  */
@@ -3251,7 +3678,7 @@ export const getMaterialSubstances = defineServiceFn({
     offset: z.number().int().default(0),
     search: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.substances": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -3265,13 +3692,16 @@ export const getMaterialSubstances = defineServiceFn({
 });
 
 /**
- * Get material substances list
+ * List every material substance's id, name and code, sorted by name.
+ *
+ * @remarks
+ * Includes the built-in substances.
  *
  * @mcp read
  */
 export const getMaterialSubstancesList = defineServiceFn({
   input: z.record(z.string(), z.unknown()),
-  permission: { view: "parts" },
+  permission: { "parts.substances": "View" },
   async run(ctx) {
     return unwrap(
       ctx,
@@ -3284,7 +3714,11 @@ export const getMaterialSubstancesList = defineServiceFn({
 });
 
 /**
- * Get method materials
+ * List bill of materials lines across the company's make methods.
+ *
+ * @remarks
+ * Each line carries its item and the item its make method belongs to.
+ * Correction materials are left out.
  *
  * @mcp read
  */
@@ -3298,7 +3732,7 @@ export const getMethodMaterials = defineServiceFn({
     offset: z.number().int().default(0),
     search: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: anyOfRule("item", "View"),
   async run(ctx, input) {
     return paged(
       ctx,
@@ -3312,13 +3746,20 @@ export const getMethodMaterials = defineServiceFn({
 });
 
 /**
- * Get method materials by make method
+ * List the bill of materials lines of one make method, in order.
+ *
+ * @remarks
+ * Each line carries its item's tracking and sourcing and the steps it is
+ * linked to. Correction materials are left out.
  *
  * @mcp read
  */
 export const getMethodMaterialsByMakeMethod = defineServiceFn({
   input: z.looseObject({ makeMethodId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", {
+    id: "makeMethodId",
+    from: "makeMethod"
+  }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3331,7 +3772,11 @@ export const getMethodMaterialsByMakeMethod = defineServiceFn({
 });
 
 /**
- * Get method operations
+ * List bill of process operations across the company's make methods.
+ *
+ * @remarks
+ * Each operation carries the item its make method belongs to. Correction
+ * operations are left out.
  *
  * @mcp read
  */
@@ -3345,7 +3790,7 @@ export const getMethodOperations = defineServiceFn({
     offset: z.number().int().default(0),
     search: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: anyOfRule("item", "View"),
   async run(ctx, input) {
     return paged(
       ctx,
@@ -3359,13 +3804,19 @@ export const getMethodOperations = defineServiceFn({
 });
 
 /**
- * Get method operations by make method id
+ * List a make method's operations in order, with tools, parameters, steps and slides.
+ *
+ * @remarks
+ * Correction operations are left out.
  *
  * @mcp read
  */
 export const getMethodOperationsByMakeMethodId = defineServiceFn({
   input: z.looseObject({ makeMethodId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", {
+    id: "makeMethodId",
+    from: "makeMethod"
+  }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3378,13 +3829,19 @@ export const getMethodOperationsByMakeMethodId = defineServiceFn({
 });
 
 /**
- * Get method tree
+ * Get a make method's bill of materials as a tree.
+ *
+ * @remarks
+ * Sub-assemblies appear as children.
  *
  * @mcp read
  */
 export const getMethodTree = defineServiceFn({
   input: z.looseObject({ makeMethodId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", {
+    id: "makeMethodId",
+    from: "makeMethod"
+  }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3397,13 +3854,17 @@ export const getMethodTree = defineServiceFn({
 });
 
 /**
- * Get bom item attributes
+ * Get the attributes costing needs for each of the given items.
+ *
+ * @remarks
+ * Per item: the readable id, revision, tracking type, replenishment system,
+ * item posting group name, lot size and lead time.
  *
  * @mcp read
  */
 export const getBomItemAttributes = defineServiceFn({
   input: z.looseObject({ itemIds: z.array(z.string()) }),
-  permission: { view: "parts" },
+  permission: anyOfRule("item", "View"),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3417,13 +3878,16 @@ export const getBomItemAttributes = defineServiceFn({
 });
 
 /**
- * Get open job materials
+ * List the open job materials still to be issued for an item at a location.
+ *
+ * @remarks
+ * Each line has the quantity to issue, the job, and its due date.
  *
  * @mcp read
  */
 export const getOpenJobMaterials = defineServiceFn({
   input: z.looseObject({ itemId: z.string(), locationId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3436,13 +3900,16 @@ export const getOpenJobMaterials = defineServiceFn({
 });
 
 /**
- * Get open production orders
+ * List the open production orders for an item at a location.
+ *
+ * @remarks
+ * Each has the quantity, the due date and the document it comes from.
  *
  * @mcp read
  */
 export const getOpenProductionOrders = defineServiceFn({
   input: z.looseObject({ itemId: z.string(), locationId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3455,13 +3922,17 @@ export const getOpenProductionOrders = defineServiceFn({
 });
 
 /**
- * Get open purchase order lines
+ * List the open purchase order lines for an item at a location.
+ *
+ * @remarks
+ * Each has the quantity, the promised, due and order dates, and the lead
+ * time.
  *
  * @mcp read
  */
 export const getOpenPurchaseOrderLines = defineServiceFn({
   input: z.looseObject({ itemId: z.string(), locationId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3474,13 +3945,16 @@ export const getOpenPurchaseOrderLines = defineServiceFn({
 });
 
 /**
- * Get open sales order lines
+ * List the open sales order lines for an item at a location.
+ *
+ * @remarks
+ * Each has the quantity still to send and the promised date.
  *
  * @mcp read
  */
 export const getOpenSalesOrderLines = defineServiceFn({
   input: z.looseObject({ itemId: z.string(), locationId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3493,13 +3967,13 @@ export const getOpenSalesOrderLines = defineServiceFn({
 });
 
 /**
- * Get part
+ * Get a part's details by item id.
  *
  * @mcp read
  */
 export const getPart = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.parts": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3513,7 +3987,11 @@ export const getPart = defineServiceFn({
 });
 
 /**
- * Get parts
+ * List the company's parts.
+ *
+ * @remarks
+ * `search` matches the readable id, name, description, supplier ids and
+ * manufacturer part number. `supplierId` keeps parts with that supplier.
  *
  * @mcp read
  */
@@ -3528,7 +4006,7 @@ export const getParts = defineServiceFn({
     search: z.string().nullable().optional(),
     supplierId: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.parts": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -3542,13 +4020,13 @@ export const getParts = defineServiceFn({
 });
 
 /**
- * Get item mpns list
+ * List every distinct manufacturer part number in use, sorted.
  *
  * @mcp read
  */
 export const getItemMpnsList = defineServiceFn({
   input: z.record(z.string(), z.unknown()),
-  permission: { view: "parts" },
+  permission: anyOfRule("item", "View"),
   async run(ctx) {
     return unwrap(
       ctx,
@@ -3558,13 +4036,13 @@ export const getItemMpnsList = defineServiceFn({
 });
 
 /**
- * Get parts list
+ * List every active part's id, name and readable id with revision, sorted by name.
  *
  * @mcp read
  */
 export const getPartsList = defineServiceFn({
   input: z.record(z.string(), z.unknown()),
-  permission: { view: "parts" },
+  permission: { "parts.parts": "View" },
   async run(ctx) {
     return unwrap(
       ctx,
@@ -3574,13 +4052,17 @@ export const getPartsList = defineServiceFn({
 });
 
 /**
- * Where a part, tool or service is used
+ * List the records that use a part, tool or service.
+ *
+ * @remarks
+ * Answers the records that name it, such as issues, job materials, bill of
+ * materials lines, order lines, receipts and shipments.
  *
  * @mcp read
  */
 export const getPartUsedIn = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return await service.getPartUsedIn(
       ctx.asCaller.supabase,
@@ -3591,13 +4073,16 @@ export const getPartUsedIn = defineServiceFn({
 });
 
 /**
- * Get pick method
+ * Get an item's pick method at a location.
+ *
+ * @remarks
+ * Null when there is none.
  *
  * @mcp read
  */
 export const getPickMethod = defineServiceFn({
   input: z.looseObject({ itemId: z.string(), locationId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3612,13 +4097,13 @@ export const getPickMethod = defineServiceFn({
 });
 
 /**
- * Get pick methods
+ * List an item's pick methods, one per location.
  *
  * @mcp read
  */
 export const getPickMethods = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3632,7 +4117,11 @@ export const getPickMethods = defineServiceFn({
 });
 
 /**
- * Get services
+ * List the company's services.
+ *
+ * @remarks
+ * `search` matches the readable id, name, description and supplier ids.
+ * `group` and `supplierId` narrow the list.
  *
  * @mcp read
  */
@@ -3648,7 +4137,7 @@ export const getServices = defineServiceFn({
     group: z.string().nullable().optional(),
     supplierId: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.services": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -3662,13 +4151,13 @@ export const getServices = defineServiceFn({
 });
 
 /**
- * Get service
+ * Get a service's details by item id.
  *
  * @mcp read
  */
 export const getService = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.services": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3682,13 +4171,13 @@ export const getService = defineServiceFn({
 });
 
 /**
- * Get services list
+ * List every active service's id, name and readable id with revision, sorted by name.
  *
  * @mcp read
  */
 export const getServicesList = defineServiceFn({
   input: z.record(z.string(), z.unknown()),
-  permission: { view: "parts" },
+  permission: { "parts.services": "View" },
   async run(ctx) {
     return unwrap(
       ctx,
@@ -3698,13 +4187,15 @@ export const getServicesList = defineServiceFn({
 });
 
 /**
- * Get supplier parts
+ * List an item's active supplier parts.
+ *
+ * @param id - The item's id.
  *
  * @mcp read
  */
 export const getSupplierParts = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "id" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3718,13 +4209,13 @@ export const getSupplierParts = defineServiceFn({
 });
 
 /**
- * Get supplier parts by supplier
+ * List a supplier's active supplier parts, each with its item.
  *
  * @mcp read
  */
 export const getSupplierPartsBySupplier = defineServiceFn({
   input: z.looseObject({ supplierId: z.string() }),
-  permission: { view: "parts" },
+  permission: anyOfRule("item", "View"),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3738,13 +4229,13 @@ export const getSupplierPartsBySupplier = defineServiceFn({
 });
 
 /**
- * Get tool
+ * Get a tool's details by item id.
  *
  * @mcp read
  */
 export const getTool = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.tools": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3758,7 +4249,11 @@ export const getTool = defineServiceFn({
 });
 
 /**
- * Get tools
+ * List the company's tools.
+ *
+ * @remarks
+ * `search` matches the readable id, name, description, supplier ids and
+ * manufacturer part number. `supplierId` keeps tools with that supplier.
  *
  * @mcp read
  */
@@ -3773,7 +4268,7 @@ export const getTools = defineServiceFn({
     search: z.string().nullable().optional(),
     supplierId: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.tools": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -3787,46 +4282,40 @@ export const getTools = defineServiceFn({
 });
 
 /**
- * Get unit of measure
+ * Get a unit of measure by id.
  *
  * @mcp read
  */
 export const getUnitOfMeasure = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.units": "View" },
   async run(ctx, input) {
-    return unwrap(
-      ctx,
-      await service.getUnitOfMeasure(
-        ctx.asCaller.supabase,
-        input.id as never,
-        ctx.company.id
-      )
-    );
+    return service.getUnitOfMeasure(ctx.db, input.id, ctx.company.id);
   }
 });
 
 /**
- * Which tables still reference a unit of measure, and how many rows each; empty means safe to delete (or id not visible to the caller)
+ * List the tables that still use a unit of measure, with a row count for each.
+ *
+ * @remarks
+ * An empty answer means the unit is safe to delete, or the id is not visible
+ * to the caller.
  *
  * @mcp read
  */
 export const getUnitOfMeasureUsage = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.units": "View" },
   async run(ctx, input) {
-    return unwrap(
-      ctx,
-      await service.getUnitOfMeasureUsage(
-        ctx.asCaller.supabase,
-        input.id as never
-      )
-    );
+    return service.getUnitOfMeasureUsage(ctx.db, input.id);
   }
 });
 
 /**
- * Get unit of measures
+ * List the company's units of measure.
+ *
+ * @remarks
+ * `search` matches the name and code.
  *
  * @mcp read
  */
@@ -3840,43 +4329,47 @@ export const getUnitOfMeasures = defineServiceFn({
     offset: z.number().int().default(0),
     search: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.units": "View" },
   async run(ctx, input) {
-    return paged(
-      ctx,
-      await service.getUnitOfMeasures(
-        ctx.asCaller.supabase,
-        ctx.company.id,
-        payload(ctx, input).build() as never
-      )
+    return service.getUnitOfMeasures(
+      ctx.db,
+      ctx.company.id,
+      payload(ctx, input).build() as never
     );
   }
 });
 
 /**
- * Get unit of measures list
+ * List every unit of measure's name, code and active flag, sorted by name.
  *
  * @mcp read
  */
 export const getUnitOfMeasuresList = defineServiceFn({
   input: z.record(z.string(), z.unknown()),
-  permission: { view: "parts" },
+  permission: "employee",
   async run(ctx) {
-    return unwrap(
-      ctx,
-      await service.getUnitOfMeasuresList(ctx.asCaller.supabase, ctx.company.id)
-    );
+    return service.getUnitOfMeasuresList(ctx.db, ctx.company.id);
   }
 });
 
 /**
- * Update configuration parameter group order
+ * Set the sort order of a configuration parameter group.
+ *
+ * @remarks
+ * Fails when no such group can be changed by the caller.
+ *
+ * @param id - The group to move.
+ * @param sortOrder - The new position.
  *
  * @mcp
  */
 export const updateConfigurationParameterGroupOrder = defineServiceFn({
   input: z.looseObject({ id: z.string().min(1), sortOrder: z.number().min(0) }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", {
+    id: "id",
+    from: "configurationParameterGroup",
+    path: [["itemId", "item"]]
+  }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3889,13 +4382,19 @@ export const updateConfigurationParameterGroupOrder = defineServiceFn({
 });
 
 /**
- * Update default revision
+ * Make an item revision the default one used by bill of materials lines.
+ *
+ * @remarks
+ * Points every bill of materials line that uses any revision of this
+ * readable id at the item with `id`, and at its Active make method.
+ *
+ * @param id - The revision to make the default.
  *
  * @mcp
  */
 export const updateDefaultRevision = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "id" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3908,7 +4407,13 @@ export const updateDefaultRevision = defineServiceFn({
 });
 
 /**
- * Update configuration parameter order
+ * Set a configuration parameter's sort order or group.
+ *
+ * @remarks
+ * A `configurationParameterGroupId` must be one of the parameter's item's
+ * groups.
+ *
+ * @param id - The parameter to move.
  *
  * @mcp
  */
@@ -3918,7 +4423,11 @@ export const updateConfigurationParameterOrder = defineServiceFn({
     sortOrder: z.number().min(0),
     configurationParameterGroupId: z.string().nullable().optional()
   }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", {
+    id: "id",
+    from: "configurationParameter",
+    path: [["itemId", "item"]]
+  }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3931,7 +4440,14 @@ export const updateConfigurationParameterOrder = defineServiceFn({
 });
 
 /**
- * Update item cost
+ * Set an item's unit cost by hand.
+ *
+ * @remarks
+ * Writes `cost.unitCost` on the item's cost row and marks the cost as
+ * adjusted. It does not change the costing method. To roll the cost up from
+ * the make method, use recalculateItemCost.
+ *
+ * @param cost - The new cost, as `{ unitCost }`.
  *
  * @mcp
  */
@@ -3940,7 +4456,7 @@ export const updateItemCost = defineServiceFn({
     itemId: z.string(),
     cost: z.looseObject({ unitCost: z.number() })
   }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -3954,7 +4470,15 @@ export const updateItemCost = defineServiceFn({
 });
 
 /**
- * Update material order
+ * Set the order of bill of materials lines in one make method.
+ *
+ * @remarks
+ * Every line must belong to the same make method. Refused when the method's
+ * revision is released and release control enforces it, or a change notice
+ * holds it; with release control on warn the call goes ahead and `notice`
+ * says why it would have been held.
+ *
+ * @param updates - One entry per line: its `id` and the new `order`.
  *
  * @mcp
  */
@@ -3962,14 +4486,37 @@ export const updateMaterialOrder = defineServiceFn({
   input: z.looseObject({
     updates: z.array(z.looseObject({ id: z.string(), order: z.number() }))
   }),
-  permission: { update: "parts" },
+  // The ids sit inside `updates`: the rows are checked in `run`.
+  permission: anyOfRule("item", "Edit"),
   async run(ctx, input) {
+    if (input.updates.length > 0) {
+      const refused = await ctx.check(
+        service.itemRule("Edit", {
+          id: "ids",
+          from: "methodMaterial",
+          path: [
+            ["makeMethodId", "makeMethod"],
+            ["itemId", "item"]
+          ]
+        }),
+        { ids: input.updates.map((update) => update.id) }
+      );
+      if (refused) return refused;
+    }
     return service.reorderMethodRows(ctx, "methodMaterial", input.updates);
   }
 });
 
 /**
- * Update operation order
+ * Set the order of operations in one make method.
+ *
+ * @remarks
+ * Every operation must belong to the same make method. Refused when the
+ * method's revision is released and release control enforces it, or a change
+ * notice holds it; with release control on warn the call goes ahead and
+ * `notice` says why it would have been held.
+ *
+ * @param updates - One entry per operation: its `id` and the new `order`.
  *
  * @mcp
  */
@@ -3977,20 +4524,41 @@ export const updateOperationOrder = defineServiceFn({
   input: z.looseObject({
     updates: z.array(z.looseObject({ id: z.string(), order: z.number() }))
   }),
-  permission: { update: "parts" },
+  // The ids sit inside `updates`: the rows are checked in `run`.
+  permission: anyOfRule("item", "Edit"),
   async run(ctx, input) {
+    if (input.updates.length > 0) {
+      const refused = await ctx.check(
+        service.itemRule("Edit", {
+          id: "ids",
+          from: "methodOperation",
+          path: [
+            ["makeMethodId", "makeMethod"],
+            ["itemId", "item"]
+          ]
+        }),
+        { ids: input.updates.map((update) => update.id) }
+      );
+      if (refused) return refused;
+    }
     return service.reorderMethodRows(ctx, "methodOperation", input.updates);
   }
 });
 
 /**
- * Update revision
+ * Rename an item's revision label.
+ *
+ * @remarks
+ * Fails when no such item can be changed by the caller.
+ *
+ * @param id - The item (revision) to relabel.
+ * @param revision - The new revision label.
  *
  * @mcp
  */
 export const updateRevision = defineServiceFn({
   input: z.looseObject({ id: z.string(), revision: z.string() }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "id" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -4003,61 +4571,84 @@ export const updateRevision = defineServiceFn({
 });
 
 /**
- * Upsert configuration parameter
+ * Add a configuration parameter to an item, or change one.
+ *
+ * @remarks
+ * As the configuration card's Add Parameter and parameter edit forms do:
+ * without `id` it adds a parameter to the sent group, else to the item's
+ * Ungrouped group, and answers its id; with `id` it saves that parameter of
+ * the item. A `configurationParameterGroupId` must be one of the item's
+ * groups. `key` is letters and digits in words joined by underscores, and a
+ * `list` parameter needs `listOptions`. Needs Edit on the page of the item's
+ * type, which also holds the Create an add needs.
  *
  * @mcp
  */
 export const upsertConfigurationParameter = defineServiceFn({
-  input: z.looseObject({
-    id: z.string().optional(),
-    itemId: z.string().min(1),
-    key: z.string().optional(),
-    label: z.string().min(1),
-    dataType: z.enum([
-      "text",
-      "numeric",
-      "boolean",
-      "list",
-      "material",
-      "date"
-    ]),
-    listOptions: z.array(z.string().min(1)).optional(),
-    configurationParameterGroupId: z.string().optional(),
-    materialFormFilterId: z.string().optional()
-  }),
-  permission: { create: "parts", update: "parts" },
+  input: configurationParameterValidator,
+  // The card's route gate. Edit holds Create, which an add also needs.
+  permission: service.itemRule("Edit", { id: "itemId" }),
   async run(ctx, input) {
+    // The insert policy checks only the parameter's company, and the item key
+    // only that the item exists.
+    const owned = await refuseUnlessOwned(ctx, "item", { id: input.itemId });
+    if (owned) return owned;
     return unwrap(
       ctx,
-      await service.upsertConfigurationParameter(
-        ctx.asCaller.supabase,
-        payload(ctx, input).withUser().forUpsert() as never
-      )
+      await service.upsertConfigurationParameter(ctx.asCaller.supabase, {
+        ...input,
+        companyId: ctx.company.id,
+        userId: ctx.auditUserId
+      })
     );
   }
 });
 
 /**
- * Upsert configuration parameter group
+ * Add a configuration parameter group to an item, or rename one.
+ *
+ * @remarks
+ * As the Add Group and Edit Group dialogs of a configurable item do: without
+ * `id` it adds a group after the item's other groups; with `id` it renames
+ * that group of the item. Returns the group's id. Needs Edit on the page of
+ * the item's type, which also holds the Create an add needs.
+ *
+ * @param itemId - The configurable item the group belongs to.
+ * @param id - The group to rename, from the `groups` of items_getConfigurationParameters; omit it to add a group.
+ * @param name - The group's name.
  *
  * @mcp
  */
 export const upsertConfigurationParameterGroup = defineServiceFn({
-  input: z.looseObject({ itemId: z.string() }),
-  permission: { create: "parts", update: "parts" },
+  input: configurationParameterGroupValidator.extend({
+    itemId: z.string().min(1)
+  }),
+  // The dialogs' route gate. Edit holds Create, which an add also needs.
+  permission: service.itemRule("Edit", { id: "itemId" }),
   async run(ctx, input) {
+    // The insert policy checks only the group's company, and the item key
+    // only that the item exists.
+    const owned = await refuseUnlessOwned(ctx, "item", { id: input.itemId });
+    if (owned) return owned;
     return unwrap(
       ctx,
-      await service.upsertConfigurationParameterGroup(
-        ctx.asCaller.supabase,
-        payload(ctx, input).build() as never
-      )
+      await service.upsertConfigurationParameterGroup(ctx.asCaller.supabase, {
+        ...input,
+        companyId: ctx.company.id
+      })
     );
   }
 });
 
 /**
- * Upsert configuration rule
+ * Set the configuration rule for a field of an item.
+ *
+ * @remarks
+ * Saves one rule per item and field: an existing rule for `field` is
+ * replaced.
+ *
+ * @param field - The field the rule sets.
+ * @param code - The rule's code.
  *
  * @mcp
  */
@@ -4067,7 +4658,7 @@ export const upsertConfigurationRule = defineServiceFn({
     code: z.string().min(1),
     itemId: z.string()
   }),
-  permission: { create: "parts", update: "parts" },
+  permission: service.itemRule("Edit", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -4080,13 +4671,16 @@ export const upsertConfigurationRule = defineServiceFn({
 });
 
 /**
- * Return the distinct processIds referenced by methodOperation rows on the item's active makeMethod
+ * List the distinct process ids used by the operations of an item's Active make method.
+ *
+ * @remarks
+ * Empty when the item has no Active make method.
  *
  * @mcp read
  */
 export const getRecipeProcessIdsForItem = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -4099,13 +4693,16 @@ export const getRecipeProcessIdsForItem = defineServiceFn({
 });
 
 /**
- * Fetch the shelf-life policy for an item
+ * Get an item's shelf-life policy.
+ *
+ * @remarks
+ * Null when the item has none.
  *
  * @mcp read
  */
 export const getItemShelfLife = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -4118,13 +4715,17 @@ export const getItemShelfLife = defineServiceFn({
 });
 
 /**
- * Returns true when the item's active make-method has at least one BOM input with a managed shelf-life policy
+ * Check whether any input of an item's bill of materials has a managed shelf life.
+ *
+ * @remarks
+ * Looks at the Active make method, or the first one when none is Active.
+ * Answers true or false.
  *
  * @mcp read
  */
 export const getBomHasShelfLifeManagedInput = defineServiceFn({
   input: z.looseObject({ itemId: z.string() }),
-  permission: { view: "parts" },
+  permission: service.itemRule("View", { id: "itemId" }),
   async run(ctx, input) {
     return await service.getBomHasShelfLifeManagedInput(
       ctx.asCaller.supabase,
@@ -4135,7 +4736,16 @@ export const getBomHasShelfLifeManagedInput = defineServiceFn({
 });
 
 /**
- * Atomic counterpart to {@link upsertPickMethod} + {@link upsertItemShelfLife}
+ * Save an item's pick method and shelf-life settings at a location, together.
+ *
+ * @remarks
+ * Updates the existing pick method of the item at the location and the
+ * item's shelf life in one transaction. The default storage unit and custom
+ * fields left out are cleared; `sortMethod` left out keeps its stored value.
+ * Fails when the item is not the company's.
+ *
+ * @param shelfLife - The shelf-life policy: mode, days, trigger process and
+ *   timing, and whether to calculate from the bill of materials.
  *
  * @mcp destructive
  */
@@ -4156,7 +4766,7 @@ export const upsertPickMethodWithShelfLife = defineServiceFn({
       calculateFromBom: z.boolean().optional()
     })
   }),
-  permission: { create: "parts", update: "parts" },
+  permission: service.itemRule("Edit", { id: "itemId" }),
   async run(ctx, input) {
     return await service.upsertPickMethodWithShelfLife(
       ctx.asSystem.pg,
@@ -4166,25 +4776,24 @@ export const upsertPickMethodWithShelfLife = defineServiceFn({
 });
 
 /**
- * Create a consumable
+ * Create a consumable, with its cost, storage unit and shelf life.
  *
  * @remarks
- * Creates a consumable (item row and consumable row) or updates one; on update `id` is the item id (uuid) or the consumable's readable id and the write is a full…
+ * Writes the item and its consumable row, its item group and unit cost,
+ * default storage unit and shelf life together (`insertTypedItem`): a refused
+ * step creates nothing and leaves the number free. A number another item has
+ * is a conflict. Returns the new item's id.
+ *
+ * @param id - The new consumable's number (its readable id).
  *
  * @mcp
  */
 export const createConsumable = defineServiceFn({
   input: z.looseObject({
-    id: z
-      .string()
-      .min(1)
-      .max(255)
-      .describe(
-        "Updates the existing record with this key; creates one when there is none."
-      ),
+    id: z.string().min(1).max(255),
     readableId: z.string().optional(),
-    name: z.string().min(1).max(255),
-    description: z.string().optional(),
+    name: z.string().min(1).max(255).describe(itemNameNote),
+    description: z.string().optional().describe(itemDescriptionNote),
     mpn: z.string().optional(),
     replenishmentSystem: z.enum(["Buy", "Make", "Buy and Make"]),
     defaultMethodType: z.enum([
@@ -4206,20 +4815,30 @@ export const createConsumable = defineServiceFn({
     shelfLifeCalculateFromBom: z.boolean().optional(),
     customFields: z.unknown().optional()
   }),
-  permission: { create: "parts" },
+  permission: { "parts.consumables": "Create" },
   async run(ctx, input) {
-    return await service.upsertConsumable(
-      ctx.asCaller.supabase,
-      payload(ctx, input).forCreate() as never
+    const created = unwrap(
+      ctx,
+      await service.insertTypedItem(
+        ctx.asCaller.supabase,
+        ctx.asSystem.pg,
+        "Consumable",
+        payload(ctx, input).forCreate() as never
+      )
     );
+    if (isServiceError(created)) return created;
+    return { id: created.id };
   }
 });
 
 /**
- * Update a consumable
+ * Change a consumable's details.
  *
  * @remarks
- * Creates a consumable (item row and consumable row) or updates one; on update `id` is the item id (uuid) or the consumable's readable id and the write is a full…
+ * Changes the consumable with `id`: the item row and the consumable row. A
+ * full replace: an optional field left out is cleared. It never creates a
+ * consumable: use createConsumable. It never changes whether the consumable
+ * is active: `setItemActive` does.
  *
  * @mcp
  */
@@ -4230,12 +4849,10 @@ export const updateConsumable = defineServiceFn({
         .string()
         .min(1)
         .max(255)
-        .describe(
-          "Updates the existing record with this key; creates one when there is none."
-        ),
+        .describe("The consumable to change: its item id or readable id."),
       readableId: z.string().optional(),
-      name: z.string().min(1).max(255),
-      description: z.string().optional(),
+      name: z.string().min(1).max(255).describe(itemNameNote),
+      description: z.string().optional().describe(itemDescriptionNote),
       mpn: z.string().optional(),
       replenishmentSystem: z.enum(["Buy", "Make", "Buy and Make"]),
       defaultMethodType: z.enum([
@@ -4263,7 +4880,7 @@ export const updateConsumable = defineServiceFn({
       customFields: z.unknown().optional()
     })
     .required({ id: true }),
-  permission: { update: "parts" },
+  permission: { "parts.consumables": "Edit" },
   async run(ctx, input) {
     return await service.upsertConsumable(
       ctx.asCaller.supabase,
@@ -4273,9 +4890,17 @@ export const updateConsumable = defineServiceFn({
 });
 
 /**
- * Resolve extracted document line text to an item id: first through the
- * party's part mapping (customer part or supplier part), then by an exact
- * match on the item's readable id or name. Null when nothing matches.
+ * Match document line text to an item id.
+ *
+ * @remarks
+ * For each candidate text, tries the customer or supplier part mapping of
+ * `party` first, then an exact match on an item's readable id or name.
+ * Answers the item id, or null when nothing matches.
+ *
+ * @param party - `{ type: "customer" | "supplier", id }`: whose part numbers
+ *   to try first.
+ * @param candidates - The texts to match, such as a line's part number and
+ *   description.
  *
  * @mcp
  */
@@ -4293,7 +4918,7 @@ export const resolveItemIdFromExtractedText = defineServiceFn({
     ]),
     candidates: z.array(z.string().nullable())
   }),
-  permission: { update: "parts" },
+  permission: anyOfRule("item", "Edit"),
   async run(ctx, input) {
     return await service.resolveItemIdFromExtractedText(
       ctx.asCaller.supabase,
@@ -4305,7 +4930,7 @@ export const resolveItemIdFromExtractedText = defineServiceFn({
 });
 
 /**
- * Update item
+ * Change an item's name, description, tracking, replenishment and unit of measure.
  *
  * @remarks
  * Writes the item's own fields. Refused when the item is not of `type`, or
@@ -4318,8 +4943,8 @@ export const updateItem = defineServiceFn({
   input: z.looseObject({
     id: z.string().min(1).max(255),
     readableId: z.string().optional(),
-    name: z.string().min(1).max(255),
-    description: z.string().optional(),
+    name: z.string().min(1).max(255).describe(itemNameNote),
+    description: z.string().optional().describe(itemDescriptionNote),
     mpn: z.string().optional(),
     replenishmentSystem: z.enum(["Buy", "Make", "Buy and Make"]),
     defaultMethodType: z.enum([
@@ -4348,7 +4973,7 @@ export const updateItem = defineServiceFn({
       "Fixture"
     ])
   }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "id" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -4361,7 +4986,10 @@ export const updateItem = defineServiceFn({
 });
 
 /**
- * Upsert item cost
+ * Change an item's cost settings: costing method, unit cost and item posting group.
+ *
+ * @remarks
+ * Writes the item's existing cost row. It never adds one.
  *
  * @mcp
  */
@@ -4373,7 +5001,7 @@ export const upsertItemCost = defineServiceFn({
     unitCost: z.number().min(0),
     customFields: z.unknown().optional()
   }),
-  permission: { create: "parts", update: "parts" },
+  permission: service.itemRule("Edit", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -4386,32 +5014,26 @@ export const upsertItemCost = defineServiceFn({
 });
 
 /**
- * Create a pick method
+ * Save an item's pick method at a location.
  *
  * @remarks
- * Upsert pick method
+ * Sets the default storage unit and sort method of the item at the location.
+ * A pick method already there is replaced.
  *
  * @mcp
  */
 export const createPickMethod = defineServiceFn({
   input: z.looseObject({
-    itemId: z
-      .string()
-      .min(1)
-      .describe(
-        "Updates the existing record with this key; creates one when there is none."
-      ),
+    itemId: z.string().min(1).describe("The item to set the pick method for."),
     locationId: z
       .string()
       .min(1)
-      .describe(
-        "Updates the existing record with this key; creates one when there is none."
-      ),
+      .describe("The location the pick method applies to."),
     defaultStorageUnitId: z.string().optional(),
     sortMethod: z.enum(["Default", "FEFO", "FIFO", "LIFO"]).optional(),
     customFields: z.unknown().optional()
   }),
-  permission: { create: "parts" },
+  permission: service.itemRule("Create", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -4424,10 +5046,12 @@ export const createPickMethod = defineServiceFn({
 });
 
 /**
- * Update a pick method
+ * Change an item's pick method at a location.
  *
  * @remarks
- * Upsert pick method
+ * Changes the default storage unit, sort method and custom fields of the
+ * pick method of the item at the location. Changes nothing when the item has
+ * no pick method there.
  *
  * @mcp
  */
@@ -4437,21 +5061,17 @@ export const updatePickMethod = defineServiceFn({
       itemId: z
         .string()
         .min(1)
-        .describe(
-          "Updates the existing record with this key; creates one when there is none."
-        ),
+        .describe("The item whose pick method to change."),
       locationId: z
         .string()
         .min(1)
-        .describe(
-          "Updates the existing record with this key; creates one when there is none."
-        ),
+        .describe("The location of the pick method to change."),
       defaultStorageUnitId: z.string().optional(),
       sortMethod: z.enum(["Default", "FEFO", "FIFO", "LIFO"]).optional(),
       customFields: z.unknown().optional()
     })
     .required({ itemId: true, locationId: true }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -4464,7 +5084,13 @@ export const updatePickMethod = defineServiceFn({
 });
 
 /**
- * Upsert item purchasing
+ * Set an item's purchasing settings: preferred supplier, lead time and purchasing unit.
+ *
+ * @remarks
+ * Writes the item's replenishment row. With a preferred supplier, the
+ * purchasing unit and conversion factor come from that supplier's part for
+ * the item, whatever is sent; without one the conversion factor is 1. Fails
+ * when the preferred supplier has no supplier part for the item.
  *
  * @mcp
  */
@@ -4476,7 +5102,7 @@ export const upsertItemPurchasing = defineServiceFn({
     leadTime: z.number().min(0),
     purchasingUnitOfMeasureCode: z.string().optional()
   }),
-  permission: { create: "parts", update: "parts" },
+  permission: service.itemRule("Edit", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -4489,10 +5115,10 @@ export const upsertItemPurchasing = defineServiceFn({
 });
 
 /**
- * Create a item posting group
+ * Create an item posting group.
  *
  * @remarks
- * Upsert item posting group
+ * Answers the new group.
  *
  * @mcp
  */
@@ -4503,10 +5129,10 @@ export const createItemPostingGroup = defineServiceFn({
     customFields: z.unknown().optional(),
     id: z
       .string()
-      .describe("Send to update that record; omit to create a new one.")
+      .describe("Leave out. The new group gets its own id.")
       .optional()
   }),
-  permission: { create: "parts" },
+  permission: { "parts.itemGroups": "Create" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -4519,10 +5145,10 @@ export const createItemPostingGroup = defineServiceFn({
 });
 
 /**
- * Update a item posting group
+ * Change an item posting group's name or description.
  *
  * @remarks
- * Upsert item posting group
+ * Changes the group with `id`.
  *
  * @mcp
  */
@@ -4532,13 +5158,10 @@ export const updateItemPostingGroup = defineServiceFn({
       name: z.string().min(1).max(255),
       description: z.string().optional(),
       customFields: z.unknown().optional(),
-      id: z
-        .string()
-        .describe("Send to update that record; omit to create a new one.")
-        .optional()
+      id: z.string().describe("The item posting group to change.").optional()
     })
     .required({ id: true }),
-  permission: { update: "parts" },
+  permission: { "parts.itemGroups": "Edit" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -4551,7 +5174,14 @@ export const updateItemPostingGroup = defineServiceFn({
 });
 
 /**
- * Upsert item customer part
+ * Add a customer's part number for an item, or change one.
+ *
+ * @remarks
+ * With `id`, changes that mapping. Without it, adds one.
+ *
+ * @param id - The mapping to change. Leave out to add one.
+ * @param customerPartId - The customer's own part number.
+ * @param customerPartRevision - The customer's revision of the part.
  *
  * @mcp
  */
@@ -4563,7 +5193,7 @@ export const upsertItemCustomerPart = defineServiceFn({
     customerPartRevision: z.string().optional(),
     id: z.string().optional()
   }),
-  permission: { create: "parts", update: "parts" },
+  permission: service.itemRule("Edit", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -4593,7 +5223,7 @@ export const upsertItemUnitSalePrice = defineServiceFn({
     partsWarrantyMonths: z.number().int().min(0).nullable().optional(),
     customFields: z.unknown().optional()
   }),
-  permission: { create: "parts", update: "parts" },
+  permission: service.itemRule("Edit", { id: "itemId" }),
   async run(ctx, input) {
     // The service scopes the update to the company and strips `companyId`
     // from the row it writes.
@@ -4608,10 +5238,14 @@ export const upsertItemUnitSalePrice = defineServiceFn({
 });
 
 /**
- * Create a method material
+ * Add a material to a make method's bill of materials.
  *
  * @remarks
- * Upsert method material
+ * With `itemId`, the method type and sourcing type are copied from the item,
+ * whatever is sent. Refused when the method's revision is released and
+ * release control enforces it, or a change notice holds it; with release
+ * control on warn the call goes ahead and `notice` says why it would have
+ * been held.
  *
  * @mcp
  */
@@ -4639,14 +5273,17 @@ export const createMethodMaterial = defineServiceFn({
     storageUnitIds: z.record(z.string(), z.unknown()).nullable().optional(),
     customFields: z.unknown().optional()
   }),
-  permission: { create: "parts" },
+  permission: service.itemRule("Create", {
+    id: "makeMethodId",
+    from: "makeMethod"
+  }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLocks(
       ctx.asCaller.supabase,
       ctx.company.id,
       [{ kind: "makeMethod", id: input.makeMethodId }]
     );
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     return service.withLockNotice(
       lock,
       unwrap(
@@ -4661,21 +5298,20 @@ export const createMethodMaterial = defineServiceFn({
 });
 
 /**
- * Update a method material
+ * Change a bill of materials line of a make method.
  *
  * @remarks
- * Upsert method material
+ * Changes the line with `id`. Refused when the method's revision is released
+ * and release control enforces it, or a change notice holds it; with release
+ * control on warn the call goes ahead and `notice` says why it would have
+ * been held.
  *
  * @mcp
  */
 export const updateMethodMaterial = defineServiceFn({
   input: z
     .looseObject({
-      id: z
-        .string()
-        .describe(
-          "Updates the existing record with this key; creates one when there is none."
-        ),
+      id: z.string().describe("The bill of materials line to change."),
       makeMethodId: z.string().min(1),
       order: z.number().min(0),
       itemType: z.enum(["Part", "Material", "Consumable"]),
@@ -4695,7 +5331,7 @@ export const updateMethodMaterial = defineServiceFn({
     })
     .required({ id: true }),
   // The route gated on create; the write runs under the update policy.
-  permission: { create: "parts", update: "parts" },
+  permission: service.itemRule("Edit", { id: "id", from: "methodMaterial" }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLocks(
       ctx.asCaller.supabase,
@@ -4705,7 +5341,7 @@ export const updateMethodMaterial = defineServiceFn({
         { kind: "makeMethod", id: input.makeMethodId }
       ]
     );
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     return service.withLockNotice(
       lock,
       unwrap(
@@ -4720,10 +5356,13 @@ export const updateMethodMaterial = defineServiceFn({
 });
 
 /**
- * Create a method operation
+ * Add an operation to a make method's bill of process.
  *
  * @remarks
- * Upsert method operation
+ * Refused when the method's revision is released and release control
+ * enforces it, or a change notice holds it; with release control on warn the
+ * call goes ahead and `notice` says why it would have been held. Answers the
+ * new operation's `id`.
  *
  * @mcp
  */
@@ -4799,19 +5438,20 @@ export const createMethodOperation = defineServiceFn({
     customFields: z.unknown().optional(),
     id: z
       .string()
-      .describe(
-        "Updates the existing record with this key; creates one when there is none."
-      )
+      .describe("Leave out. The new operation gets its own id.")
       .optional()
   }),
-  permission: { create: "parts" },
+  permission: service.itemRule("Create", {
+    id: "makeMethodId",
+    from: "makeMethod"
+  }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLocks(
       ctx.asCaller.supabase,
       ctx.company.id,
       [{ kind: "makeMethod", id: input.makeMethodId }]
     );
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     return service.withLockNotice(
       lock,
       unwrap(
@@ -4826,10 +5466,14 @@ export const createMethodOperation = defineServiceFn({
 });
 
 /**
- * Update a method operation
+ * Change an operation of a make method's bill of process.
  *
  * @remarks
- * Upsert method operation
+ * Changes the operation with `id`. It never moves the operation into or out
+ * of a correction. Refused when the method's revision is released and
+ * release control enforces it, or a change notice holds it; with release
+ * control on warn the call goes ahead and `notice` says why it would have
+ * been held.
  *
  * @mcp
  */
@@ -4904,16 +5548,11 @@ export const updateMethodOperation = defineServiceFn({
       operationUnitCost: z.number().min(0).optional(),
       operationLeadTime: z.number().min(0).optional(),
       customFields: z.unknown().optional(),
-      id: z
-        .string()
-        .describe(
-          "Updates the existing record with this key; creates one when there is none."
-        )
-        .optional()
+      id: z.string().describe("The method operation to change.").optional()
     })
     .required({ id: true }),
   // The route gated on create; the write runs under the update policy.
-  permission: { create: "parts", update: "parts" },
+  permission: service.itemRule("Edit", { id: "id", from: "methodOperation" }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLocks(
       ctx.asCaller.supabase,
@@ -4923,7 +5562,7 @@ export const updateMethodOperation = defineServiceFn({
         { kind: "makeMethod", id: input.makeMethodId }
       ]
     );
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     return service.withLockNotice(
       lock,
       unwrap(
@@ -4947,13 +5586,16 @@ export const updateMethodOperation = defineServiceFn({
  *
  * @param id - The method operation's id.
  * @param text - The work instruction as Markdown: headings, **bold**,
- *   _italic_, lists, links, quotes and code. Empty text clears it.
+ *   _italic_, lists, links, quotes and code. `@[RW-010]` links the part with
+ *   that number, as typing `@` in the editor does; `@[ST-050.B]` names a
+ *   revision. An unknown number, or a bare number with several revisions, is
+ *   refused. Empty text clears it.
  *
  * @mcp
  */
 export const setMethodOperationWorkInstruction = defineServiceFn({
   input: z.object({ id: z.string().min(1), text: z.string() }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "id", from: "methodOperation" }),
 
   async run(ctx, { id, text }) {
     const lock = await service.checkRevisionLocks(
@@ -4961,13 +5603,13 @@ export const setMethodOperationWorkInstruction = defineServiceFn({
       ctx.company.id,
       [{ kind: "operation", id }]
     );
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     const notDraft = await service.methodStepRefusal(
       ctx.asCaller.supabase,
       ctx.company.id,
       { operationId: id }
     );
-    if (notDraft) return ctx.error("rule", notDraft);
+    if (notDraft) return new RuleRefusal({ message: notDraft });
     return service.withLockNotice(
       lock,
       await setOperationWorkInstruction(ctx, "methodOperation", id, text)
@@ -4976,10 +5618,13 @@ export const setMethodOperationWorkInstruction = defineServiceFn({
 });
 
 /**
- * Create a method operation step
+ * Add a step to a method operation.
  *
  * @remarks
- * Upsert method operation step
+ * Only a Draft method version can change. Refused when the method's revision
+ * is released and release control enforces it, or a change notice holds it;
+ * with release control on warn the call goes ahead and `notice` says why it
+ * would have been held. Answers the new step's `id`.
  *
  * @mcp
  */
@@ -5006,24 +5651,27 @@ export const createMethodOperationStep = defineServiceFn({
     sortOrder: z.number().min(0).optional(),
     id: z
       .string()
-      .describe("Send to update that record; omit to create a new one.")
+      .describe("Leave out. The new step gets its own id.")
       .optional(),
     updatedAt: z.string().optional()
   }),
-  permission: { create: "parts" },
+  permission: service.itemRule("Create", {
+    id: "operationId",
+    from: "methodOperation"
+  }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLock(ctx.asCaller.supabase, {
       kind: "operation",
       id: input.operationId,
       companyId: ctx.company.id
     });
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     const refusal = await service.methodStepRefusal(
       ctx.asCaller.supabase,
       ctx.company.id,
       { operationId: input.operationId }
     );
-    if (refusal) return ctx.error("rule", refusal);
+    if (refusal) return new RuleRefusal({ message: refusal });
     return service.withLockNotice(
       lock,
       unwrap(
@@ -5038,10 +5686,13 @@ export const createMethodOperationStep = defineServiceFn({
 });
 
 /**
- * Update a method operation step
+ * Change a step of a method operation.
  *
  * @remarks
- * Upsert method operation step
+ * Changes the step with `id`. Only a Draft method version can change.
+ * Refused when the method's revision is released and release control
+ * enforces it, or a change notice holds it; with release control on warn the
+ * call goes ahead and `notice` says why it would have been held.
  *
  * @mcp
  */
@@ -5067,14 +5718,14 @@ export const updateMethodOperationStep = defineServiceFn({
       maxValue: z.number().nullable().optional(),
       listValues: z.array(z.string()).optional(),
       sortOrder: z.number().min(0).optional(),
-      id: z
-        .string()
-        .describe("Send to update that record; omit to create a new one.")
-        .optional(),
+      id: z.string().describe("The step to change.").optional(),
       updatedAt: z.string().optional()
     })
     .required({ id: true }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", {
+    id: "id",
+    from: "methodOperationStep"
+  }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLocks(
       ctx.asCaller.supabase,
@@ -5084,7 +5735,7 @@ export const updateMethodOperationStep = defineServiceFn({
         { kind: "operation", id: input.operationId }
       ]
     );
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     for (const ref of [
       { stepId: input.id },
       { operationId: input.operationId }
@@ -5094,7 +5745,7 @@ export const updateMethodOperationStep = defineServiceFn({
         ctx.company.id,
         ref
       );
-      if (refusal) return ctx.error("rule", refusal);
+      if (refusal) return new RuleRefusal({ message: refusal });
     }
     return service.withLockNotice(
       lock,
@@ -5110,20 +5761,29 @@ export const updateMethodOperationStep = defineServiceFn({
 });
 
 /**
- * Duplicate method operation step
+ * Copy a method operation step.
+ *
+ * @remarks
+ * Only a Draft method version can change. Needs Create on the page of the
+ * item's type.
+ *
+ * @param id - The step to copy.
  *
  * @mcp
  */
 export const duplicateMethodOperationStep = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { create: "parts" },
+  permission: service.itemRule("Create", {
+    id: "id",
+    from: "methodOperationStep"
+  }),
   async run(ctx, input) {
     const refusal = await service.methodStepRefusal(
       ctx.asCaller.supabase,
       ctx.company.id,
       { stepId: input.id }
     );
-    if (refusal) return ctx.error("rule", refusal);
+    if (refusal) return new RuleRefusal({ message: refusal });
     return unwrap(
       ctx,
       await service.duplicateMethodOperationStep(
@@ -5135,10 +5795,10 @@ export const duplicateMethodOperationStep = defineServiceFn({
 });
 
 /**
- * Create a method operation step slide
+ * Add a slide to a method operation step.
  *
  * @remarks
- * Upsert method operation step slide
+ * Only a Draft method version can change. Answers the new slide's `id`.
  *
  * @mcp
  */
@@ -5165,18 +5825,21 @@ export const createMethodOperationStepSlide = defineServiceFn({
       .optional(),
     id: z
       .string()
-      .describe("Send to update that record; omit to create a new one.")
+      .describe("Leave out. The new slide gets its own id.")
       .optional(),
     updatedAt: z.string().optional()
   }),
-  permission: { create: "parts" },
+  permission: service.itemRule("Create", {
+    id: "stepId",
+    from: "methodOperationStep"
+  }),
   async run(ctx, input) {
     const refusal = await service.methodStepRefusal(
       ctx.asCaller.supabase,
       ctx.company.id,
       { stepId: input.stepId }
     );
-    if (refusal) return ctx.error("rule", refusal);
+    if (refusal) return new RuleRefusal({ message: refusal });
     return unwrap(
       ctx,
       await service.upsertMethodOperationStepSlide(
@@ -5188,10 +5851,10 @@ export const createMethodOperationStepSlide = defineServiceFn({
 });
 
 /**
- * Update a method operation step slide
+ * Change a slide of a method operation step.
  *
  * @remarks
- * Upsert method operation step slide
+ * Changes the slide with `id`. Only a Draft method version can change.
  *
  * @mcp
  */
@@ -5217,14 +5880,14 @@ export const updateMethodOperationStepSlide = defineServiceFn({
         )
         .nullable()
         .optional(),
-      id: z
-        .string()
-        .describe("Send to update that record; omit to create a new one.")
-        .optional(),
+      id: z.string().describe("The slide to change.").optional(),
       updatedAt: z.string().optional()
     })
     .required({ id: true }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", {
+    id: "id",
+    from: "methodOperationStepSlide"
+  }),
   async run(ctx, input) {
     for (const ref of [{ slideId: input.id }, { stepId: input.stepId }]) {
       const refusal = await service.methodStepRefusal(
@@ -5232,7 +5895,7 @@ export const updateMethodOperationStepSlide = defineServiceFn({
         ctx.company.id,
         ref
       );
-      if (refusal) return ctx.error("rule", refusal);
+      if (refusal) return new RuleRefusal({ message: refusal });
     }
     return unwrap(
       ctx,
@@ -5245,10 +5908,13 @@ export const updateMethodOperationStepSlide = defineServiceFn({
 });
 
 /**
- * Create a method operation parameter
+ * Add a parameter to a method operation.
  *
  * @remarks
- * Upsert method operation parameter
+ * Refused when the method's revision is released and release control
+ * enforces it, or a change notice holds it; with release control on warn the
+ * call goes ahead and `notice` says why it would have been held. Answers the
+ * new parameter's `id`.
  *
  * @mcp
  */
@@ -5259,18 +5925,21 @@ export const createMethodOperationParameter = defineServiceFn({
     value: z.string().min(1),
     id: z
       .string()
-      .describe("Send to update that record; omit to create a new one.")
+      .describe("Leave out. The new parameter gets its own id.")
       .optional(),
     updatedAt: z.string().optional()
   }),
-  permission: { create: "parts" },
+  permission: service.itemRule("Create", {
+    id: "operationId",
+    from: "methodOperation"
+  }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLocks(
       ctx.asCaller.supabase,
       ctx.company.id,
       [{ kind: "operation", id: input.operationId }]
     );
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     return service.withLockNotice(
       lock,
       unwrap(
@@ -5285,10 +5954,13 @@ export const createMethodOperationParameter = defineServiceFn({
 });
 
 /**
- * Update a method operation parameter
+ * Change a parameter of a method operation.
  *
  * @remarks
- * Upsert method operation parameter
+ * Changes the parameter with `id`. Refused when the method's revision is
+ * released and release control enforces it, or a change notice holds it;
+ * with release control on warn the call goes ahead and `notice` says why it
+ * would have been held.
  *
  * @mcp
  */
@@ -5298,14 +5970,14 @@ export const updateMethodOperationParameter = defineServiceFn({
       operationId: z.string().min(1),
       key: z.string().min(1),
       value: z.string().min(1),
-      id: z
-        .string()
-        .describe("Send to update that record; omit to create a new one.")
-        .optional(),
+      id: z.string().describe("The parameter to change.").optional(),
       updatedAt: z.string().optional()
     })
     .required({ id: true }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", {
+    id: "id",
+    from: "methodOperationParameter"
+  }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLocks(
       ctx.asCaller.supabase,
@@ -5315,7 +5987,7 @@ export const updateMethodOperationParameter = defineServiceFn({
         { kind: "operation", id: input.operationId }
       ]
     );
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     return service.withLockNotice(
       lock,
       unwrap(
@@ -5330,10 +6002,13 @@ export const updateMethodOperationParameter = defineServiceFn({
 });
 
 /**
- * Create a method operation tool
+ * Add a tool to a method operation.
  *
  * @remarks
- * Upsert method operation tool
+ * Refused when the method's revision is released and release control
+ * enforces it, or a change notice holds it; with release control on warn the
+ * call goes ahead and `notice` says why it would have been held. Answers the
+ * new tool line's `id`.
  *
  * @mcp
  */
@@ -5344,18 +6019,21 @@ export const createMethodOperationTool = defineServiceFn({
     quantity: z.number().min(0.000001),
     id: z
       .string()
-      .describe("Send to update that record; omit to create a new one.")
+      .describe("Leave out. The new tool line gets its own id.")
       .optional(),
     updatedAt: z.string().optional()
   }),
-  permission: { create: "parts" },
+  permission: service.itemRule("Create", {
+    id: "operationId",
+    from: "methodOperation"
+  }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLocks(
       ctx.asCaller.supabase,
       ctx.company.id,
       [{ kind: "operation", id: input.operationId }]
     );
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     return service.withLockNotice(
       lock,
       unwrap(
@@ -5370,10 +6048,13 @@ export const createMethodOperationTool = defineServiceFn({
 });
 
 /**
- * Update a method operation tool
+ * Change a tool of a method operation.
  *
  * @remarks
- * Upsert method operation tool
+ * Changes the tool line with `id`. Refused when the method's revision is
+ * released and release control enforces it, or a change notice holds it;
+ * with release control on warn the call goes ahead and `notice` says why it
+ * would have been held.
  *
  * @mcp
  */
@@ -5383,14 +6064,14 @@ export const updateMethodOperationTool = defineServiceFn({
       operationId: z.string().min(1),
       toolId: z.string().min(1),
       quantity: z.number().min(0.000001),
-      id: z
-        .string()
-        .describe("Send to update that record; omit to create a new one.")
-        .optional(),
+      id: z.string().describe("The tool line to change.").optional(),
       updatedAt: z.string().optional()
     })
     .required({ id: true }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", {
+    id: "id",
+    from: "methodOperationTool"
+  }),
   async run(ctx, input) {
     const lock = await service.checkRevisionLocks(
       ctx.asCaller.supabase,
@@ -5400,7 +6081,7 @@ export const updateMethodOperationTool = defineServiceFn({
         { kind: "operation", id: input.operationId }
       ]
     );
-    if (!lock.ok) return ctx.error("rule", lock.message);
+    if (!lock.ok) return new RuleRefusal({ message: lock.message });
     return service.withLockNotice(
       lock,
       unwrap(
@@ -5415,7 +6096,18 @@ export const updateMethodOperationTool = defineServiceFn({
 });
 
 /**
- * Set method material step link
+ * Link a bill of materials line to a method operation step, or unlink it.
+ *
+ * @remarks
+ * With `linked` true, links the line to the step, with the optional
+ * `quantity` the step uses; linking again updates the quantity when one is
+ * sent. With false, removes the link. A `quantity` must be above zero and
+ * not above the line's quantity. Only a Draft method version can change.
+ *
+ * @param methodMaterialId - The bill of materials line.
+ * @param methodOperationStepId - The step.
+ * @param linked - True to link, false to unlink.
+ * @param quantity - How much of the line the step uses.
  *
  * @mcp destructive
  */
@@ -5426,19 +6118,24 @@ export const setMethodMaterialStepLink = defineServiceFn({
     linked: z.boolean(),
     quantity: z.number().nullable().optional()
   }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", {
+    id: "methodMaterialId",
+    from: "methodMaterial"
+  }),
   async run(ctx, input) {
     const client = ctx.asCaller.supabase;
     const refusal = await service.methodStepRefusal(client, ctx.company.id, {
       stepId: input.methodOperationStepId
     });
-    if (refusal) return ctx.error("rule", refusal);
+    if (refusal) return new RuleRefusal({ message: refusal });
 
     // A step's share never exceeds the bill of materials line: the line is what
     // the method requires. A step that uses none of a part is unlinked instead.
     if (input.linked && input.quantity != null) {
       if (!(input.quantity > 0)) {
-        return ctx.error("validation", "A step's quantity must be above zero");
+        return new ValidationRefusal({
+          message: "A step's quantity must be above zero"
+        });
       }
       const material = await client
         .from("methodMaterial")
@@ -5447,23 +6144,21 @@ export const setMethodMaterialStepLink = defineServiceFn({
         .eq("companyId", ctx.company.id)
         .maybeSingle();
       if (material.error) {
-        return ctx.error(
-          "internal",
-          "Failed to load method material",
-          material.error
-        );
+        return new InternalFailure({
+          message: "Failed to load method material",
+          cause: material.error
+        });
       }
       if (!material.data) {
-        return ctx.error("notFound", "Method material not found");
+        return new NotFoundRefusal({ message: "Method material not found" });
       }
       if (
         material.data.quantity !== null &&
         input.quantity > material.data.quantity
       ) {
-        return ctx.error(
-          "validation",
-          "A step cannot use more than the bill of materials line"
-        );
+        return new ValidationRefusal({
+          message: "A step cannot use more than the bill of materials line"
+        });
       }
     }
 
@@ -5480,7 +6175,18 @@ export const setMethodMaterialStepLink = defineServiceFn({
 });
 
 /**
- * Set method operation tool step link
+ * Link a tool of a method operation to one of its steps, or unlink it.
+ *
+ * @remarks
+ * With `linked` true, links the tool to the step; when the operation does
+ * not list the tool yet, it is added with quantity 1. With false, removes
+ * the link. The step must belong to the operation. Only a Draft method
+ * version can change.
+ *
+ * @param operationId - The method operation.
+ * @param toolId - The tool item.
+ * @param methodOperationStepId - The step.
+ * @param linked - True to link, false to unlink.
  *
  * @mcp destructive
  */
@@ -5491,7 +6197,10 @@ export const setMethodOperationToolStepLink = defineServiceFn({
     methodOperationStepId: z.string(),
     linked: z.boolean()
   }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", {
+    id: "operationId",
+    from: "methodOperation"
+  }),
   async run(ctx, input) {
     const client = ctx.asCaller.supabase;
     const step = await client
@@ -5501,15 +6210,20 @@ export const setMethodOperationToolStepLink = defineServiceFn({
       .eq("companyId", ctx.company.id)
       .maybeSingle();
     if (step.error) {
-      return ctx.error("internal", "Failed to load the step", step.error);
+      return new InternalFailure({
+        message: "Failed to load the step",
+        cause: step.error
+      });
     }
     if (step.data?.operationId !== input.operationId) {
-      return ctx.error("notFound", "The step is not on this operation");
+      return new NotFoundRefusal({
+        message: "The step is not on this operation"
+      });
     }
     const refusal = await service.methodStepRefusal(client, ctx.company.id, {
       operationId: input.operationId
     });
-    if (refusal) return ctx.error("rule", refusal);
+    if (refusal) return new RuleRefusal({ message: refusal });
 
     return unwrap(
       ctx,
@@ -5526,25 +6240,32 @@ export const setMethodOperationToolStepLink = defineServiceFn({
 });
 
 /**
- * Create a material
+ * Create a material, with one revision per size.
  *
  * @remarks
- * Creates a material or updates one by item id or readable id; an update keeps any optional field it leaves out, and `sizes` adds a revision per new size
+ * Creates a material as the New Material form does, with one revision per
+ * distinct size in `sizes`: a repeated or empty size is ignored, and no size
+ * makes the initial revision. When the company generates material IDs
+ * (Settings → Items), the ID and name are derived from the substance, shape,
+ * grade, type, dimension and finish, as in the form: leave out `id` and
+ * `name`, or send exactly the derived values; anything else is refused and
+ * names them. When IDs are typed, `id` and `name` are required. An ID another
+ * material has is refused, and so is an item group (`postingGroupId`) of
+ * another company. The revisions, their item cost, the material row, the pick
+ * method and the shelf life are written together: a refused setup creates
+ * nothing and leaves the ID free. Returns the new item's id (the one the
+ * material page opens).
+ *
+ * @param id - The new material's ID. Required when material IDs are typed; with generated IDs leave it out.
+ * @param name - The material's short description. Required when material IDs are typed; with generated IDs leave it out. Printed on returns to suppliers and copied onto new purchase order, RFQ and supplier quote lines, which suppliers see: keep internal notes out.
  *
  * @mcp
  */
 export const createMaterial = defineServiceFn({
   input: z.looseObject({
-    id: z
-      .string()
-      .min(1)
-      .max(255)
-      .describe(
-        "Updates the existing record with this key; creates one when there is none."
-      ),
-    readableId: z.string().optional(),
-    name: z.string().min(1).max(255),
-    description: z.string().optional(),
+    id: z.string().min(1).max(255).optional(),
+    name: z.string().min(1).max(255).optional().describe(itemNameNote),
+    description: z.string().optional().describe(itemDescriptionNote),
     mpn: z.string().optional(),
     replenishmentSystem: z.enum(["Buy", "Make", "Buy and Make"]),
     defaultMethodType: z.enum([
@@ -5573,37 +6294,65 @@ export const createMaterial = defineServiceFn({
     sizes: z.array(z.string()).optional(),
     customFields: z.unknown().optional()
   }),
-  permission: { create: "parts" },
+  permission: { "parts.materials": "Create" },
   async run(ctx, input) {
-    return await service.upsertMaterial(
-      ctx.asCaller.supabase,
-      ctx.asSystem.pg,
-      payload(ctx, input).forCreate() as never
+    const client = ctx.asCaller.supabase;
+    const plan = unwrap(
+      ctx,
+      await service.planNewMaterial(client, {
+        ...input,
+        companyId: ctx.company.id
+      })
     );
+    if (isServiceError(plan)) return plan;
+    const identity = newMaterialIdentity(plan.generated, input);
+    if ("refusal" in identity) {
+      return refusal(identity.refusal, { message: identity.message });
+    }
+
+    const created = unwrap(
+      ctx,
+      await service.insertMaterial(
+        client,
+        ctx.asSystem.pg,
+        payload(ctx, input).forCreate() as never,
+        { ...identity, properties: plan.properties }
+      )
+    );
+    if (isServiceError(created)) return created;
+    if (!created?.id)
+      return new InternalFailure({ message: "Failed to insert material" });
+    return { id: created.id };
   }
 });
 
 /**
- * Update a material
+ * Change a material's details, by item id or readable id.
  *
  * @remarks
- * Creates a material or updates one by item id or readable id; an update keeps any optional field it leaves out, and `sizes` adds a revision per new size
+ * Updates a material by item id or readable id; an update keeps any optional field it leaves out, and `sizes` adds a revision per new size.
+ * When the company generates material IDs (Settings → Items), a call that
+ * changes a property derives the ID and name and writes them to every
+ * revision: leave out `readableId` and `name`, or send exactly the derived
+ * values. A call that changes no property writes a sent `name` to the item,
+ * as the properties panel's name field does, and refuses a `readableId`
+ * other than the material's (the panel has no ID field).
+ * An update never changes whether the material is active: `setItemActive`
+ * does.
+ *
+ * @param id - The item id, or the readable id of a material with one revision.
+ * @param readableId - A new readable id, when material IDs are typed.
  *
  * @mcp
  */
 export const updateMaterial = defineServiceFn({
   input: z
     .looseObject({
-      id: z
-        .string()
-        .min(1)
-        .max(255)
-        .describe(
-          "Updates the existing record with this key; creates one when there is none."
-        ),
-      readableId: z.string().optional(),
-      name: z.string().min(1).max(255),
-      description: z.string().optional(),
+      id: z.string().min(1).max(255),
+      // An empty one would read as left out and save nothing.
+      readableId: z.string().min(1).optional(),
+      name: z.string().min(1).max(255).optional().describe(itemNameNote),
+      description: z.string().optional().describe(itemDescriptionNote),
       mpn: z.string().optional(),
       replenishmentSystem: z.enum(["Buy", "Make", "Buy and Make"]),
       defaultMethodType: z.enum([
@@ -5638,12 +6387,15 @@ export const updateMaterial = defineServiceFn({
       customFields: z.unknown().optional()
     })
     .required({ id: true }),
-  permission: { update: "parts" },
+  permission: { "parts.materials": "Edit" },
   async run(ctx, input) {
-    return await service.upsertMaterial(
-      ctx.asCaller.supabase,
-      ctx.asSystem.pg,
-      payload(ctx, input).forUpdate() as never
+    return unwrap(
+      ctx,
+      await service.updateMaterial(
+        ctx.asCaller.supabase,
+        ctx.asSystem.pg,
+        payload(ctx, input).forUpdate() as never
+      )
     );
   }
 });
@@ -5660,7 +6412,7 @@ export const upsertMaterialDimension = defineServiceFn({
     isMetric: z.boolean().optional(),
     id: z.string().optional()
   }),
-  permission: { create: "parts", update: "parts" },
+  permission: { "parts.dimensions": "Edit" },
   // The row is built from the known fields: the table has no audit columns,
   // so a stray createdBy or updatedBy would fail the write.
   async run(ctx, { name, materialFormId, isMetric, id }) {
@@ -5688,7 +6440,7 @@ export const upsertMaterialFinish = defineServiceFn({
     name: z.string().min(1).max(255),
     id: z.string().optional()
   }),
-  permission: { create: "parts", update: "parts" },
+  permission: { "parts.finishes": "Edit" },
   // The row is built from the known fields: the table has no audit columns,
   // so a stray createdBy or updatedBy would fail the write.
   async run(ctx, { materialSubstanceId, name, id }) {
@@ -5704,10 +6456,10 @@ export const upsertMaterialFinish = defineServiceFn({
 });
 
 /**
- * Create a material form
+ * Create a material form (shape).
  *
  * @remarks
- * Upsert material form
+ * Answers the new form.
  *
  * @mcp
  */
@@ -5718,10 +6470,10 @@ export const createMaterialForm = defineServiceFn({
     customFields: z.unknown().optional(),
     id: z
       .string()
-      .describe("Send to update that record; omit to create a new one.")
+      .describe("Leave out. The new form gets its own id.")
       .optional()
   }),
-  permission: { create: "parts" },
+  permission: { "parts.shapes": "Create" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -5734,10 +6486,10 @@ export const createMaterialForm = defineServiceFn({
 });
 
 /**
- * Update a material form
+ * Change a material form's name or code.
  *
  * @remarks
- * Upsert material form
+ * Changes the form with `id`.
  *
  * @mcp
  */
@@ -5747,13 +6499,10 @@ export const updateMaterialForm = defineServiceFn({
       name: z.string().min(1).max(255),
       code: z.string().min(1).max(10),
       customFields: z.unknown().optional(),
-      id: z
-        .string()
-        .describe("Send to update that record; omit to create a new one.")
-        .optional()
+      id: z.string().describe("The material form to change.").optional()
     })
     .required({ id: true }),
-  permission: { update: "parts" },
+  permission: { "parts.shapes": "Edit" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -5776,7 +6525,7 @@ export const upsertMaterialGrade = defineServiceFn({
     name: z.string().min(1).max(255),
     id: z.string().optional()
   }),
-  permission: { create: "parts", update: "parts" },
+  permission: { "parts.grades": "Edit" },
   // The row is built from the known fields: the table has no audit columns,
   // so a stray createdBy or updatedBy would fail the write.
   async run(ctx, { materialSubstanceId, name, id }) {
@@ -5792,13 +6541,17 @@ export const upsertMaterialGrade = defineServiceFn({
 });
 
 /**
- * Delete material type
+ * Delete a material type.
+ *
+ * @remarks
+ * Removes the type with `id`. Fails when no such type can be deleted by the
+ * caller, or the database refuses it.
  *
  * @mcp destructive
  */
 export const deleteMaterialType = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: { "parts.types": "Full" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -5808,7 +6561,10 @@ export const deleteMaterialType = defineServiceFn({
 });
 
 /**
- * Get material types
+ * List material types, each with its substance and form names.
+ *
+ * @remarks
+ * Includes the built-in types.
  *
  * @mcp read
  */
@@ -5822,7 +6578,7 @@ export const getMaterialTypes = defineServiceFn({
     offset: z.number().int().default(0),
     search: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.types": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -5836,13 +6592,13 @@ export const getMaterialTypes = defineServiceFn({
 });
 
 /**
- * Get material type
+ * Get a material type by id.
  *
  * @mcp read
  */
 export const getMaterialType = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.types": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -5852,7 +6608,10 @@ export const getMaterialType = defineServiceFn({
 });
 
 /**
- * Get material type list
+ * List the material types of a substance and form pair.
+ *
+ * @remarks
+ * Includes the built-in types.
  *
  * @mcp read
  */
@@ -5861,7 +6620,7 @@ export const getMaterialTypeList = defineServiceFn({
     materialSubstanceId: z.string(),
     materialFormId: z.string()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.types": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -5888,7 +6647,7 @@ export const upsertMaterialType = defineServiceFn({
     code: z.string().min(1).max(10),
     id: z.string().optional()
   }),
-  permission: { create: "parts", update: "parts" },
+  permission: { "parts.types": "Edit" },
   // The row is built from the known fields: the table has no audit columns,
   // so a stray createdBy or updatedBy would fail the write.
   async run(ctx, { materialSubstanceId, materialFormId, name, code, id }) {
@@ -5910,10 +6669,10 @@ export const upsertMaterialType = defineServiceFn({
 });
 
 /**
- * Create a material substance
+ * Create a material substance.
  *
  * @remarks
- * Upsert material substance
+ * Answers the new substance.
  *
  * @mcp
  */
@@ -5924,10 +6683,10 @@ export const createMaterialSubstance = defineServiceFn({
     customFields: z.unknown().optional(),
     id: z
       .string()
-      .describe("Send to update that record; omit to create a new one.")
+      .describe("Leave out. The new substance gets its own id.")
       .optional()
   }),
-  permission: { create: "parts" },
+  permission: { "parts.substances": "Create" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -5940,10 +6699,10 @@ export const createMaterialSubstance = defineServiceFn({
 });
 
 /**
- * Update a material substance
+ * Change a material substance's name or code.
  *
  * @remarks
- * Upsert material substance
+ * Changes the substance with `id`.
  *
  * @mcp
  */
@@ -5953,13 +6712,10 @@ export const updateMaterialSubstance = defineServiceFn({
       name: z.string().min(1).max(255),
       code: z.string().min(1).max(10),
       customFields: z.unknown().optional(),
-      id: z
-        .string()
-        .describe("Send to update that record; omit to create a new one.")
-        .optional()
+      id: z.string().describe("The material substance to change.").optional()
     })
     .required({ id: true }),
-  permission: { update: "parts" },
+  permission: { "parts.substances": "Edit" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -5972,10 +6728,14 @@ export const updateMaterialSubstance = defineServiceFn({
 });
 
 /**
- * Create a service
+ * Create a service.
  *
  * @remarks
- * Creates a service (item row and service row) or updates one
+ * Inserts the service's item, always counted in Each, and its service row,
+ * with the item posting group and unit cost. The service's readable id is
+ * its `name`: refused when a service with that name already exists.
+ * `unitOfMeasureCode` is ignored. Answers the new service. Use updateService
+ * to change one.
  *
  * @mcp
  */
@@ -5984,13 +6744,11 @@ export const createService = defineServiceFn({
     id: z
       .string()
       .max(255)
-      .describe(
-        "Updates the existing record with this key; creates one when there is none."
-      )
+      .describe("Leave out. A service's id is its name.")
       .optional(),
     readableId: z.string().optional(),
-    name: z.string().min(1).max(100),
-    description: z.string().optional(),
+    name: z.string().min(1).max(100).describe(itemNameNote),
+    description: z.string().optional().describe(itemDescriptionNote),
     mpn: z.string().optional(),
     replenishmentSystem: z.enum(["Buy", "Make"]),
     defaultMethodType: z.enum([
@@ -6013,7 +6771,7 @@ export const createService = defineServiceFn({
     revision: z.string().optional(),
     customFields: z.unknown().optional()
   }),
-  permission: { create: "parts" },
+  permission: { "parts.services": "Create" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6027,10 +6785,14 @@ export const createService = defineServiceFn({
 });
 
 /**
- * Update a service
+ * Change a service's description, replenishment settings or name.
  *
  * @remarks
- * Creates a service (item row and service row) or updates one
+ * Changes the service with `id`. Saves only the description, replenishment
+ * system, default method type, custom fields and `name`: the name is also
+ * the readable id, so every revision's readable id follows it.
+ * `unitOfMeasureCode` is ignored: a service is always counted in Each. It
+ * never changes whether the service is active: `setItemActive` does.
  *
  * @mcp
  */
@@ -6041,12 +6803,12 @@ export const updateService = defineServiceFn({
         .string()
         .max(255)
         .describe(
-          "Updates the existing record with this key; creates one when there is none."
+          "The service to change: its item id or its readable id (its name)."
         )
         .optional(),
       readableId: z.string().optional(),
-      name: z.string().min(1).max(100),
-      description: z.string().optional(),
+      name: z.string().min(1).max(100).describe(itemNameNote),
+      description: z.string().optional().describe(itemDescriptionNote),
       mpn: z.string().optional(),
       replenishmentSystem: z.enum(["Buy", "Make"]),
       defaultMethodType: z.enum([
@@ -6070,7 +6832,7 @@ export const updateService = defineServiceFn({
       customFields: z.unknown().optional()
     })
     .required({ id: true }),
-  permission: { update: "parts" },
+  permission: { "parts.services": "Edit" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6084,10 +6846,10 @@ export const updateService = defineServiceFn({
 });
 
 /**
- * Create a unit of measure
+ * Create a unit of measure.
  *
  * @remarks
- * Upsert unit of measure
+ * Answers the new unit's `id`.
  *
  * @mcp
  */
@@ -6095,29 +6857,72 @@ export const createUnitOfMeasure = defineServiceFn({
   input: z.looseObject({
     code: z.string().min(1).max(10),
     name: z.string().min(1).max(50),
-    customFields: z.unknown().optional(),
-    id: z
-      .string()
-      .describe("Send to update that record; omit to create a new one.")
-      .optional()
-  }),
-  permission: { create: "parts" },
-  async run(ctx, input) {
-    return unwrap(
-      ctx,
-      await service.upsertUnitOfMeasure(
-        ctx.asCaller.supabase,
-        payload(ctx, input).forCreate() as never
+    active: z
+      .boolean()
+      .describe(
+        "Inactive units stay out of the unit pickers. Defaults to true."
       )
+      .optional(),
+    customFields: z.unknown().optional()
+  }),
+  permission: { "parts.units": "Create" },
+  async run(ctx, input) {
+    // A create only creates: an `id` would make the upsert below change
+    // an existing record instead.
+    const { id: _id, ...fields } = input;
+    return service.upsertUnitOfMeasure(
+      ctx.db,
+      payload(ctx, fields).forCreate() as never
     );
   }
 });
 
 /**
- * Update a unit of measure
+ * Turn units of measure on or off
  *
  * @remarks
- * Upsert unit of measure
+ * Every company holds Carbon's standard units of measure; the units of the
+ * other measurement system start inactive. An inactive unit stays out of the
+ * unit pickers, and records that use it keep it. Each (EA) is always active and
+ * is left unchanged.
+ *
+ * @param ids - Ids of the units to change.
+ * @param active - true to turn the units on, false to turn them off.
+ * @returns `updated`, the ids of the units changed.
+ *
+ * @mcp
+ */
+export const updateUnitsOfMeasureActive = defineServiceFn({
+  input: z.object({
+    ids: z.array(z.string().min(1)).min(1),
+    active: z.boolean()
+  }),
+  permission: { "parts.units": "Edit" },
+  async run(ctx, input) {
+    const result = await service.updateUnitsOfMeasureActive(
+      ctx.asCaller.supabase,
+      {
+        companyId: ctx.company.id,
+        ids: input.ids,
+        active: input.active,
+        updatedBy: ctx.auditUserId
+      }
+    );
+    if (result.error) {
+      return new InternalFailure({
+        message: "Failed to update units of measure",
+        cause: result.error
+      });
+    }
+    return { updated: (result.data ?? []).map((unit) => unit.id) };
+  }
+});
+
+/**
+ * Change a unit of measure's code, name or active flag.
+ *
+ * @remarks
+ * Changes the unit with `id`.
  *
  * @mcp
  */
@@ -6126,45 +6931,42 @@ export const updateUnitOfMeasure = defineServiceFn({
     .looseObject({
       code: z.string().min(1).max(10),
       name: z.string().min(1).max(50),
+      active: z
+        .boolean()
+        .describe("Inactive units stay out of the unit pickers.")
+        .optional(),
       customFields: z.unknown().optional(),
-      id: z
-        .string()
-        .describe("Send to update that record; omit to create a new one.")
-        .optional()
+      id: z.string().describe("The unit of measure to change.").optional()
     })
     .required({ id: true }),
-  permission: { update: "parts" },
+  permission: { "parts.units": "Edit" },
   async run(ctx, input) {
-    return unwrap(
-      ctx,
-      await service.upsertUnitOfMeasure(
-        ctx.asCaller.supabase,
-        payload(ctx, input).forUpdate() as never
-      )
+    return service.upsertUnitOfMeasure(
+      ctx.db,
+      payload(ctx, input).forUpdate() as never
     );
   }
 });
 
 /**
- * Create a tool
+ * Create a tool, with its cost, storage unit and shelf life.
  *
  * @remarks
- * Creates a tool (item row and tool row) or updates one; on update `id` is the item id (uuid) or the tool's readable id and the write is a full replace, so omitt…
+ * Writes the item and its tool row, its item group and unit cost, default
+ * storage unit and shelf life together (`insertTypedItem`): a refused step
+ * creates nothing and leaves the number free. A number another item has is a
+ * conflict. Returns the new item's id.
+ *
+ * @param id - The new tool's number (its readable id).
  *
  * @mcp
  */
 export const createTool = defineServiceFn({
   input: z.looseObject({
-    id: z
-      .string()
-      .min(1)
-      .max(255)
-      .describe(
-        "Updates the existing record with this key; creates one when there is none."
-      ),
+    id: z.string().min(1).max(255),
     readableId: z.string().optional(),
-    name: z.string().min(1).max(255),
-    description: z.string().optional(),
+    name: z.string().min(1).max(255).describe(itemNameNote),
+    description: z.string().optional().describe(itemDescriptionNote),
     mpn: z.string().optional(),
     replenishmentSystem: z.enum(["Buy", "Make", "Buy and Make"]),
     defaultMethodType: z.enum([
@@ -6189,23 +6991,37 @@ export const createTool = defineServiceFn({
     lotSize: z.number().min(0).optional(),
     customFields: z.unknown().optional()
   }),
-  permission: { create: "parts" },
+  permission: { "parts.tools": "Create" },
   async run(ctx, input) {
-    return await service.upsertTool(
-      ctx.asCaller.supabase,
-      payload(ctx, input).forCreate() as never
+    const created = unwrap(
+      ctx,
+      await service.insertTypedItem(
+        ctx.asCaller.supabase,
+        ctx.asSystem.pg,
+        "Tool",
+        payload(ctx, input).forCreate() as never
+      )
     );
+    if (isServiceError(created)) return created;
+    return { id: created.id };
   }
 });
 
 /**
- * Batch pre-fetch supplier pricing for multiple items, for costing
+ * Get supplier price breaks for several items, in the base currency per inventory unit.
+ *
+ * @remarks
+ * Pools the price breaks of every supplier of each item, converted at
+ * today's exchange rates, keyed by item id. Used to cost a bill of
+ * materials.
+ *
+ * @param itemIds - The items to price.
  *
  * @mcp read
  */
 export const getSupplierPriceBreaksForItems = defineServiceFn({
   input: z.looseObject({ itemIds: z.array(z.string()) }),
-  permission: { view: "parts" },
+  permission: anyOfRule("item", "View"),
   async run(ctx, input) {
     return await utils.getSupplierPriceBreaksForItems(
       ctx.asCaller.supabase,
@@ -6215,13 +7031,13 @@ export const getSupplierPriceBreaksForItems = defineServiceFn({
 });
 
 /**
- * Get change notice
+ * Get a change notice by id.
  *
  * @mcp read
  */
 export const getChangeNotice = defineServiceFn({
   input: z.looseObject({ changeNoticeId: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.changeNotices": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6235,7 +7051,10 @@ export const getChangeNotice = defineServiceFn({
 });
 
 /**
- * Get change notices
+ * List the company's change notices.
+ *
+ * @remarks
+ * `search` matches the number and name.
  *
  * @mcp read
  */
@@ -6249,7 +7068,7 @@ export const getChangeNotices = defineServiceFn({
     offset: z.number().int().default(0),
     search: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.changeNotices": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -6263,7 +7082,12 @@ export const getChangeNotices = defineServiceFn({
 });
 
 /**
- * Update change notice
+ * Change a change notice's fields.
+ *
+ * @remarks
+ * Changes the notice with `id`. Refused (`rule`) when the notice cannot be
+ * edited at its stage. The reason for change and description are engineering
+ * fields; the rest are workflow fields.
  *
  * @mcp
  */
@@ -6283,7 +7107,7 @@ export const updateChangeNotice = defineServiceFn({
     assignee: z.string().nullable().optional(),
     customFields: z.unknown().optional()
   }),
-  permission: { update: "parts" },
+  permission: { "parts.changeNotices": "Edit" },
   async run(ctx, input) {
     const locked = await service.requireChangeNoticeEditable(
       ctx.asCaller.supabase,
@@ -6296,7 +7120,7 @@ export const updateChangeNotice = defineServiceFn({
             : "workflow"
       }
     );
-    if (locked) return ctx.error("rule", locked.error.message);
+    if (locked) return new RuleRefusal({ message: locked.error.message });
     return unwrap(
       ctx,
       await service.updateChangeNotice(
@@ -6308,13 +7132,22 @@ export const updateChangeNotice = defineServiceFn({
 });
 
 /**
- * Delete change notice
+ * Delete a change notice and discard the drafts it made.
+ *
+ * @remarks
+ * Discards each affected item's draft make method, or the inactive item a
+ * Revision or New Part drafted, then removes the notice and its affected
+ * items. A draft that cannot be discarded keeps the notice. Cancels the
+ * notice's pending approval requests.
+ *
+ * @param changeNoticeId - The change notice's id (`co_…`), not its readable
+ *   number.
  *
  * @mcp destructive
  */
 export const deleteChangeNotice = defineServiceFn({
   input: z.looseObject({ changeNoticeId: z.string() }),
-  permission: { delete: "parts" },
+  permission: { "parts.changeNotices": "Full" },
   async run(ctx, input) {
     const deleted = unwrap(
       ctx,
@@ -6325,7 +7158,7 @@ export const deleteChangeNotice = defineServiceFn({
         ctx.company.id
       )
     );
-    if (deleted instanceof CarbonError) return deleted;
+    if (isServiceError(deleted)) return deleted;
 
     // approvalRequest.documentId has no foreign key, so a pending request
     // would outlive the notice in the approvers' lists.
@@ -6347,7 +7180,10 @@ export const deleteChangeNotice = defineServiceFn({
 });
 
 /**
- * Get change notice types
+ * List the company's change notice types.
+ *
+ * @remarks
+ * `search` matches the name.
  *
  * @mcp read
  */
@@ -6361,7 +7197,7 @@ export const getChangeNoticeTypes = defineServiceFn({
     offset: z.number().int().default(0),
     search: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.changeNoticeTypes": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -6375,13 +7211,13 @@ export const getChangeNoticeTypes = defineServiceFn({
 });
 
 /**
- * Get change notice types list
+ * List every change notice type, for a picker.
  *
  * @mcp read
  */
 export const getChangeNoticeTypesList = defineServiceFn({
   input: z.record(z.string(), z.unknown()),
-  permission: { view: "parts" },
+  permission: { "parts.changeNotices": "View" },
   async run(ctx) {
     return unwrap(
       ctx,
@@ -6394,13 +7230,13 @@ export const getChangeNoticeTypesList = defineServiceFn({
 });
 
 /**
- * Get change notice type
+ * Get a change notice type by id.
  *
  * @mcp read
  */
 export const getChangeNoticeType = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.changeNoticeTypes": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6414,10 +7250,10 @@ export const getChangeNoticeType = defineServiceFn({
 });
 
 /**
- * Create a change notice type
+ * Create a change notice type.
  *
  * @remarks
- * Upsert change notice type
+ * Answers the new type's `id`.
  *
  * @mcp
  */
@@ -6426,7 +7262,7 @@ export const createChangeNoticeType = defineServiceFn({
     name: z.string(),
     customFields: z.unknown().optional()
   }),
-  permission: { create: "parts" },
+  permission: { "parts.changeNoticeTypes": "Create" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6439,10 +7275,10 @@ export const createChangeNoticeType = defineServiceFn({
 });
 
 /**
- * Update a change notice type
+ * Change a change notice type's name.
  *
  * @remarks
- * Upsert change notice type
+ * Changes the type with `id`.
  *
  * @mcp
  */
@@ -6452,7 +7288,7 @@ export const updateChangeNoticeType = defineServiceFn({
     name: z.string(),
     customFields: z.unknown().optional()
   }),
-  permission: { update: "parts" },
+  permission: { "parts.changeNoticeTypes": "Edit" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6465,13 +7301,17 @@ export const updateChangeNoticeType = defineServiceFn({
 });
 
 /**
- * Delete change notice type
+ * Delete a change notice type.
+ *
+ * @remarks
+ * Removes the type with `id`. Fails when no such type can be deleted by the
+ * caller, or the database refuses it.
  *
  * @mcp destructive
  */
 export const deleteChangeNoticeType = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: { "parts.changeNoticeTypes": "Full" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6485,7 +7325,21 @@ export const deleteChangeNoticeType = defineServiceFn({
 });
 
 /**
- * Add change notice affected item
+ * Add an item to a change notice, and draft its change.
+ *
+ * @remarks
+ * Adds the item as an affected item, last in the notice's order, with the
+ * change type, then creates the draft the type needs: a Draft make method
+ * for a Version, or a new inactive item for a Revision, Replacement Part or
+ * New Part. For a bought item, a Version change is made a Revision. With
+ * `newPart`, mints a new inactive Part or Tool as a New Part. When the draft
+ * cannot be made, the affected item is removed again. Needs the notice's
+ * engineering scope to be editable.
+ *
+ * @param changeNoticeId - The change notice's id (`co_…`).
+ * @param itemId - The item that changes. Leave out for a New Part.
+ * @param revision - The label of the new revision, for a Revision.
+ * @param newPart - A new Part or Tool to mint, for a New Part.
  *
  * @mcp destructive
  */
@@ -6507,7 +7361,7 @@ export const addChangeNoticeAffectedItem = defineServiceFn({
       })
       .optional()
   }),
-  permission: { create: "parts" },
+  permission: { "parts.changeNotices": "Create" },
   async run(ctx, input) {
     const locked = await service.requireChangeNoticeEditable(
       ctx.asCaller.supabase,
@@ -6517,7 +7371,7 @@ export const addChangeNoticeAffectedItem = defineServiceFn({
         scope: "engineering"
       }
     );
-    if (locked) return ctx.error("rule", locked.error.message);
+    if (locked) return new RuleRefusal({ message: locked.error.message });
     return unwrap(
       ctx,
       await service.addChangeNoticeAffectedItem(
@@ -6530,7 +7384,15 @@ export const addChangeNoticeAffectedItem = defineServiceFn({
 });
 
 /**
- * Update change notice affected item change type
+ * Change an affected item's change type, and rebuild its draft.
+ *
+ * @remarks
+ * Discards the current draft and drafts again for the new type, so edits
+ * made to the draft are lost. A New Part cannot be switched, and no item can
+ * be switched to New Part. Refused when the notice was updated by someone
+ * else.
+ *
+ * @param id - The affected item's id.
  *
  * @mcp
  */
@@ -6539,7 +7401,7 @@ export const updateChangeNoticeAffectedItemChangeType = defineServiceFn({
     id: z.string(),
     changeType: z.enum(["Version", "Revision", "Replacement Part", "New Part"])
   }),
-  permission: { update: "parts" },
+  permission: { "parts.changeNotices": "Edit" },
   async run(ctx, input) {
     const locked = await service.requireChangeNoticeChildEditable(
       ctx.asCaller.supabase,
@@ -6550,20 +7412,28 @@ export const updateChangeNoticeAffectedItemChangeType = defineServiceFn({
         scope: "engineering"
       }
     );
-    if (locked) return ctx.error("rule", locked.error.message);
-    return unwrap(
-      ctx,
-      await service.updateChangeNoticeAffectedItemChangeType(
-        ctx.asCaller.supabase,
-        ctx.asSystem.pg,
-        payload(ctx, input).withUser().forUpdate() as never
-      )
+    if (locked) return new RuleRefusal({ message: locked.error.message });
+    const switched = await service.updateChangeNoticeAffectedItemChangeType(
+      ctx.asCaller.supabase,
+      ctx.asSystem.pg,
+      payload(ctx, input).withUser().forUpdate() as never
     );
+    if (switched.error?.message === service.changeNoticeUpdatedElsewhere) {
+      return new ConflictRefusal({ message: switched.error.message });
+    }
+    return unwrap(ctx, switched);
   }
 });
 
 /**
- * Update change notice affected item cutover
+ * Set how an affected item is phased out and replaced.
+ *
+ * @remarks
+ * Writes the supersession mode and the discontinuation and successor
+ * effectivity dates of the affected item with `id`. Needs the notice's
+ * engineering scope to be editable.
+ *
+ * @param id - The affected item's id.
  *
  * @mcp
  */
@@ -6579,7 +7449,7 @@ export const updateChangeNoticeAffectedItemCutover = defineServiceFn({
     discontinuationDate: z.string().optional(),
     successorEffectivityDate: z.string().optional()
   }),
-  permission: { update: "parts" },
+  permission: { "parts.changeNotices": "Edit" },
   async run(ctx, input) {
     const locked = await service.requireChangeNoticeChildEditable(
       ctx.asCaller.supabase,
@@ -6590,7 +7460,7 @@ export const updateChangeNoticeAffectedItemCutover = defineServiceFn({
         scope: "engineering"
       }
     );
-    if (locked) return ctx.error("rule", locked.error.message);
+    if (locked) return new RuleRefusal({ message: locked.error.message });
     return unwrap(
       ctx,
       await service.updateChangeNoticeAffectedItemCutover(
@@ -6602,13 +7472,20 @@ export const updateChangeNoticeAffectedItemCutover = defineServiceFn({
 });
 
 /**
- * Get change notice affected items
+ * List the items a change notice changes, with each change type, draft and cutover.
+ *
+ * @remarks
+ * Every affected item of the change notice, in the notice's order, as its
+ * page lists them: the change type, the draft method and new item it made,
+ * the cutover, and `item` (the affected item's part number, name and type).
+ *
+ * @param changeNoticeId - The change notice's id (`co_…`), not its readable number.
  *
  * @mcp read
  */
 export const getChangeNoticeAffectedItems = defineServiceFn({
   input: z.looseObject({ changeNoticeId: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.changeNotices": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6622,13 +7499,20 @@ export const getChangeNoticeAffectedItems = defineServiceFn({
 });
 
 /**
- * Remove change notice affected item
+ * Remove an affected item from a change notice, and discard its draft.
+ *
+ * @remarks
+ * Discards the draft make method, or the inactive item a Revision or New
+ * Part made, then removes the affected item. A draft that cannot be
+ * discarded keeps it. Needs the notice's engineering scope to be editable.
+ *
+ * @param id - The affected item's id.
  *
  * @mcp destructive
  */
 export const removeChangeNoticeAffectedItem = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: { "parts.changeNotices": "Full" },
   async run(ctx, input) {
     const locked = await service.requireChangeNoticeChildEditable(
       ctx.asCaller.supabase,
@@ -6639,7 +7523,7 @@ export const removeChangeNoticeAffectedItem = defineServiceFn({
         scope: "engineering"
       }
     );
-    if (locked) return ctx.error("rule", locked.error.message);
+    if (locked) return new RuleRefusal({ message: locked.error.message });
     return unwrap(
       ctx,
       await service.removeChangeNoticeAffectedItem(
@@ -6653,13 +7537,13 @@ export const removeChangeNoticeAffectedItem = defineServiceFn({
 });
 
 /**
- * Get change notices for non conformance
+ * List the change notices raised from a non-conformance.
  *
  * @mcp read
  */
 export const getChangeNoticesForNonConformance = defineServiceFn({
   input: z.looseObject({ nonConformanceId: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.changeNotices": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6673,13 +7557,16 @@ export const getChangeNoticesForNonConformance = defineServiceFn({
 });
 
 /**
- * Get change notice actions
+ * List a change notice's action tasks in order.
+ *
+ * @remarks
+ * Each task carries its linked Linear and Jira issues.
  *
  * @mcp read
  */
 export const getChangeNoticeActions = defineServiceFn({
   input: z.looseObject({ changeNoticeId: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.changeNotices": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6693,7 +7580,13 @@ export const getChangeNoticeActions = defineServiceFn({
 });
 
 /**
- * Update change notice action status
+ * Set the status of a change notice action task.
+ *
+ * @remarks
+ * Completed stamps the completion date in the company's timezone. Only the
+ * transitions the task's status allows are taken.
+ *
+ * @param id - The action task's id.
  *
  * @mcp
  */
@@ -6702,7 +7595,7 @@ export const updateChangeNoticeActionStatus = defineServiceFn({
     id: z.string(),
     status: z.enum(["Pending", "In Progress", "Completed", "Skipped"])
   }),
-  permission: { update: "parts" },
+  permission: { "parts.changeNotices": "Edit" },
   async run(ctx, input) {
     const locked = await service.requireChangeNoticeChildEditable(
       ctx.asCaller.supabase,
@@ -6713,7 +7606,7 @@ export const updateChangeNoticeActionStatus = defineServiceFn({
         scope: "workflow"
       }
     );
-    if (locked) return ctx.error("rule", locked.error.message);
+    if (locked) return new RuleRefusal({ message: locked.error.message });
     return unwrap(
       ctx,
       await service.updateChangeNoticeActionStatus(
@@ -6725,13 +7618,19 @@ export const updateChangeNoticeActionStatus = defineServiceFn({
 });
 
 /**
- * Delete change notice action
+ * Delete a change notice action task.
+ *
+ * @remarks
+ * Removes the task with `id`. Needs the notice's workflow scope to be
+ * editable.
+ *
+ * @param id - The action task's id.
  *
  * @mcp destructive
  */
 export const deleteChangeNoticeAction = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: { "parts.changeNotices": "Full" },
   async run(ctx, input) {
     const locked = await service.requireChangeNoticeChildEditable(
       ctx.asCaller.supabase,
@@ -6742,7 +7641,7 @@ export const deleteChangeNoticeAction = defineServiceFn({
         scope: "workflow"
       }
     );
-    if (locked) return ctx.error("rule", locked.error.message);
+    if (locked) return new RuleRefusal({ message: locked.error.message });
     return unwrap(
       ctx,
       await service.deleteChangeNoticeAction(
@@ -6754,7 +7653,12 @@ export const deleteChangeNoticeAction = defineServiceFn({
 });
 
 /**
- * Update change notice action order
+ * Set the order of a change notice's action tasks.
+ *
+ * @remarks
+ * Needs the notice's workflow scope to be editable.
+ *
+ * @param updates - One entry per task: its `id` and the new `sortOrder`.
  *
  * @mcp
  */
@@ -6763,7 +7667,7 @@ export const updateChangeNoticeActionOrder = defineServiceFn({
     changeNoticeId: z.string(),
     updates: z.array(z.looseObject({ id: z.string(), sortOrder: z.number() }))
   }),
-  permission: { update: "parts" },
+  permission: { "parts.changeNotices": "Edit" },
   async run(ctx, input) {
     const locked = await service.requireChangeNoticeEditable(
       ctx.asCaller.supabase,
@@ -6773,7 +7677,7 @@ export const updateChangeNoticeActionOrder = defineServiceFn({
         scope: "workflow"
       }
     );
-    if (locked) return ctx.error("rule", locked.error.message);
+    if (locked) return new RuleRefusal({ message: locked.error.message });
     return await service.updateChangeNoticeActionOrder(
       ctx.asSystem.pg,
       ctx.company.id,
@@ -6785,7 +7689,7 @@ export const updateChangeNoticeActionOrder = defineServiceFn({
 });
 
 /**
- * Get change notice required actions
+ * List the required actions a change notice can ask for.
  *
  * @mcp read
  */
@@ -6799,7 +7703,7 @@ export const getChangeNoticeRequiredActions = defineServiceFn({
     offset: z.number().int().default(0),
     search: z.string().nullable().optional()
   }),
-  permission: { view: "parts" },
+  permission: { "parts.changeNoticeActions": "View" },
   async run(ctx, input) {
     return paged(
       ctx,
@@ -6813,13 +7717,13 @@ export const getChangeNoticeRequiredActions = defineServiceFn({
 });
 
 /**
- * Get change notice required actions list
+ * List every required action, for a picker.
  *
  * @mcp read
  */
 export const getChangeNoticeRequiredActionsList = defineServiceFn({
   input: z.record(z.string(), z.unknown()),
-  permission: { view: "parts" },
+  permission: { "parts.changeNoticeActions": "View" },
   async run(ctx) {
     return unwrap(
       ctx,
@@ -6832,13 +7736,13 @@ export const getChangeNoticeRequiredActionsList = defineServiceFn({
 });
 
 /**
- * Get change notice required action
+ * Get a required action by id.
  *
  * @mcp read
  */
 export const getChangeNoticeRequiredAction = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.changeNoticeActions": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6852,7 +7756,13 @@ export const getChangeNoticeRequiredAction = defineServiceFn({
 });
 
 /**
- * Upsert change notice required action
+ * Add a required action for change notices, or change one.
+ *
+ * @remarks
+ * With `id`, changes that action's name and active flag. Without it, adds
+ * one.
+ *
+ * @param id - The action to change. Leave out to add one.
  *
  * @mcp
  */
@@ -6862,7 +7772,7 @@ export const upsertChangeNoticeRequiredAction = defineServiceFn({
     name: z.string(),
     active: z.boolean()
   }),
-  permission: { create: "parts", update: "parts" },
+  permission: { "parts.changeNoticeActions": "Edit" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6875,13 +7785,17 @@ export const upsertChangeNoticeRequiredAction = defineServiceFn({
 });
 
 /**
- * Delete change notice required action
+ * Delete a required action.
+ *
+ * @remarks
+ * Removes the action with `id`. Fails when no such action can be deleted by
+ * the caller, or the database refuses it.
  *
  * @mcp destructive
  */
 export const deleteChangeNoticeRequiredAction = defineServiceFn({
   input: z.looseObject({ id: z.string() }),
-  permission: { delete: "parts" },
+  permission: { "parts.changeNoticeActions": "Full" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6895,7 +7809,15 @@ export const deleteChangeNoticeRequiredAction = defineServiceFn({
 });
 
 /**
- * Set change notice action tasks
+ * Replace a change notice's action tasks with the given required actions.
+ *
+ * @remarks
+ * Adds a task for each required action the notice does not have yet, and
+ * removes the tasks whose required action is no longer listed. Needs the
+ * notice's workflow scope to be editable.
+ *
+ * @param changeNoticeId - The change notice's id (`co_…`).
+ * @param requiredActionIds - The required actions the notice should have.
  *
  * @mcp destructive
  */
@@ -6904,7 +7826,7 @@ export const setChangeNoticeActionTasks = defineServiceFn({
     changeNoticeId: z.string(),
     requiredActionIds: z.array(z.string())
   }),
-  permission: { update: "parts" },
+  permission: { "parts.changeNotices": "Edit" },
   async run(ctx, input) {
     const locked = await service.requireChangeNoticeEditable(
       ctx.asCaller.supabase,
@@ -6914,7 +7836,7 @@ export const setChangeNoticeActionTasks = defineServiceFn({
         scope: "workflow"
       }
     );
-    if (locked) return ctx.error("rule", locked.error.message);
+    if (locked) return new RuleRefusal({ message: locked.error.message });
     return unwrap(
       ctx,
       await service.setChangeNoticeActionTasks(
@@ -6926,13 +7848,13 @@ export const setChangeNoticeActionTasks = defineServiceFn({
 });
 
 /**
- * Get change notice diff
+ * Get what a change notice changes: for each affected item, its method, attributes and supplier parts before and after.
  *
  * @mcp read
  */
 export const getChangeNoticeDiff = defineServiceFn({
   input: z.looseObject({ changeNoticeId: z.string() }),
-  permission: { view: "parts" },
+  permission: { "parts.changeNotices": "View" },
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6952,7 +7874,7 @@ export const getChangeNoticeDiff = defineServiceFn({
  */
 export const createItemDocumentUploadUrl = defineServiceFn({
   input: z.looseObject({ itemId: z.string(), name: z.string() }),
-  permission: { create: "parts" },
+  permission: service.itemRule("Create", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -6961,6 +7883,31 @@ export const createItemDocumentUploadUrl = defineServiceFn({
         payload(ctx, input).forUpsert() as never
       )
     );
+  }
+});
+
+/**
+ * Get a signed download URL for an item (part/material/tool/consumable/service) document
+ *
+ * @remarks
+ * A signed link to a file on the item's Files tab, valid for an hour
+ * (`expiresIn`, in seconds). The response carries the link, never the file.
+ * `name` is the file's name as `items_getItemFiles` lists it, or the name given
+ * to `items_createItemDocumentUploadUrl` (an image converted on upload, such as HEIC,
+ * is listed as `.jpg` or `.webp`). A file that is not there is not
+ * found.
+ *
+ * @mcp read
+ */
+export const getItemDocumentDownloadUrl = defineServiceFn({
+  input: z.object({ itemId: z.string().min(1), name: z.string().min(1) }),
+  permission: service.itemRule("View", { id: "itemId" }),
+  async run(ctx, { itemId, name }) {
+    return signRecordFileUrl(ctx, {
+      folder: "parts",
+      entityId: itemId,
+      name
+    });
   }
 });
 
@@ -6978,9 +7925,9 @@ export const createItemDocumentUploadUrl = defineServiceFn({
  */
 export const createModelUploadUrl = defineServiceFn({
   input: z.object({ name: z.string().min(1) }),
-  // A new model row is a parts create (its table's policy); linking it to a
-  // record is an update.
-  permission: { create: "parts", update: "parts" },
+  // Any item page may write a model (its table's policy); the record the
+  // model is attached to is checked when it is attached.
+  permission: anyOfRule("item", "Edit"),
   async run(ctx, { name }) {
     return unwrap(
       ctx,
@@ -6996,18 +7943,25 @@ export const createModelUploadUrl = defineServiceFn({
 });
 
 /**
- * Record an uploaded CAD model and attach it
+ * Record an uploaded CAD model and attach it to records.
  *
  * @remarks
- * Second step of the model upload, and what the browser's model dropzone calls.
- * Records the model staged at `path` (from `createModelUploadUrl`) and makes it
- * the model of each record named: an item, a job, a sales RFQ line, a quote line
- * and a sales order line. Every record is checked first, so a wrong id leaves no
- * model behind. With none, the model is only recorded; pass its id as
- * `modelUploadId` to a part or a job later. Starts the optimisation, which also
- * renders the thumbnail. Set `convert` for a STEP file whose assembly structure
- * is needed (assembly instructions, step slides); it runs only while the
- * assembler is up.
+ * Second step of the model upload, and what the browser's model dropzone
+ * calls. Records the model staged at `path` and makes it the model of each
+ * record named: an item, a job, a sales RFQ line, a quote line and a sales
+ * order line. Every record is checked first, so a wrong id leaves no model
+ * behind. With none named, the model is only recorded: its id is `modelId`,
+ * which you can pass as `modelUploadId` to a part or a job later. Starts the
+ * optimisation, which also renders the thumbnail. Set `convert` for a STEP
+ * file whose assembly structure is needed (assembly instructions, step
+ * slides); it runs only while the assembler is up.
+ *
+ * @param modelId - The model's id, as `createModelUploadUrl` returned it.
+ * @param path - The staged file's path, as `createModelUploadUrl` returned
+ *   it.
+ * @param name - Required. The file name, shown in the viewer.
+ * @param size - Required. The file's size in bytes.
+ * @param itemId - An item to attach the model to. Needs Edit on that item.
  *
  * @mcp
  */
@@ -7024,10 +7978,19 @@ export const insertModelUpload = defineServiceFn({
     salesOrderLineId: z.string().optional(),
     convert: z.boolean().optional()
   }),
-  permission: { create: "parts", update: "parts" },
+  // Any item page may write a model; an item it is attached to needs its own
+  // page, and the other records their own policies.
+  permission: anyOfRule("item", "Edit"),
   async run(ctx, input) {
     if (!service.isModelUploadPath(ctx.company.id, input.modelId, input.path)) {
-      return ctx.error("validation", "Invalid model path");
+      return new ValidationRefusal({ message: "Invalid model path" });
+    }
+    if (input.itemId) {
+      const refused = await ctx.check(
+        service.itemRule("Edit", { id: "itemId" }),
+        { itemId: input.itemId }
+      );
+      if (refused) return refused;
     }
     // Conversion is lazy by default: most models never become assemblies.
     const convert = !!input.convert && (await isAssemblerServiceHealthy());
@@ -7055,7 +8018,7 @@ export const insertModelUpload = defineServiceFn({
  */
 export const createItemThumbnailUploadUrl = defineServiceFn({
   input: z.object({ itemId: z.string().min(1), name: z.string().min(1) }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "itemId" }),
   async run(ctx, input) {
     const owned = await refuseUnlessOwned(ctx, "item", { id: input.itemId });
     if (owned) return owned;
@@ -7084,7 +8047,7 @@ export const updateItemThumbnail = defineServiceFn({
     itemId: z.string().min(1),
     thumbnailPath: z.string().min(1).nullable()
   }),
-  permission: { update: "parts" },
+  permission: service.itemRule("Edit", { id: "itemId" }),
   async run(ctx, input) {
     return unwrap(
       ctx,
@@ -7094,5 +8057,82 @@ export const updateItemThumbnail = defineServiceFn({
         updatedBy: ctx.auditUserId
       })
     );
+  }
+});
+
+/**
+ * Get how many of an item can be made now and what limits it
+ *
+ * @remarks
+ * Answers "how many can we make?" and "what is short?" for one item at one
+ * location, through every level of its active make methods. Subassemblies in
+ * stock are used before they are built; a component shared by several
+ * subassemblies is counted once; required quantities include each item's
+ * scrap allowance, as a job's do. Available stock is on hand less what open
+ * jobs, sales orders and project materials have committed.
+ * `quantityBuildable` is the answer; `quantityBuildableFromOnHand` is what
+ * using committed stock too would allow. Both count only what more can be
+ * started. What is already being made is beside them: `jobs` lists the
+ * item's open jobs at the location (jobs made for a sales order included),
+ * the most urgent first, with the good units each has left to finish
+ * (`quantityRemaining`). `hasAllParts` says whether stock covers everything
+ * the job still has to issue (stock goes first to the jobs it can finish); it
+ * is null when a job material's unit differs from its item's stock unit.
+ * `quantityReadyToFinish` and `quantityWaitingOnParts` split
+ * `quantityInProduction` on that, and `jobShortages` lists what the waiting
+ * jobs lack, to buy or to make (`isMade`). `components` lists every item
+ * below, the most limiting first: `quantityBuildableAlone` is how many that
+ * component alone allows, and `quantityShort` what is missing at
+ * `targetQuantity`. A Make to Order line's subassembly is built, not drawn
+ * from stock, as a job builds it. When `unitMismatches` (a BOM line's unit
+ * differs from its item's stock unit) or `cycleItems` (the BOM contains
+ * itself) is not empty, the quantities are null and the BOM must be corrected
+ * first. Writes nothing.
+ *
+ * @param itemId - The item to make.
+ * @param locationId - The location whose stock is counted.
+ * @param targetQuantity - Explode the BOM at this quantity to list what is short. Default: one more than can be made.
+ *
+ * @mcp read
+ */
+export const getBuildableQuantity = defineServiceFn({
+  input: z.object({
+    itemId: z.string().min(1),
+    locationId: z.string().min(1),
+    targetQuantity: z.number().int().positive().optional()
+  }),
+  permission: service.itemRule("View", { id: "itemId" }),
+
+  async run(ctx, { itemId, locationId, targetQuantity }) {
+    const buildable = await Result.tryPromise({
+      try: async () => {
+        // The calculation reads by company, so another company's location (or
+        // a mistyped one) would answer with no stock rather than refuse. Checked
+        // first: the lookup is one primary-key read, the calculation is not.
+        const location = await ctx.asSystem.pg
+          .selectFrom("location")
+          .select("id")
+          .where("id", "=", locationId)
+          .where("companyId", "=", ctx.company.id)
+          .executeTakeFirst();
+        if (!location)
+          return new NotFoundRefusal({ message: "Location not found" });
+
+        const result = await loadBuildable(ctx.asSystem.pg, {
+          companyId: ctx.company.id,
+          itemId,
+          locationId,
+          targetQuantity
+        });
+        return result ?? new NotFoundRefusal({ message: "Item not found" });
+      },
+      catch: (cause) =>
+        new InternalFailure({
+          message: "Failed to calculate buildable quantity",
+          cause
+        })
+    });
+    if (buildable.isErr()) return buildable.error;
+    return buildable.value;
   }
 });

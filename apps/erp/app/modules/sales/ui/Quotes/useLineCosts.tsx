@@ -4,10 +4,12 @@
 
 import {
   computeInsideOperationCostEffects,
+  normalizeOperatorAttention
+} from "@carbon/utils/operation-costing";
+import {
   costingQuantityMultiplier,
-  normalizeOperatorAttention,
   normalizeTimeToHours
-} from "@carbon/utils";
+} from "@carbon/utils/operation-time";
 import { useCallback, useMemo } from "react";
 import { useParams } from "react-router";
 import type { Tree } from "~/components/TreeView";

@@ -2,10 +2,8 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import {
-  computeInsideOperationCost,
-  resolveDurationQuantity
-} from "@carbon/utils";
+import { computeInsideOperationCost } from "@carbon/utils/operation-costing";
+import { resolveDurationQuantity } from "@carbon/utils/operation-time";
 import type { FlatTreeItem } from "~/components/TreeView";
 import type { Method } from "~/modules/items/types";
 import type { JobMethod } from "~/modules/production/types";

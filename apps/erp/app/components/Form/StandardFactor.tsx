@@ -4,7 +4,7 @@
 
 import type { SelectProps } from "@carbon/form";
 import { SelectControlled } from "@carbon/form";
-import { factorUnitsForTimeBasis } from "@carbon/utils";
+import { factorUnitsForTimeBasis } from "@carbon/utils/operation-time";
 import { useLingui } from "@lingui/react/macro";
 
 export type StandardFactorSelectProps = Omit<SelectProps, "options"> & {

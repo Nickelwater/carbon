@@ -2,6 +2,7 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
+import { round } from "@carbon/database/precision";
 import type { InspectionParameter, JSONContent } from "@carbon/react";
 import {
   Badge,
@@ -14,18 +15,17 @@ import {
   usePaneResize,
   useViewport
 } from "@carbon/react";
-import { round } from "@carbon/utils";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { LuChevronDown, LuChevronUp, LuEye, LuEyeOff } from "react-icons/lu";
-import { useUser } from "~/hooks";
+import { useUser } from "#/hooks";
 import type {
   InspectionGauge,
   InspectionMeasurement,
   InspectionSample,
   InspectionSamplingPlan
-} from "~/services/types";
+} from "#/services/types";
 import InspectionMeasurementMatrix from "./InspectionMeasurementMatrix";
 import type {
   InspectionLot,
@@ -47,12 +47,15 @@ export function InspectionLotHeader({
   lot,
   itemLabel,
   detail,
+  badge,
   children
 }: {
   inspection: InspectionLot;
   lot: InspectionLotState;
   itemLabel: string | null | undefined;
   detail?: string | null;
+  /** Marks the operation itself, e.g. a rework or correction. */
+  badge?: ReactNode;
   children: ReactNode;
 }) {
   const { t } = useLingui();
@@ -98,6 +101,7 @@ export function InspectionLotHeader({
             </span>
           </>
         ) : null}
+        {badge}
       </div>
 
       <div className="flex-1" />
@@ -219,7 +223,6 @@ export function InspectionLotBody({
   const hasUserResizedRef = useRef(false);
   const stackRef = useRef<HTMLDivElement>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: showDrawing re-attaches the observer when hiding and showing the drawing replaces the stack element.
   useEffect(() => {
     if (!stackRef.current) return;
     const el = stackRef.current;

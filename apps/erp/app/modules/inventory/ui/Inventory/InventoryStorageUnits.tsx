@@ -3,6 +3,7 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { useCarbon } from "@carbon/auth";
+import { round } from "@carbon/database/precision";
 import { useRuleViolations } from "@carbon/ee/rules";
 import {
   DatePicker,
@@ -44,7 +45,9 @@ import {
   useDisclosure,
   VStack
 } from "@carbon/react";
-import { groupBy, INPUT_FORMAT, round } from "@carbon/utils";
+import { getTestId } from "@carbon/testing";
+import { INPUT_FORMAT } from "@carbon/utils/format";
+import { groupBy } from "@carbon/utils/object";
 import { getLocalTimeZone, parseDate, today } from "@internationalized/date";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { nanoid } from "nanoid";
@@ -78,6 +81,7 @@ import ScrapReason from "~/components/Form/ScrapReason";
 import StorageUnit from "~/components/Form/StorageUnit";
 import { useUnitOfMeasure } from "~/components/Form/UnitOfMeasure";
 import { PhoneActionBar } from "~/components/Layout/Mobile/ChromeSlots";
+import Money from "~/components/Money";
 import {
   useCompanyToday,
   useCurrencyDecimals,
@@ -85,9 +89,9 @@ import {
   usePermissions,
   usePrinting,
   useQuantityFormatter,
-  useUser
+  useUser,
+  useBaseCurrency
 } from "~/hooks";
-import { useCurrencyFormatter } from "~/hooks/useCurrencyFormatter";
 import { useNonNettableStorageUnits } from "~/hooks/useNonNettableStorageUnits";
 import type {
   itemTrackingTypes,
@@ -368,12 +372,13 @@ const InventoryStorageUnits = ({
   // A serialized unit can leave stock as a fixed asset (Dr asset / Cr Finished
   // Goods at its carrying cost). The capitalize route reads the unit from the
   // search params; the posting itself needs `create: accounting`.
-  const canCapitalize = permissions.can("create", "accounting");
+  const canCapitalize = permissions.has({ "accounting.assets": "Create" });
 
   // What each serial unit would leave stock at — the cost a shipment or a
   // capitalization would relieve. Inventory value is accounting data, so it
   // is only read for someone who can view accounting.
-  const canViewCost = isSerial && permissions.can("view", "accounting");
+  const canViewCost =
+    isSerial && permissions.has({ "accounting.reporting": "View" });
   const { data: serialCosts } = useLoaderQuery<{
     costs: Record<string, number>;
     costingMethod: string | null;
@@ -383,13 +388,12 @@ const InventoryStorageUnits = ({
       ? path.to.api.itemSerialCosts(pickMethod.itemId, locationId)
       : null
   );
-  const costFormatter = useCurrencyFormatter({ rate: true });
-
+  const baseCurrency = useBaseCurrency();
   // Recosting one unit puts a number of the user's own on the books, so it
   // takes accounting update; only a FIFO / LIFO unit carries its own layer.
   const canRecost =
     canViewCost &&
-    permissions.can("update", "accounting") &&
+    permissions.has({ "accounting.reporting": "Edit" }) &&
     (serialCosts?.costingMethod === "FIFO" ||
       serialCosts?.costingMethod === "LIFO");
   const { company } = useUser();
@@ -400,7 +404,7 @@ const InventoryStorageUnits = ({
   const recostItem = recostModal.item;
   const moveModal = useDrawerItem<ItemStorageUnitQuantities>();
   const moveItem = moveModal.item;
-  const canMove = permissions.can("create", "inventory");
+  const canMove = permissions.has({ "inventory.stockTransfers": "Create" });
   const recostFetcher = useAction({
     onSuccess: () => {
       recostModal.close();
@@ -476,7 +480,7 @@ const InventoryStorageUnits = ({
     if (cost === undefined) return null;
     return cost > 0 ? (
       <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-        {costFormatter.format(cost)}
+        <Money value={cost} currency={baseCurrency} rate />
       </span>
     ) : (
       <span className="shrink-0 text-xs text-amber-600 dark:text-amber-400">
@@ -711,6 +715,8 @@ const InventoryStorageUnits = ({
                   return (
                     <div
                       key={unit.key}
+                      role="group"
+                      aria-label={unit.name ?? t`No storage unit`}
                       className="border-t py-1.5 first:border-t-0"
                     >
                       <div
@@ -900,6 +906,7 @@ const InventoryStorageUnits = ({
       >
         <ModalContent>
           <ValidatedForm
+            data-testid={getTestId("form", "inventoryAdjustment")}
             method="post"
             validator={inventoryAdjustmentValidator}
             fetcher={ruleViolations.fetcher}
@@ -1035,7 +1042,9 @@ const InventoryStorageUnits = ({
               </Button>
               <Submit
                 withBlocker={false}
-                isDisabled={!permissions.can("update", "inventory")}
+                isDisabled={
+                  !permissions.has({ "inventory.quantities": "Edit" })
+                }
               >
                 Save
               </Submit>
@@ -1043,7 +1052,7 @@ const InventoryStorageUnits = ({
           </ValidatedForm>
         </ModalContent>
       </Modal>
-      <ruleViolations.ViolationModal />
+      {ruleViolations.violationModal}
       <Modal
         open={printerModal.isOpen && !!pendingPrintEntityId}
         onOpenChange={(open) => !open && printerModal.onClose()}

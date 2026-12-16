@@ -17,7 +17,7 @@ import {
   useDisclosure,
   VStack
 } from "@carbon/react";
-import { distinctItemText, getItemReadableId } from "@carbon/utils";
+import { distinctItemText, getItemReadableId } from "@carbon/utils/items";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 import {
@@ -58,6 +58,7 @@ import type { SalesInvoice, SalesInvoiceLine } from "../../types";
 import DeleteSalesInvoiceLine from "./DeleteSalesInvoiceLine";
 import SalesInvoiceLineForm from "./SalesInvoiceLineForm";
 import { useRentalLineTypeLabel } from "./useRentalLineTypeLabel";
+import { useSalesInvoiceLineName } from "./useSalesInvoiceLineName";
 
 export default function SalesInvoiceExplorer() {
   const { t } = useLingui();
@@ -69,6 +70,7 @@ export default function SalesInvoiceExplorer() {
     salesInvoiceLines: SalesInvoiceLine[];
     invoiceLineDisplayDetails: Record<string, SalesInvoiceLineDisplayDetails>;
     supplier: Supplier;
+    resolvedTax: { taxCodeId: string | null; taxPercent: number } | null;
   }>(path.to.salesInvoice(invoiceId));
   const permissions = usePermissions();
 
@@ -81,7 +83,8 @@ export default function SalesInvoiceExplorer() {
     locationId:
       salesInvoiceData?.salesInvoice?.locationId ?? defaults.locationId ?? "",
     unitOfMeasureCode: "",
-    taxPercent: 0,
+    taxPercent: salesInvoiceData?.resolvedTax?.taxPercent ?? 0,
+    taxCodeId: salesInvoiceData?.resolvedTax?.taxCodeId ?? undefined,
     unitPrice: 0,
     discountPercent: 0,
     shippingCost: 0,
@@ -111,7 +114,9 @@ export default function SalesInvoiceExplorer() {
   const lines = salesInvoiceData?.salesInvoiceLines ?? [];
   const lineDisplayDetails = salesInvoiceData?.invoiceLineDisplayDetails ?? {};
   const canReorder =
-    !isDisabled && permissions.can("update", "invoicing") && lines.length > 1;
+    !isDisabled &&
+    permissions.has({ "invoicing.salesInvoices": "Edit" }) &&
+    lines.length > 1;
 
   const editMode = useLineOrderEditMode<SalesInvoiceLine>({
     actionPath: path.to.salesInvoiceLineOrder(invoiceId),
@@ -160,7 +165,7 @@ export default function SalesInvoiceExplorer() {
             )
           ) : (
             <Empty>
-              {permissions.can("update", "sales") && (
+              {permissions.has({ "invoicing.salesInvoices": "Edit" }) && (
                 <Button
                   isDisabled={isDisabled}
                   leftIcon={<LuCirclePlus />}
@@ -186,7 +191,10 @@ export default function SalesInvoiceExplorer() {
               <Button
                 className="flex-1"
                 shortcut={EXPLORER_SHORTCUTS.addLine}
-                isDisabled={isDisabled || !permissions.can("update", "sales")}
+                isDisabled={
+                  isDisabled ||
+                  !permissions.has({ "invoicing.salesInvoices": "Edit" })
+                }
                 leftIcon={<LuCirclePlus />}
                 variant="secondary"
                 onClick={newSalesInvoiceLineDisclosure.onOpen}
@@ -317,23 +325,13 @@ function SalesInvoiceLineItem({
   if (!invoiceId) throw new Error("Could not find invoiceId");
   const permissions = usePermissions();
   const location = useOptimisticLocation();
-  const [items] = useItems();
-  const rentalLineTypeLabel = useRentalLineTypeLabel();
+  const getLineName = useSalesInvoiceLineName();
   const isRental = line.invoiceLineType === "Rental";
-  // A service job's labor or fixed price line: its description names it.
-  const isItemless = isItemlessServiceLine(line);
 
   const isSelected =
     location.pathname === path.to.salesInvoiceLine(invoiceId, line.id!);
 
-  const lineName = isRental
-    ? rentalLineTypeLabel(line.rentalLineType)
-    : line.invoiceLineType === "Fixed Asset"
-      ? (line as { assetReadableId?: string | null }).assetReadableId ||
-        t`Fixed Asset`
-      : isItemless
-        ? line.description || t`Service`
-        : (getItemReadableId(items, line.itemId) ?? "");
+  const lineName = getLineName(line) ?? "";
   return (
     <VStack spacing={0} className="border-b">
       <HStack
@@ -374,7 +372,10 @@ function SalesInvoiceLineItem({
               <DropdownMenuItem
                 shortcut={MENU_ITEM_SHORTCUTS.delete}
                 destructive
-                disabled={isDisabled || !permissions.can("update", "sales")}
+                disabled={
+                  isDisabled ||
+                  !permissions.has({ "invoicing.salesInvoices": "Edit" })
+                }
                 onClick={(e) => {
                   e.stopPropagation();
                   onDelete(line);

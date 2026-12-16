@@ -15,9 +15,11 @@ import type { StackHosts, StackMode } from "../topology.js";
 import { readDevJwt } from "../worktree.js";
 import { syncWorktreeCron } from "./shared-db.js";
 
-// Block until each port accepts on 127.0.0.1. `onProgress` fires as each
-// opens, so a stuck service (Inngest pulling its image) shows instead of a
-// silent minute.
+/**
+ * Block until each port accepts on 127.0.0.1. `onProgress` fires as each
+ * opens, so a stuck service (Inngest pulling its image) shows instead of a
+ * silent minute.
+ */
 export async function waitForTcp(
   ports: number[],
   opts: { onProgress?: (line: string) => void } = {}
@@ -33,8 +35,10 @@ export async function waitForTcp(
   );
 }
 
-// Block until postgres accepts queries (TCP-open ≠ ready — init scripts run
-// after the port opens).
+/**
+ * Block until postgres accepts queries (TCP-open ≠ ready — init scripts run
+ * after the port opens).
+ */
 export async function waitForPostgres(db: DbTarget, timeoutMs = 60_000) {
   const ready = () =>
     withClient(db, (c) => c.query("SELECT 1")).then(
@@ -45,15 +49,22 @@ export async function waitForPostgres(db: DbTarget, timeoutMs = 60_000) {
   throw new Error(`postgres did not accept queries within ${timeoutMs}ms`);
 }
 
-// Block until Kong answers for both PostgREST and GoTrue. After a hibernated
-// stack is started again the ports open well before these two can serve, and
-// the request that woke the stack is waiting on exactly them.
+/**
+ * Block until Kong answers for both PostgREST and GoTrue (or PostgREST alone,
+ * in a stack with no GoTrue), and for Storage when `storage` is set. After a
+ * hibernated stack is started again the ports open well before these can
+ * serve, and the request that woke the stack is waiting on exactly them.
+ */
 export async function waitForApi(
   port: number,
   // The service key: the gateway serves bare /rest/v1/ (the OpenAPI document)
   // to the service role only, as the hosted platform does.
   serviceKey: string,
-  timeoutMs = 60_000
+  {
+    timeoutMs = 60_000,
+    auth = true,
+    storage = false
+  }: { timeoutMs?: number; auth?: boolean; storage?: boolean } = {}
 ) {
   const up = async (path: string) => {
     try {
@@ -66,9 +77,11 @@ export async function waitForApi(
       return false;
     }
   };
-  const both = async () =>
-    (await up("/rest/v1/")) && (await up("/auth/v1/health"));
-  if (await waitUntil(both, { timeoutMs, intervalMs: 500 })) return;
+  const serving = async () =>
+    (await up("/rest/v1/")) &&
+    (!auth || (await up("/auth/v1/health"))) &&
+    (!storage || (await up("/storage/v1/status")));
+  if (await waitUntil(serving, { timeoutMs, intervalMs: 500 })) return;
   throw new Error(`the API did not answer within ${timeoutMs}ms`);
 }
 
@@ -118,16 +131,18 @@ export async function waitForStorageReady(
   throw new Error("storage.buckets did not appear within 180s");
 }
 
-// Re-apply `packages/dev/docker/init.sql` as the cluster superuser role.
-// Docker's `docker-entrypoint-initdb.d` only runs on a fresh pgdata volume —
-// a worktree with a pre-existing volume from before init.sql evolved keeps the
-// old role passwords forever, so storage-api / gotrue / postgrest auth-fail on
-// every boot. Re-applying is idempotent (`ALTER USER ... PASSWORD`, `CREATE
-// SCHEMA IF NOT EXISTS`).
-//
-// Connect as `supabase_admin` (not `postgres`): current supabase/postgres
-// images treat `supabase_admin` as a reserved role; only a superuser may
-// `ALTER` it, and the host TCP `postgres` role is no longer sufficient.
+/**
+ * Re-apply `packages/dev/docker/init.sql` as the cluster superuser role.
+ * Docker's `docker-entrypoint-initdb.d` only runs on a fresh pgdata volume —
+ * a worktree with a pre-existing volume from before init.sql evolved keeps the
+ * old role passwords forever, so storage-api / gotrue / postgrest auth-fail on
+ * every boot. Re-applying is idempotent (`ALTER USER ... PASSWORD`, `CREATE
+ * SCHEMA IF NOT EXISTS`).
+ *
+ * Connect as `supabase_admin` (not `postgres`): current supabase/postgres
+ * images treat `supabase_admin` as a reserved role; only a superuser may
+ * `ALTER` it, and the host TCP `postgres` role is no longer sufficient.
+ */
 export async function applyBootstrapSql(root: string, db: DbTarget) {
   const sql = readFileSync(join(root, "packages/dev/docker/init.sql"), "utf8");
   await withClient(db, (c) => c.query(sql), {
@@ -136,16 +151,56 @@ export async function applyBootstrapSql(root: string, db: DbTarget) {
   });
 }
 
-// --include-all: supabase bootstrap inserts a sentinel into schema_migrations
-// that makes earlier-timestamp migrations look "out of order" without it.
-// Returns `applied: true` when at least one migration ran — callers gate
-// type/swagger regen on this so a re-run against an up-to-date DB stays cheap.
-//
-// Use `supabase_admin`, not `postgres`: current supabase/postgres images mark
-// `session_authorization=postgres` as non-superuser (`is_superuser=off`), so
-// the CLI cannot INSERT migration bookkeeping rows into
-// `supabase_migrations.schema_migrations` as `postgres`.
-async function applyMigrations(
+/**
+ * --include-all: supabase bootstrap inserts a sentinel into schema_migrations
+ * that makes earlier-timestamp migrations look "out of order" without it.
+ * Returns `applied: true` when at least one migration ran — callers gate
+ * type/swagger regen on this so a re-run against an up-to-date DB stays cheap.
+ *
+ * Use `supabase_admin`, not `postgres`: current supabase/postgres images mark
+ * `session_authorization=postgres` as non-superuser (`is_superuser=off`), so
+ * the CLI cannot INSERT migration bookkeeping rows into
+ * `supabase_migrations.schema_migrations` as `postgres`.
+ */
+export async function applyMigrations(
+  root: string,
+  db: DbTarget
+): Promise<{ applied: boolean }> {
+  const result = await migrateUp(root, db);
+  await grantQueueAccess(db);
+  return result;
+}
+
+/**
+ * The migrations run as `supabase_admin`, so `pgmq.create` makes it the
+ * owner of every queue table, and unlike `public` the `pgmq` schema has no
+ * default grants to `postgres`. The jobs connect as `postgres`: without these
+ * grants `pgmq.read` fails with "permission denied" and no queued event is
+ * ever processed. Hosted Supabase migrates as `postgres`, which owns its
+ * queues. Runs on every migrate, so a database migrated before this heals.
+ */
+const QUEUE_GRANTS_SQL = `
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'pgmq') THEN
+    GRANT USAGE ON SCHEMA pgmq TO postgres;
+    GRANT ALL ON ALL TABLES IN SCHEMA pgmq TO postgres;
+    GRANT ALL ON ALL SEQUENCES IN SCHEMA pgmq TO postgres;
+    ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA pgmq
+      GRANT ALL ON TABLES TO postgres;
+    ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA pgmq
+      GRANT ALL ON SEQUENCES TO postgres;
+  END IF;
+END $$;`;
+
+async function grantQueueAccess(db: DbTarget) {
+  await withClient(db, (c) => c.query(QUEUE_GRANTS_SQL), {
+    user: "supabase_admin",
+    password: "postgres"
+  });
+}
+
+async function migrateUp(
   root: string,
   db: DbTarget
 ): Promise<{ applied: boolean }> {
@@ -214,8 +269,11 @@ export function databaseTasks(
   opts: {
     migrate: boolean;
     regen: boolean;
-    /** Swagger reads the running API, so only `crbn up` and a running stack have it. */
+    /** Swagger reads the running API: `crbn up`, a running stack, or `startApi`. */
     swagger: boolean;
+    /** Boots the API for swagger when none runs. Called after the migrations,
+     *  so PostgREST's first schema cache is the migrated schema. */
+    startApi?: () => Promise<void>;
     /** Default: with `migrate`. A restore sets it: its database has the
      *  table whether it migrates or not, and `--mode prod` keeps the source's. */
     configRow?: boolean;
@@ -259,7 +317,16 @@ export function databaseTasks(
         // migrated (a branch switch, a stash-pop, reverted generated files).
         await execa("pnpm", ["db:types"], { cwd: root });
         if (!opts.swagger || !applied) return "types refreshed";
-        await execa("pnpm", ["generate:swagger"], { cwd: root });
+        // A re-run finds nothing to apply and skips swagger, so the failure
+        // names the command that finishes it.
+        try {
+          await opts.startApi?.();
+          await execa("pnpm", ["generate:swagger"], { cwd: root });
+        } catch (err) {
+          throw new Error(
+            `swagger not regenerated: ${(err as Error).message}\nWith the stack up (crbn up), run pnpm generate:swagger.`
+          );
+        }
         return "types + swagger refreshed";
       }
     },
@@ -271,11 +338,13 @@ export function databaseTasks(
   ];
 }
 
-// Make every table's RLS policies match packages/database/src/authz/manifest.ts — the
-// one place policies are authored; migrations only create tables. Callers run it after
-// migrations (which create the tables) and after type regen, so a manifest problem
-// fails loudly without leaving the generated types stale.
-async function syncAuthz(root: string, db: DbTarget): Promise<string> {
+/**
+ * Make every table's RLS policies match packages/database/src/authz/manifest.ts — the
+ * one place policies are authored; migrations only create tables. Callers run it after
+ * migrations (which create the tables) and after type regen, so a manifest problem
+ * fails loudly without leaving the generated types stale.
+ */
+export async function syncAuthz(root: string, db: DbTarget): Promise<string> {
   const r = await execa(
     "pnpm",
     ["--silent", "--filter", "@carbon/database", "run", "authz", "sync"],
@@ -387,8 +456,10 @@ export async function serviceSchemasReady(db: DbTarget): Promise<boolean> {
   });
 }
 
-// Carbon's migrations write into schemas GoTrue, Storage and Realtime build on
-// their first boot, so a fresh volume can't be migrated until all three have.
+/**
+ * Carbon's migrations write into schemas GoTrue, Storage and Realtime build on
+ * their first boot, so a fresh volume can't be migrated until all three have.
+ */
 export async function waitForServiceSchemas(db: DbTarget, timeoutMs = 90_000) {
   const ready = () => serviceSchemasReady(db).catch(() => false);
   if (await waitUntil(ready, { timeoutMs, intervalMs: 1000 })) return;
@@ -397,15 +468,17 @@ export async function waitForServiceSchemas(db: DbTarget, timeoutMs = 90_000) {
   );
 }
 
-// The singleton "config" row (the API URL and anon key some database
-// functions read), and the Vault `inngest_event_url` that
-// util.send_inngest_event posts database events to. Without the URL the
-// event-queue wake never fires in dev — and since webhooks ride the event
-// system, they don't either. Both URLs are in-network (the API gateway,
-// Inngest): pg_net requests leave from inside Docker, which can't reach host
-// ports. `hosts` names the gateway and Inngest on that network: `kong` and
-// `inngest` on a private stack, the worktree's aliases on the carbon-shared network.
-async function ensureConfigRow(
+/**
+ * The singleton "config" row (the API URL and anon key some database
+ * functions read), and the Vault `inngest_event_url` that
+ * util.send_inngest_event posts database events to. Without the URL the
+ * event-queue wake never fires in dev — and since webhooks ride the event
+ * system, they don't either. Both URLs are in-network (the API gateway,
+ * Inngest): pg_net requests leave from inside Docker, which can't reach host
+ * ports. `hosts` names the gateway and Inngest on that network: `kong` and
+ * `inngest` on a private stack, the worktree's aliases on the carbon-shared network.
+ */
+export async function ensureConfigRow(
   db: DbTarget,
   anonKey: string,
   hosts: { api: string; inngest: string }
@@ -427,21 +500,31 @@ async function ensureConfigRow(
 }
 
 const SMOKE_TEST_EMAIL = "test@carbon.ms";
+// The seed's second Admin (`devSecondAdminEmail` in @carbon/database), which
+// the dev login's bypass accepts as an alias of DEV_BYPASS_EMAIL.
+const SMOKE_TEST_SECOND_ADMIN_EMAIL = "test+admin2@carbon.ms";
 
+/**
+ * Seeds test@carbon.ms's company when the user is missing, and adds its second
+ * Admin to a stack seeded before there was one (without touching its data).
+ */
 export async function ensureSmokeTestUser(
   root: string,
   db: DbTarget,
   apiPort: number
-): Promise<{ seeded: boolean }> {
-  const exists = await withClient(db, async (c) => {
-    const r = await c.query<{ count: string }>(
-      `SELECT count(*)::text FROM "user" WHERE email = $1`,
-      [SMOKE_TEST_EMAIL]
+): Promise<{ seeded: "company" | "second admin" | null }> {
+  const existing = await withClient(db, async (c) => {
+    const r = await c.query<{ email: string }>(
+      `SELECT email FROM "user" WHERE email = ANY($1)`,
+      [[SMOKE_TEST_EMAIL, SMOKE_TEST_SECOND_ADMIN_EMAIL]]
     );
-    return Number(r.rows[0]?.count) > 0;
+    return new Set(r.rows.map((row) => row.email));
   });
 
-  if (exists) return { seeded: false };
+  const hasUser = existing.has(SMOKE_TEST_EMAIL);
+  if (hasUser && existing.has(SMOKE_TEST_SECOND_ADMIN_EMAIL)) {
+    return { seeded: null };
+  }
 
   const supabaseUrl = `http://localhost:${apiPort}`;
   await execa(
@@ -450,7 +533,7 @@ export async function ensureSmokeTestUser(
       "--filter",
       "@carbon/database",
       "run",
-      "db:seed:dev",
+      hasUser ? "db:seed:dev:admin" : "db:seed:dev",
       "--",
       "--email",
       SMOKE_TEST_EMAIL
@@ -467,7 +550,12 @@ export async function ensureSmokeTestUser(
     }
   );
 
-  return { seeded: true };
+  // A database loaded a moment ago has no statistics until autovacuum reaches
+  // it, and the planner guesses: the picking schedule took over 8 s on a new
+  // CI database (the statement timeout) and 130 ms on an analyzed one.
+  if (!hasUser) await withClient(db, (client) => client.query("ANALYZE"));
+
+  return { seeded: hasUser ? "second admin" : "company" };
 }
 
 type HostPgOpts = {
