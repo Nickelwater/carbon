@@ -26,7 +26,6 @@ import {
   assertReceiptNotVoided,
   engineErrResult,
   errResult,
-  type InspectionSource,
   isInspectionClosed,
   type Result
 } from "./quality-core.ts";
@@ -105,7 +104,7 @@ export type InspectionSampleInput = {
 // Receipt and Manual lots inspect stock that waits On Hold for the verdict, so
 // a sample verdict and the lot disposition move their tracked entities. Job
 // Operation lots inspect WIP whose status belongs to the job.
-function holdsLotEntities(sourceDocument: InspectionSource): boolean {
+function holdsLotEntities(sourceDocument: string | null): boolean {
   return sourceDocument === "Receipt" || sourceDocument === "Manual";
 }
 
@@ -182,7 +181,7 @@ async function assertSampleEntityInLot(
   companyId: string,
   inspection: {
     id: string;
-    sourceDocument: string;
+    sourceDocument: string | null;
     sourceDocumentLineId: string | null;
   },
   trackedEntityId: string

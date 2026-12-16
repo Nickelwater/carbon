@@ -132,7 +132,19 @@ const columns = {
     lifecycle.implementationHubStatus,
     "implementationStatus"
   ],
+  "inboundInspection.status": [
+    lifecycle.inboundInspectionStatus,
+    "inspectionStatusType"
+  ],
+  "inboundInspectionSample.status": [
+    lifecycle.inboundInspectionSampleStatus,
+    "inspectionSampleStatusType"
+  ],
   "inspection.status": [lifecycle.inspectionStatus, "inspectionStatusType"],
+  "inspectionDependency.status": [
+    lifecycle.inspectionDependencyStatus,
+    "inspectionDependencyStatus"
+  ],
   "inspectionDocument.status": [
     lifecycle.inspectionDocumentStatus,
     "inspectionDocumentStatus"

@@ -1104,3 +1104,173 @@ export function matchReceiptSerialImportHeaders(
   }
   return { mapping, ambiguous };
 }
+
+export async function getLiveInventoryQuantitiesAtLocation(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  locationId: string,
+  itemIds: string[]
+) {
+  if (itemIds.length === 0) {
+    return { data: {} as Record<string, number>, error: null };
+  }
+
+  const { data, error } = await client
+    .rpc("get_inventory_quantities", {
+      location_id: locationId,
+      company_id: companyId
+    })
+    .in("id", itemIds)
+    .select("id, quantityOnHand");
+
+  if (error) {
+    return { data: null, error };
+  }
+
+  const quantities: Record<string, number> = {};
+  for (const row of data ?? []) {
+    if (row.id) {
+      quantities[row.id] = Number(row.quantityOnHand ?? 0);
+    }
+  }
+
+  return { data: quantities, error: null };
+}
+
+export function shipmentLineRequiresInventoryCheck(
+  itemTrackingType:
+    | Database["public"]["Enums"]["itemTrackingType"]
+    | null
+    | undefined,
+  fulfillmentType?: string | null
+) {
+  if (itemTrackingType === "Non-Inventory") return false;
+  if (fulfillmentType === "Job") return false;
+  return true;
+}
+
+export const UNPOSTED_SHIPMENT_STATUSES = new Set(["Draft", "Pending"]);
+
+export async function getUnpostedShipmentIds(
+  client: SupabaseClient<Database>,
+  shipmentIds: string[]
+) {
+  if (shipmentIds.length === 0) {
+    return new Set<string>();
+  }
+
+  const { data: shipments, error } = await client
+    .from("shipment")
+    .select("id, status")
+    .in("id", shipmentIds);
+
+  if (error) {
+    throw error;
+  }
+
+  return new Set(
+    (shipments ?? [])
+      .filter((shipment) => UNPOSTED_SHIPMENT_STATUSES.has(shipment.status))
+      .map((shipment) => shipment.id)
+  );
+}
+
+export async function getAvailableSalesOrderLinesForCustomer(
+  client: SupabaseClient<Database>,
+  customerId: string,
+  companyId: string,
+  options: { excludeShipmentId?: string } = {}
+) {
+  const orders = await client
+    .from("salesOrder")
+    .select("id")
+    .eq("customerId", customerId)
+    .eq("companyId", companyId)
+    .in("status", ["To Ship", "To Ship and Invoice"]);
+
+  if (orders.error || !orders.data?.length) {
+    return { data: [], error: orders.error };
+  }
+
+  const orderIds = orders.data.map((o) => o.id);
+
+  let lineIdsOnShipment = new Set<string>();
+  if (options.excludeShipmentId) {
+    const existing = await client
+      .from("shipmentLine")
+      .select("lineId")
+      .eq("shipmentId", options.excludeShipmentId);
+    if (existing.error) {
+      return { data: [], error: existing.error };
+    }
+    for (const r of existing.data ?? []) {
+      if (r.lineId) lineIdsOnShipment.add(r.lineId);
+    }
+  }
+
+  const result = await client
+    .from("salesOrderLines")
+    .select("*")
+    .in("salesOrderId", orderIds)
+    .gt("quantityToSend", 0)
+    .order("promisedDate", { ascending: true, nullsFirst: false });
+
+  if (result.error) return result;
+
+  const rows = lineIdsOnShipment.size
+    ? (result.data ?? []).filter(
+        (row) => row.id && !lineIdsOnShipment.has(row.id)
+      )
+    : (result.data ?? []);
+
+  const lineIds = rows.map((row) => row.id).filter((id): id is string => !!id);
+
+  const commitments: Record<string, number> = {};
+  if (lineIds.length > 0) {
+    const { data: shipmentLines, error: shipmentLinesError } = await client
+      .from("shipmentLine")
+      .select("lineId, shippedQuantity, shipmentId")
+      .in("lineId", lineIds);
+
+    if (shipmentLinesError) {
+      return { data: null, error: shipmentLinesError };
+    }
+
+    if (shipmentLines?.length) {
+      const unpostedShipmentIds = await getUnpostedShipmentIds(client, [
+        ...new Set(shipmentLines.map((line) => line.shipmentId).filter(Boolean))
+      ] as string[]);
+
+      for (const shipmentLine of shipmentLines) {
+        if (
+          !shipmentLine.lineId ||
+          !shipmentLine.shipmentId ||
+          !unpostedShipmentIds.has(shipmentLine.shipmentId)
+        ) {
+          continue;
+        }
+        if (
+          options.excludeShipmentId &&
+          shipmentLine.shipmentId === options.excludeShipmentId
+        ) {
+          continue;
+        }
+        commitments[shipmentLine.lineId] =
+          (commitments[shipmentLine.lineId] ?? 0) +
+          Number(shipmentLine.shippedQuantity ?? 0);
+      }
+    }
+  }
+
+  const filtered = rows
+    .map((row) => ({
+      ...row,
+      quantityToSend: Math.max(
+        0,
+        (row.quantityToSend ?? 0) - (row.id ? (commitments[row.id] ?? 0) : 0)
+      )
+    }))
+    .filter((row) => (row.quantityToSend ?? 0) > 0);
+
+  return { data: filtered, error: null };
+}

@@ -1107,7 +1107,7 @@ export const createQuoteLine = defineServiceFn({
  * @mcp
  */
 export const updateQuoteLine = defineServiceFn({
-  input: quoteLineValidator.extend({
+  input: quoteLineValidator.safeExtend({
     id: z.string(),
     customFields: customFieldValues.optional(),
     acknowledged: z.boolean().default(false)

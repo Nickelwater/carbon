@@ -11,6 +11,7 @@
 import { permissionKey } from "../access/levels";
 import { ITEM_PAGES } from "../access/registry";
 import {
+  type Actor,
   and,
   anyOf,
   anyPageOf,
@@ -50,6 +51,30 @@ const referenceData = or(authenticated, apiKey);
 /** Any one item page at `action`: for a row no one item decides. */
 const anyItemPage = (action: "create" | "update" | "delete") =>
   anyOf(...ITEM_PAGES.map((page) => permissionKey(page, action)));
+
+/**
+ * A fork table no quality page lists. Read is any quality page; writes are
+ * Inspections. A bare `"view"` cannot name the owner of a table no page owns.
+ */
+const qualityInspections = <T extends Table>(
+  writes: { create?: Actor; update?: Actor; delete?: Actor } = {}
+) =>
+  company<T>({
+    read: anyPageOf("quality"),
+    create: "quality.inspections_create",
+    update: "quality.inspections_update",
+    delete: "quality.inspections_delete",
+    ...writes
+  });
+
+/** Inspection-plan documents. Read is any quality page; writes are Inspection Plans. */
+const qualityInspectionPlans = <T extends Table>() =>
+  company<T>({
+    read: anyPageOf("quality"),
+    create: "quality.inspectionPlans_create",
+    update: "quality.inspectionPlans_update",
+    delete: "quality.inspectionPlans_delete"
+  });
 
 /** The payment and memo a settlement applies are both still Draft (or absent). */
 const draftSettlement = and(
@@ -728,34 +753,30 @@ export const manifest = {
   }),
   industry: policies({ select: referenceData }),
   // Fork inspection grants. Legacy inbound* tables stay until cut over.
-  inboundInspection: company("quality", { read: "quality_view" }),
-  inboundInspectionHistory: company("quality", {
-    read: "quality_view",
+  inboundInspection: qualityInspections(),
+  inboundInspectionHistory: qualityInspections({
     update: false,
     delete: false
   }),
-  inboundInspectionSample: company("quality", { read: "quality_view" }),
-  inboundInspectionSampleMeasurement: company("quality", {
-    read: "quality_view"
-  }),
-  inspection: company("quality", { read: "quality_view" }),
-  inspectionDependency: company("quality", { read: "quality_view" }),
-  inspectionDocument: company("quality"),
-  inspectionDocumentParameter: company("quality"),
-  inspectionFeature: company("quality"),
-  inspectionHistory: company("quality", {
-    read: "quality_view",
+  inboundInspectionSample: qualityInspections(),
+  inboundInspectionSampleMeasurement: qualityInspections(),
+  inspection: qualityInspections(),
+  inspectionDependency: qualityInspections(),
+  inspectionDocument: qualityInspectionPlans(),
+  inspectionDocumentParameter: qualityInspectionPlans(),
+  inspectionFeature: qualityInspectionPlans(),
+  inspectionHistory: qualityInspections({
     update: false,
     delete: false
   }),
-  inspectionInProcess: company("quality", { read: "quality_view" }),
-  inspectionLot: company("quality", { read: "quality_view" }),
-  inspectionMeasurement: company("quality", { read: "quality_view" }),
-  inspectionReceipt: company("quality", { read: "quality_view" }),
-  inspectionSample: company("quality", { read: "quality_view" }),
-  inspectionSampleMeasurement: company("quality", { read: "quality_view" }),
-  inspectionSamplingPlan: company("quality", { read: "quality_view" }),
-  inspectionTrackedEntity: company("quality", { read: "quality_view" }),
+  inspectionInProcess: qualityInspections(),
+  inspectionLot: qualityInspections(),
+  inspectionMeasurement: qualityInspections(),
+  inspectionReceipt: qualityInspections(),
+  inspectionSample: qualityInspections(),
+  inspectionSampleMeasurement: qualityInspections(),
+  inspectionSamplingPlan: qualityInspectionPlans(),
+  inspectionTrackedEntity: qualityInspections(),
   integration: policies({ select: referenceData }),
   // Read-only to API roles: a user-written row could claim another company's Slack
   // team_id or point secretRef at someone else's vault secret. The server writes it
@@ -872,10 +893,8 @@ export const manifest = {
       )
     )
   }),
-  itemInspectionDocumentAssignment: company("quality", {
-    read: "quality_view"
-  }),
-  itemInspectionPolicy: company("quality", { read: "quality_view" }),
+  itemInspectionDocumentAssignment: qualityInspectionPlans(),
+  itemInspectionPolicy: qualityInspectionPlans(),
   itemLedger: policies({
     select: inCompany("companyId", "view"),
     insert: inCompany(
@@ -883,7 +902,12 @@ export const manifest = {
       anyOf("create", "accounting.journalEntries_create")
     )
   }),
-  itemPackaging: company("parts", { read: "parts_view" }),
+  itemPackaging: company({
+    read: anyPageOf("parts"),
+    create: anyItemPage("create"),
+    update: anyItemPage("update"),
+    delete: anyItemPage("delete")
+  }),
   itemPlanning: company({ delete: false }),
   itemPostingGroup: company(),
   itemPostingGroupResponsibility: company({
@@ -922,7 +946,7 @@ export const manifest = {
   jobOperationDependency: policies({
     select: inCompany("companyId", "employee")
   }),
-  jobOperationInspectionPlan: company("quality", { read: "quality_view" }),
+  jobOperationInspectionPlan: qualityInspectionPlans(),
   jobOperationNote: company({ read: "employee", create: "employee" }),
   jobOperationParameter: company({ read: "employee" }),
   jobOperationStep: company({ read: "employee" }),
@@ -1152,7 +1176,7 @@ export const manifest = {
     delete: exists("methodMaterial", "methodMaterialId", "delete")
   }),
   methodOperation: company(),
-  methodOperationInspectionPlan: company("quality", { read: "quality_view" }),
+  methodOperationInspectionPlan: qualityInspectionPlans(),
   methodOperationParameter: company({ read: "employee" }),
   methodOperationStep: company({ read: "employee" }),
   methodOperationStepSlide: company({ read: "employee" }),
@@ -1170,8 +1194,11 @@ export const manifest = {
   nonConformanceActionTask: company(),
   nonConformanceApprovalTask: company(),
   nonConformanceCustomer: company(),
-  nonConformanceInboundInspection: company("quality", {
-    read: "quality_view"
+  nonConformanceInboundInspection: company({
+    read: anyPageOf("quality"),
+    create: "quality.issues_create",
+    update: "quality.issues_update",
+    delete: "quality.issues_delete"
   }),
   nonConformanceInspection: company(),
   nonConformanceItem: company(),
@@ -1512,7 +1539,12 @@ export const manifest = {
     delete: exists("quoteOperationTool", "quoteOperationToolId", "delete")
   }),
   // Fork: quote-only parts (no item master). Employees can view; sales_* mutates.
-  quotePart: company("sales", { read: "employee" }),
+  quotePart: company({
+    read: "employee",
+    create: "sales.quotes_create",
+    update: "sales.quotes_update",
+    delete: "sales.quotes_delete"
+  }),
   quotePayment: policies({
     select: or(
       inCompany("companyId", "view"),
@@ -1947,9 +1979,9 @@ export const manifest = {
   }),
   tool: company({ read: "employee" }),
   // Fork: tool-life ledger — view with parts_view; append with parts_update only.
-  toolLifeLedger: company("parts", {
-    read: "parts_view",
-    create: "parts_update",
+  toolLifeLedger: company({
+    read: anyPageOf("parts"),
+    create: "parts.tools_create",
     update: false,
     delete: false
   }),

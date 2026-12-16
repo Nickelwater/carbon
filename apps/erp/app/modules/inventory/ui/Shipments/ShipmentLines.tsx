@@ -89,7 +89,7 @@ import {
   getAvailableSalesOrderLinesForCustomer,
   getLiveInventoryQuantitiesAtLocation,
   shipmentLineRequiresInventoryCheck
-} from "~/modules/inventory/inventory.service";
+} from "~/modules/inventory/inventory.utils";
 import { isShippableEntityStatus } from "~/modules/inventory/inventory.utils";
 import type {
   RentalShipmentLine,
@@ -102,7 +102,7 @@ import { formatSalesOrderLineNumber } from "~/modules/sales/sales.models";
 import {
   getCustomer,
   getCustomerPartsForCustomer
-} from "~/modules/sales/sales.service";
+} from "~/modules/sales/sales.utils";
 import {
   type CustomerPartMapping,
   customerPartNumberLabel

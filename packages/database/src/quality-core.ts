@@ -56,7 +56,10 @@ export function isInspectionClosed(status: string): boolean {
 export async function assertReceiptNotVoided(
   trx: Transaction<KyselyDatabase>,
   companyId: string,
-  inspection: { sourceDocument: string; sourceDocumentId: string | null },
+  inspection: {
+    sourceDocument: string | null;
+    sourceDocumentId: string | null;
+  },
   lock: "share" | "noKeyUpdate" = "share"
 ): Promise<void> {
   if (inspection.sourceDocument !== "Receipt" || !inspection.sourceDocumentId)

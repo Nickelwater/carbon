@@ -29,9 +29,9 @@ export const evaluateInProcessInspectionsFunction = inngest.createFunction(
       // writes don't race to create/cancel the same ordinal.
       limit: 1,
       key: "event.data.jobOperationId"
-    }
+    },
+    triggers: { event: "carbon/evaluate-in-process-inspections" }
   },
-  { event: "carbon/evaluate-in-process-inspections" },
   async ({ event, step, logger }) => {
     const { companyId, jobOperationId, userId, reason } = event.data;
 

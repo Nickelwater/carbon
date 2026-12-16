@@ -408,7 +408,7 @@ export const Constants = {
         "Satisfied",
         "Failed",
         "Waived",
-        "Cancelled",
+        "Cancelled"
       ],
       inspectionDocumentStatus: ["Draft", "Active", "Archived"],
       inspectionDocumentUsage: ["Receipt"],
@@ -1228,7 +1228,7 @@ export const Constants = {
         "ProductionCycles",
         "ProductionRunTime",
         "ScrapCycles",
-        "ScrapRunTime",
+        "ScrapRunTime"
       ],
       trackedEntityStatus: [
         "Available",

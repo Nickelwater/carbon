@@ -1462,3 +1462,28 @@ export function contractInvoiceTotals(args: {
     };
   });
 }
+
+export async function getCustomer(
+  client: SupabaseClient<Database>,
+  customerId: string,
+  companyId?: string
+) {
+  let query = client.from("customers").select("*").eq("id", customerId);
+  if (companyId) query = query.eq("companyId", companyId);
+  return query.single();
+}
+
+/** @mcp read */
+export async function getCustomerPartsForCustomer(
+  client: SupabaseClient<Database>,
+  customerId: string,
+  companyId: string
+) {
+  return client
+    .from("customerPartToItem")
+    .select("id, customerPartId, customerPartRevision, itemId")
+    .eq("customerId", customerId)
+    .eq("companyId", companyId)
+    .order("customerPartId")
+    .order("customerPartRevision");
+}

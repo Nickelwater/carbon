@@ -37,7 +37,7 @@ import {
   type SamplingPlanType,
   type SamplingStandard,
   standardAqlValues
-} from "~/modules/quality/samplingStandards";
+} from "~/modules/quality/quality.utils";
 import { path } from "~/utils/path";
 
 type InspectionDocumentOption = {

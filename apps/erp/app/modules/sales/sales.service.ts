@@ -381,6 +381,8 @@ import {
   decideRecalcPricing,
   deliveryCheckRounds,
   draftInvoiceTotals,
+  getCustomer,
+  getCustomerPartsForCustomer,
   getDefaultRentalRates,
   getEffectiveDefaultMarkups,
   holdsDeposit,
@@ -1022,15 +1024,7 @@ export async function getConfigurationParametersByQuoteLineId(
   return { groups: groups.data ?? [], parameters: parameters.data ?? [] };
 }
 
-export async function getCustomer(
-  client: SupabaseClient<Database>,
-  customerId: string,
-  companyId?: string
-) {
-  let query = client.from("customers").select("*").eq("id", customerId);
-  if (companyId) query = query.eq("companyId", companyId);
-  return query.single();
-}
+export { getCustomer };
 
 export async function getCustomerContact(
   client: SupabaseClient<Database>,
@@ -1151,20 +1145,7 @@ export async function getCustomerShipping(
   return query.single();
 }
 
-/** @mcp read */
-export async function getCustomerPartsForCustomer(
-  client: SupabaseClient<Database>,
-  customerId: string,
-  companyId: string
-) {
-  return client
-    .from("customerPartToItem")
-    .select("id, customerPartId, customerPartRevision, itemId")
-    .eq("customerId", customerId)
-    .eq("companyId", companyId)
-    .order("customerPartId")
-    .order("customerPartRevision");
-}
+export { getCustomerPartsForCustomer };
 
 export async function getCustomerTax(
   client: SupabaseClient<Database>,
