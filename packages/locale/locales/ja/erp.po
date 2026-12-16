@@ -3519,11 +3519,14 @@ msgstr "ディメンションを追加"
 msgid "Add dimension to line {lineNumber}"
 msgstr "明細 {lineNumber} にディメンションを追加"
 
+msgid "Add employee"
+msgstr ""
+
 msgid "Add Employee"
 msgstr "従業員を追加"
 
-msgid "Add Entry"
-msgstr "エントリを追加"
+msgid "Add employee without email"
+msgstr ""
 
 msgid "Add Event"
 msgstr "イベント追加"
@@ -3704,6 +3707,9 @@ msgstr "プロパティを追加"
 msgid "Add PTO"
 msgstr "PTOを追加"
 
+msgid "Add punch"
+msgstr ""
+
 msgid "Add Purchase Order"
 msgstr "発注書を追加"
 
@@ -3853,6 +3859,9 @@ msgstr "ユニットを追加"
 
 msgid "Add Units"
 msgstr "個を追加"
+
+msgid "Add without email"
+msgstr ""
 
 #. placeholder {0}: copy.noun
 msgid "Add your first {0}"
@@ -5887,6 +5896,9 @@ msgstr ""
 
 msgid "Auto-numbering formats for orders, jobs, parts, and more"
 msgstr "受注、製造指図、部品などの自動採番フォーマット"
+
+msgid "Auto-poll"
+msgstr ""
 
 msgid "Auto-print {label}"
 msgstr "{label}を自動印刷"
@@ -7955,6 +7967,9 @@ msgstr "CLIN"
 msgid "CLIN / SLIN"
 msgstr "CLIN / SLIN"
 
+msgid "Clock enroll ID"
+msgstr ""
+
 msgid "Clock In"
 msgstr "作業開始"
 
@@ -7972,9 +7987,6 @@ msgstr "<0/>からクロックイン中"
 
 msgid "Clocked on your timecard"
 msgstr "タイムカードでクロック"
-
-msgid "Clocked out"
-msgstr "時間記録終了"
 
 msgid "Close"
 msgstr "閉じる"
@@ -8093,6 +8105,12 @@ msgstr "段取りを折りたたむ"
 
 msgid "Collapse subtree"
 msgstr "サブツリーを折りたたむ"
+
+msgid "Collect all punches"
+msgstr ""
+
+msgid "Collect Now"
+msgstr ""
 
 msgid "Color"
 msgstr "色"
@@ -8600,6 +8618,9 @@ msgid "Confirm Inventory Count"
 msgstr ""
 
 msgid "Confirm Mapping"
+msgstr ""
+
+msgid "Confirm Password"
 msgstr ""
 
 msgid "Confirm Skip"
@@ -9701,6 +9722,10 @@ msgstr "代わりに新しいStripe得意先を作成"
 msgid "Create a new version"
 msgstr "新しいバージョンを作成"
 
+#. placeholder {0}: company?.name ?? "Company"
+msgid "Create a password to join {0}. You will use it to sign in."
+msgstr ""
+
 msgid "Create a purchase order"
 msgstr "発注書を作成"
 
@@ -10031,6 +10056,9 @@ msgstr "{rfqCount, plural, one {#件の下書きの見積依頼を作成しま�
 
 msgid "Creates a draft supplier credit memo for the shipped quantities that have not been credited yet"
 msgstr "まだクレジットされていない出荷数量に対して、仕入先クレジットメモの下書きを作成します"
+
+msgid "Creates an active employee for timecards and shop floor use. They cannot log into ERP until you invite them with an email."
+msgstr ""
 
 msgid "Creates the 12 monthly periods for a fiscal year. Periods that already exist are kept."
 msgstr "会計年度の12ヶ月間の期間を作成します。既に存在する期間は保持されます。"
@@ -10665,6 +10693,9 @@ msgstr "休日"
 
 msgid "Day Rate"
 msgstr "日次レート"
+
+msgid "Day total"
+msgstr ""
 
 msgid "Day-to-day questions and hypercare after launch"
 msgstr "日々の質問とローンチ後のハイパーケア"
@@ -11836,7 +11867,10 @@ msgid "Directly Associated Unallowable"
 msgstr "直接関連する不許可費用"
 
 msgid "Disable"
-msgstr "無効にする"
+msgstr ""
+
+msgid "Disable auto-poll"
+msgstr ""
 
 msgid "Disabled"
 msgstr "無効"
@@ -13112,6 +13146,9 @@ msgstr "メールドメイン"
 msgid "Email isn't set up. Invoices are posted but not emailed, and each one shows as Not sent."
 msgstr "Emailが設定されていません。請求書は転記されますが、メールは送信されず、各請求書には「未送信」と表示されます。"
 
+msgid "Email me a magic link"
+msgstr ""
+
 msgid "Email notifications are not included in your company's current plan; email preferences will apply if they are enabled."
 msgstr "メール通知はあなたの会社の現在のプランに含まれていません。メール設定が有効になっている場合は適用されます。"
 
@@ -13207,10 +13244,13 @@ msgid "Enable accounting"
 msgstr "会計を有効にする"
 
 msgid "Enable Accounting"
-msgstr "会計を有効にする"
+msgstr ""
 
 msgid "Enable audit logging in settings to start tracking changes to your data."
 msgstr "設定で監査ログを有効にして、データへの変更の追跡を開始します。"
+
+msgid "Enable auto-poll"
+msgstr ""
 
 msgid "Enable browser notifications"
 msgstr "ブラウザー通知を有効にする"
@@ -13395,6 +13435,9 @@ msgstr "エンジニアリング担当者"
 msgid "Enroll"
 msgstr ""
 
+msgid "Enroll ID"
+msgstr ""
+
 msgid "Enter a batch number before setting the expiration date"
 msgstr "有効期限を設定する前にバッチ番号を入力してください"
 
@@ -13532,20 +13575,11 @@ msgstr "エンティティタイプは変更できません"
 msgid "Entry"
 msgstr ""
 
-msgid "Entry added"
-msgstr "エントリが追加されました"
-
 msgid "Entry Date"
 msgstr "エントリー日"
 
-msgid "Entry deleted"
-msgstr "エントリを削除"
-
 msgid "Entry Type"
 msgstr "エントリータイプ"
-
-msgid "Entry updated"
-msgstr "エントリーを更新しました"
 
 msgid "Entry window (days)"
 msgstr "エントリウィンドウ（日）"
@@ -15950,7 +15984,7 @@ msgid "Hour"
 msgstr "時間"
 
 msgid "hours"
-msgstr "時間"
+msgstr ""
 
 msgid "Hours"
 msgstr "時間"
@@ -16749,6 +16783,9 @@ msgstr "入力"
 msgid "Insert field"
 msgstr "フィールドを挿入"
 
+msgid "Insert punch"
+msgstr ""
+
 msgid "Insert token"
 msgstr "トークンを挿入"
 
@@ -17071,8 +17108,16 @@ msgstr "完成品としての在庫"
 msgid "Invite"
 msgstr "招待"
 
+#. placeholder {0}: person.firstName
+#. placeholder {1}: person.lastName
+msgid "Invite <0>{0} {1}</0> with an email so they can log into ERP. Existing timeclock PIN (if any) is kept."
+msgstr ""
+
 msgid "Invite Expired"
 msgstr "招待が期限切れになりました"
+
+msgid "Invite to ERP"
+msgstr ""
 
 msgid "Invited"
 msgstr "招待済み"
@@ -18083,6 +18128,9 @@ msgstr "最終実行"
 
 msgid "Last scheduled push {when}:"
 msgstr "最後にスケジュールされたプッシュ {when}:"
+
+msgid "Last seen"
+msgstr ""
 
 msgid "Last synced: <0/>"
 msgstr "最後に同期: <0/>"
@@ -19842,6 +19890,9 @@ msgstr "不足している情報"
 msgid "Missing Operations"
 msgstr "工程が不足しています"
 
+msgid "Missing punch"
+msgstr ""
+
 msgid "Missing Shipping Costs"
 msgstr "送料が不足しています"
 
@@ -20939,6 +20990,9 @@ msgstr "次回請求書の合計"
 msgid "Next page"
 msgstr "次のページ"
 
+msgid "Next pay period"
+msgstr ""
+
 msgid "Next Payment:"
 msgstr "次の支払い:"
 
@@ -21368,6 +21422,9 @@ msgstr "この拠点に従業員がいません"
 msgid "No employees found"
 msgstr "従業員が見つかりません"
 
+msgid "No employees found."
+msgstr ""
+
 msgid "No end"
 msgstr "終了日なし"
 
@@ -21547,6 +21604,9 @@ msgstr "アップストリームで利用可能なリスト変数がありませ
 
 msgid "No locations found."
 msgstr "ロケーションが見つかりません。"
+
+msgid "No login"
+msgstr ""
 
 msgid "No logo uploaded"
 msgstr "ロゴがアップロードされていません"
@@ -22043,9 +22103,6 @@ msgstr "税コードなし（免税・非課税）"
 
 msgid "No tax registration for {unregistered}"
 msgstr "{unregistered} の税登録なし"
-
-msgid "No time entries for this week"
-msgstr "今週のタイムエントリがありません"
 
 msgid "No time logged"
 msgstr "記録された時間がありません"
@@ -23172,6 +23229,9 @@ msgstr "仕入先・日数別オープン買掛金"
 msgid "Open Person"
 msgstr "個人を開く"
 
+msgid "Open person page"
+msgstr ""
+
 #. placeholder {0}: file.label
 msgid "Open photo: {0}"
 msgstr "写真を開く：{0}"
@@ -23434,6 +23494,9 @@ msgstr "IAS 21 に従って純資産残高を換算する際に使用するオ�
 
 msgid "Optional pages & sections"
 msgstr "オプションページとセクション"
+
+msgid "Optional. Matches the enroll ID programmed on the timeclock."
+msgstr ""
 
 msgid "Optional. Stops new purchase suggestions after this date."
 msgstr "オプション。この日付以降、新規の購買提案が行われなくなります。"
@@ -24042,6 +24105,9 @@ msgstr "パスキー"
 msgid "Passkeys are disabled"
 msgstr "パスキーは無効です"
 
+msgid "Password"
+msgstr ""
+
 msgid "Past due"
 msgstr "期限切れ"
 
@@ -24086,6 +24152,12 @@ msgstr "返済する"
 
 msgid "Pay expense"
 msgstr "費用を支払う"
+
+msgid "Pay period"
+msgstr ""
+
+msgid "Pay period length"
+msgstr ""
 
 msgid "Payables"
 msgstr "買掛金（デフォルト）"
@@ -24335,6 +24407,9 @@ msgstr "期間"
 
 msgid "Period {periodNumber}"
 msgstr "期間{periodNumber}"
+
+msgid "Period anchor date"
+msgstr ""
 
 msgid "Period close"
 msgstr "期間クローズ"
@@ -25110,6 +25185,9 @@ msgstr "前の日"
 msgid "Previous page"
 msgstr "前のページ"
 
+msgid "Previous pay period"
+msgstr ""
+
 msgid "Previous step"
 msgstr "前のステップ"
 
@@ -25605,6 +25683,9 @@ msgstr "Carbon勘定科目番号がプロバイダー勘定科目コードと正
 msgid "Proposed matches where the Carbon dimension value's name equals a provider option name exactly."
 msgstr "Carbonディメンション値の名前がプロバイダーオプション名と完全に一致する提案されたマッチ。"
 
+msgid "ProPunch / timeclock enroll id used on hardware punches"
+msgstr ""
+
 msgid "Protect the go-live date"
 msgstr "ゴーライブ日を保護する"
 
@@ -25701,6 +25782,9 @@ msgstr "在庫から引当"
 
 msgid "Pull, map, and load your data"
 msgstr "データをプル、マップ、ロードする"
+
+msgid "Punch time"
+msgstr ""
 
 msgid "Purchase"
 msgstr "購入"
@@ -27607,6 +27691,9 @@ msgstr "再印刷"
 msgid "Reprint job created"
 msgstr "再印刷製造指図が作成されました"
 
+msgid "Reprocess"
+msgstr ""
+
 msgid "Request"
 msgstr "リクエスト"
 
@@ -28971,6 +29058,12 @@ msgstr "下書きを保存"
 msgid "Save Method"
 msgstr "メソッドを保存"
 
+msgid "Save pay period"
+msgstr ""
+
+msgid "Save punch"
+msgstr ""
+
 msgid "Save Sample"
 msgstr ""
 
@@ -29323,7 +29416,7 @@ msgid "Search elements"
 msgstr "エレメントを検索"
 
 msgid "Search employees"
-msgstr "従業員を検索"
+msgstr ""
 
 msgid "Search employees..."
 msgstr "従業員を検索..."
@@ -29879,6 +29972,9 @@ msgstr "送信エラー"
 
 msgid "Send Estimate {serviceJobId}"
 msgstr "見積を送信 {serviceJobId}"
+
+msgid "Send invite"
+msgstr ""
 
 msgid "Send Invite"
 msgstr "招待を送信"
@@ -30857,6 +30953,9 @@ msgstr "シャッフル"
 msgid "Sign here"
 msgstr "ここに署名してください"
 
+msgid "Sign in"
+msgstr ""
+
 msgid "Sign in here instead"
 msgstr "代わりにここでサインインしてください"
 
@@ -30877,6 +30976,9 @@ msgstr "Outlookでサインイン"
 
 msgid "Sign in with Passkey"
 msgstr "パスキーでサインイン"
+
+msgid "Sign in with password"
+msgstr ""
 
 msgid "Sign out"
 msgstr "ログアウト"
@@ -34013,6 +34115,9 @@ msgstr "プロバイダーはディメンションターゲットを提供して
 msgid "The provider returned no tax rates — check the connection and reload."
 msgstr "プロバイダーが税率を返していません。接続を確認して再度読み込んでください。"
 
+msgid "The punch grid groups clocks into this period. Turn timecards on at Settings → Time. Clocks themselves are under People → Timeclocks."
+msgstr ""
+
 #. placeholder {0}: formatter.format(invoicedOption)
 msgid "The purchase option is already invoiced at {0}. Exercise it at that price, or delete the invoice first."
 msgstr "購入オプションはすでに{0}で請求済です。その価格で実行するか、最初に請求書を削除してください。"
@@ -35293,6 +35398,9 @@ msgstr "タイムカード設定が更新されました"
 msgid "Timecards"
 msgstr "タイムカード"
 
+msgid "Timeclocks"
+msgstr ""
+
 msgid "Timekeeping"
 msgstr "労務管理"
 
@@ -36309,6 +36417,9 @@ msgid "Unmapped dimension values"
 msgstr "マップされていないディメンション値"
 
 msgid "Unmapped Extracted Lines"
+msgstr ""
+
+msgid "Unmapped punches"
 msgstr ""
 
 msgid "Unmapped tax codes"

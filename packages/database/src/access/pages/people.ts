@@ -20,8 +20,17 @@ export const PAGES = [
     id: "people.timecards",
     label: "Timecards",
     maxLevel: "Full",
-    tables: ["timeCardEntry"],
-    paths: ["/x/people/timecard"]
+    tables: [
+      "timeCardEntry",
+      "timeCardPunch",
+      "timeClockDevice",
+      "timeClockPunch"
+    ],
+    paths: [
+      "/x/people/timecard",
+      "/x/people/timeclocks",
+      "/x/person/$personId/timecard"
+    ]
   },
   {
     id: "people.attributes",

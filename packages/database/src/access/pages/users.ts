@@ -24,7 +24,8 @@ export const PAGES = [
       "/x/users/bulk-edit-permissions",
       "/x/users/deactivate",
       "/x/users/resend-invite",
-      "/x/users/revoke-invite"
+      "/x/users/revoke-invite",
+      "/x/person/$personId/promote"
     ]
   },
   {

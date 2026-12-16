@@ -3519,11 +3519,14 @@ msgstr "Boyut ekle"
 msgid "Add dimension to line {lineNumber}"
 msgstr "{lineNumber} satırına boyut ekle"
 
+msgid "Add employee"
+msgstr ""
+
 msgid "Add Employee"
 msgstr "Çalışan Ekle"
 
-msgid "Add Entry"
-msgstr "Giri Ekle"
+msgid "Add employee without email"
+msgstr ""
 
 msgid "Add Event"
 msgstr "Olay Ekle"
@@ -3704,6 +3707,9 @@ msgstr "Özellik Ekle"
 msgid "Add PTO"
 msgstr "İzin ekle"
 
+msgid "Add punch"
+msgstr ""
+
 msgid "Add Purchase Order"
 msgstr "Satın alma siparişi ekle"
 
@@ -3853,6 +3859,9 @@ msgstr "Birim Ekle"
 
 msgid "Add Units"
 msgstr "Adet Ekle"
+
+msgid "Add without email"
+msgstr ""
 
 #. placeholder {0}: copy.noun
 msgid "Add your first {0}"
@@ -5887,6 +5896,9 @@ msgstr ""
 
 msgid "Auto-numbering formats for orders, jobs, parts, and more"
 msgstr "Siparisler, iş emirleri, parçalar ve daha fazlası için otomatik numaralandırma biçimleri"
+
+msgid "Auto-poll"
+msgstr ""
 
 msgid "Auto-print {label}"
 msgstr "{label} otomatik yazdır"
@@ -7955,6 +7967,9 @@ msgstr "CLIN"
 msgid "CLIN / SLIN"
 msgstr "CLIN / SLIN"
 
+msgid "Clock enroll ID"
+msgstr ""
+
 msgid "Clock In"
 msgstr "İş başlangıcı"
 
@@ -7972,9 +7987,6 @@ msgstr "<0/> tarihinden beri saatlenmiş"
 
 msgid "Clocked on your timecard"
 msgstr "Zaman kartında kaydedildi"
-
-msgid "Clocked out"
-msgstr "Vardiyasından çıktı"
 
 msgid "Close"
 msgstr "Kapat"
@@ -8093,6 +8105,12 @@ msgstr "Kurulumu Daralt"
 
 msgid "Collapse subtree"
 msgstr "Alt ağacı daralt"
+
+msgid "Collect all punches"
+msgstr ""
+
+msgid "Collect Now"
+msgstr ""
 
 msgid "Color"
 msgstr "Renk"
@@ -8600,6 +8618,9 @@ msgid "Confirm Inventory Count"
 msgstr ""
 
 msgid "Confirm Mapping"
+msgstr ""
+
+msgid "Confirm Password"
 msgstr ""
 
 msgid "Confirm Skip"
@@ -9701,6 +9722,10 @@ msgstr "Bunun yerine yeni bir Stripe müşterisi oluşturun"
 msgid "Create a new version"
 msgstr "Yeni bir sürüm oluşturun"
 
+#. placeholder {0}: company?.name ?? "Company"
+msgid "Create a password to join {0}. You will use it to sign in."
+msgstr ""
+
 msgid "Create a purchase order"
 msgstr "Satın alma siparişi oluştur"
 
@@ -10031,6 +10056,9 @@ msgstr "{rfqCount, plural, one {# taslak teklif talebi} other {# taslak teklif t
 
 msgid "Creates a draft supplier credit memo for the shipped quantities that have not been credited yet"
 msgstr "Henüz ödenmemiş sevkiyat miktarları için taslak bir tedarikçi alacak dekontu oluşturur"
+
+msgid "Creates an active employee for timecards and shop floor use. They cannot log into ERP until you invite them with an email."
+msgstr ""
 
 msgid "Creates the 12 monthly periods for a fiscal year. Periods that already exist are kept."
 msgstr "Mali yıl için 12 aylık dönem oluşturur. Zaten mevcut olan dönemler korunur."
@@ -10665,6 +10693,9 @@ msgstr "Tatil"
 
 msgid "Day Rate"
 msgstr "Günlük Oran"
+
+msgid "Day total"
+msgstr ""
 
 msgid "Day-to-day questions and hypercare after launch"
 msgstr "Günlük sorular ve başlatmadan sonra hiper bakım"
@@ -11836,7 +11867,10 @@ msgid "Directly Associated Unallowable"
 msgstr "Doğrudan İlişkili İzin Verilmeyen"
 
 msgid "Disable"
-msgstr "Devre Dışı Bırak"
+msgstr ""
+
+msgid "Disable auto-poll"
+msgstr ""
 
 msgid "Disabled"
 msgstr "Devre Dışı"
@@ -13112,6 +13146,9 @@ msgstr "E-posta Etki Alanları"
 msgid "Email isn't set up. Invoices are posted but not emailed, and each one shows as Not sent."
 msgstr "E-posta ayarlanmamış. Faturalar muhasebeleştirilir ancak e-posta ile gönderilmez ve her biri Gönderilmedi olarak görünür."
 
+msgid "Email me a magic link"
+msgstr ""
+
 msgid "Email notifications are not included in your company's current plan; email preferences will apply if they are enabled."
 msgstr "E-posta bildirimleri şirketinizin mevcut planına dahil değildir; e-posta tercihleriniz etkinleştirildiğinde uygulanacaktır."
 
@@ -13207,10 +13244,13 @@ msgid "Enable accounting"
 msgstr "Muhasebe'yi Etkinleştir"
 
 msgid "Enable Accounting"
-msgstr "Muhasebe'yi Etkinleştir"
+msgstr ""
 
 msgid "Enable audit logging in settings to start tracking changes to your data."
 msgstr "Verilerinizi izlemeye başlamak için ayarlar'dan denetim günlüklemesini etkinleştirin."
+
+msgid "Enable auto-poll"
+msgstr ""
 
 msgid "Enable browser notifications"
 msgstr "Tarayıcı bildirimlerini etkinleştir"
@@ -13395,6 +13435,9 @@ msgstr "Mühendislik İlgili Kişi"
 msgid "Enroll"
 msgstr ""
 
+msgid "Enroll ID"
+msgstr ""
+
 msgid "Enter a batch number before setting the expiration date"
 msgstr "Son kullanma tarihini ayarlamadan önce bir parti numarası girin"
 
@@ -13532,20 +13575,11 @@ msgstr "Varlık türü değiştirilemez"
 msgid "Entry"
 msgstr ""
 
-msgid "Entry added"
-msgstr "Girdi eklendi"
-
 msgid "Entry Date"
 msgstr "Giriş Tarihi"
 
-msgid "Entry deleted"
-msgstr "Kayıt silindi"
-
 msgid "Entry Type"
 msgstr "Giriş Türü"
-
-msgid "Entry updated"
-msgstr "Giriş güncellendi"
 
 msgid "Entry window (days)"
 msgstr "Giriş Penceresi (gün)"
@@ -15950,7 +15984,7 @@ msgid "Hour"
 msgstr "Saat"
 
 msgid "hours"
-msgstr "saat"
+msgstr ""
 
 msgid "Hours"
 msgstr "Saatler"
@@ -16749,6 +16783,9 @@ msgstr "Girişler"
 msgid "Insert field"
 msgstr "Alan ekle"
 
+msgid "Insert punch"
+msgstr ""
+
 msgid "Insert token"
 msgstr "Token ekle"
 
@@ -17071,8 +17108,16 @@ msgstr "Envanter, mamul olarak"
 msgid "Invite"
 msgstr "Davet et"
 
+#. placeholder {0}: person.firstName
+#. placeholder {1}: person.lastName
+msgid "Invite <0>{0} {1}</0> with an email so they can log into ERP. Existing timeclock PIN (if any) is kept."
+msgstr ""
+
 msgid "Invite Expired"
 msgstr "Davet Süresi Doldu"
+
+msgid "Invite to ERP"
+msgstr ""
 
 msgid "Invited"
 msgstr "Davetli"
@@ -18083,6 +18128,9 @@ msgstr "Son Çalıştırma"
 
 msgid "Last scheduled push {when}:"
 msgstr "Son planlanan gönderim {when}:"
+
+msgid "Last seen"
+msgstr ""
 
 msgid "Last synced: <0/>"
 msgstr "Son senkronizasyon: <0/>"
@@ -19842,6 +19890,9 @@ msgstr "Eksik Bilgi"
 msgid "Missing Operations"
 msgstr "Eksik operasyonlar"
 
+msgid "Missing punch"
+msgstr ""
+
 msgid "Missing Shipping Costs"
 msgstr "Eksik nakliye bedelleri"
 
@@ -20939,6 +20990,9 @@ msgstr "Sonraki fatura toplamı"
 msgid "Next page"
 msgstr "Sonraki sayfa"
 
+msgid "Next pay period"
+msgstr ""
+
 msgid "Next Payment:"
 msgstr "Sonraki Ödeme:"
 
@@ -21368,6 +21422,9 @@ msgstr "Bu lokasyonda çalışan yok"
 msgid "No employees found"
 msgstr "Hiç çalışan bulunamadı"
 
+msgid "No employees found."
+msgstr ""
+
 msgid "No end"
 msgstr "Bitiş tarihi yok"
 
@@ -21547,6 +21604,9 @@ msgstr "Yukarı akışta kullanılabilir liste değişkeni yok."
 
 msgid "No locations found."
 msgstr "Konum bulunamadı."
+
+msgid "No login"
+msgstr ""
 
 msgid "No logo uploaded"
 msgstr "Yüklenmiş logo yok"
@@ -22043,9 +22103,6 @@ msgstr "Vergi kodu yok (muaf veya vergilendirilmeyen)"
 
 msgid "No tax registration for {unregistered}"
 msgstr "{unregistered} için vergi kaydı yok"
-
-msgid "No time entries for this week"
-msgstr "Bu hafta için zaman girişi yok"
 
 msgid "No time logged"
 msgstr "Kaydedilen zaman yok"
@@ -23172,6 +23229,9 @@ msgstr "Tedarikçi ve yaşa göre açık borçlar"
 msgid "Open Person"
 msgstr "Açık Kişi"
 
+msgid "Open person page"
+msgstr ""
+
 #. placeholder {0}: file.label
 msgid "Open photo: {0}"
 msgstr "Fotoğrafı aç: {0}"
@@ -23434,6 +23494,9 @@ msgstr "Özkaynak bakiyelerini IAS 21'e göre çevirirken kullanılan isteğe ba
 
 msgid "Optional pages & sections"
 msgstr "İsteğe bağlı sayfalar ve bölümler"
+
+msgid "Optional. Matches the enroll ID programmed on the timeclock."
+msgstr ""
 
 msgid "Optional. Stops new purchase suggestions after this date."
 msgstr "İsteğe bağlı. Bu tarihten sonra yeni satın alma önerilerini durdurur."
@@ -24042,6 +24105,9 @@ msgstr "Geçiş Anahtarları"
 msgid "Passkeys are disabled"
 msgstr "Geçiş Anahtarları Devre Dışı Bırakılmış"
 
+msgid "Password"
+msgstr ""
+
 msgid "Past due"
 msgstr "Vadesi geçmiş"
 
@@ -24086,6 +24152,12 @@ msgstr "Geri Öde"
 
 msgid "Pay expense"
 msgstr "Gider Öde"
+
+msgid "Pay period"
+msgstr ""
+
+msgid "Pay period length"
+msgstr ""
 
 msgid "Payables"
 msgstr "Borçlar"
@@ -24335,6 +24407,9 @@ msgstr "Dönem"
 
 msgid "Period {periodNumber}"
 msgstr "Dönem {periodNumber}"
+
+msgid "Period anchor date"
+msgstr ""
 
 msgid "Period close"
 msgstr "Dönem Kapanışı"
@@ -25110,6 +25185,9 @@ msgstr "Önceki Gün"
 msgid "Previous page"
 msgstr "Önceki sayfa"
 
+msgid "Previous pay period"
+msgstr ""
+
 msgid "Previous step"
 msgstr "Önceki adım"
 
@@ -25605,6 +25683,9 @@ msgstr "Carbon hesap numarasının sağlayıcı hesap koduyla tam olarak eşleş
 msgid "Proposed matches where the Carbon dimension value's name equals a provider option name exactly."
 msgstr "Carbon boyut değerinin adı sağlayıcı seçeneğinin adıyla tamamen eşleştiği önerilen eşlemeler."
 
+msgid "ProPunch / timeclock enroll id used on hardware punches"
+msgstr ""
+
 msgid "Protect the go-live date"
 msgstr "Go-live tarihini koruyun"
 
@@ -25701,6 +25782,9 @@ msgstr "Stoktan kullan"
 
 msgid "Pull, map, and load your data"
 msgstr "Verilerinizi çekin, eşleyin ve yükleyin"
+
+msgid "Punch time"
+msgstr ""
 
 msgid "Purchase"
 msgstr "Satın Alma"
@@ -27607,6 +27691,9 @@ msgstr "Yeniden Yazdır"
 msgid "Reprint job created"
 msgstr "Yeniden yazdırma İş emri oluşturuldu"
 
+msgid "Reprocess"
+msgstr ""
+
 msgid "Request"
 msgstr "İstek"
 
@@ -28971,6 +29058,12 @@ msgstr "Taslağı Kaydet"
 msgid "Save Method"
 msgstr "Yöntemi Kaydet"
 
+msgid "Save pay period"
+msgstr ""
+
+msgid "Save punch"
+msgstr ""
+
 msgid "Save Sample"
 msgstr ""
 
@@ -29323,7 +29416,7 @@ msgid "Search elements"
 msgstr "Elemanları Ara"
 
 msgid "Search employees"
-msgstr "Çalışanlarda ara"
+msgstr ""
 
 msgid "Search employees..."
 msgstr "Çalışanları ara..."
@@ -29879,6 +29972,9 @@ msgstr "Gönderme Hatası"
 
 msgid "Send Estimate {serviceJobId}"
 msgstr "Tahmini Gönder {serviceJobId}"
+
+msgid "Send invite"
+msgstr ""
 
 msgid "Send Invite"
 msgstr "Davet Gönder"
@@ -30857,6 +30953,9 @@ msgstr "Karıştır"
 msgid "Sign here"
 msgstr "Buraya imza at"
 
+msgid "Sign in"
+msgstr ""
+
 msgid "Sign in here instead"
 msgstr "Bunun yerine buraya giriş yap"
 
@@ -30877,6 +30976,9 @@ msgstr "Outlook ile giriş yap"
 
 msgid "Sign in with Passkey"
 msgstr "Geçiş anahtarıyla giriş yapın"
+
+msgid "Sign in with password"
+msgstr ""
 
 msgid "Sign out"
 msgstr "Çıkış yap"
@@ -34013,6 +34115,9 @@ msgstr "Sağlayıcı boyut hedefleri sunmaz. Önce sağlayıcıda özelliği etk
 msgid "The provider returned no tax rates — check the connection and reload."
 msgstr "Sağlayıcı hiçbir vergi oranı döndürmedi — bağlantıyı kontrol edin ve yeniden yükleyin."
 
+msgid "The punch grid groups clocks into this period. Turn timecards on at Settings → Time. Clocks themselves are under People → Timeclocks."
+msgstr ""
+
 #. placeholder {0}: formatter.format(invoicedOption)
 msgid "The purchase option is already invoiced at {0}. Exercise it at that price, or delete the invoice first."
 msgstr "Satın alma seçeneği zaten {0}'da faturalandırıldı. O fiyattan kullanın veya önce faturayı silin."
@@ -35293,6 +35398,9 @@ msgstr "Zaman kartı ayarları güncellendi"
 msgid "Timecards"
 msgstr "Puantaj"
 
+msgid "Timeclocks"
+msgstr ""
+
 msgid "Timekeeping"
 msgstr "Zaman takibi"
 
@@ -36309,6 +36417,9 @@ msgid "Unmapped dimension values"
 msgstr "Eşlenmemiş boyut değerleri"
 
 msgid "Unmapped Extracted Lines"
+msgstr ""
+
+msgid "Unmapped punches"
 msgstr ""
 
 msgid "Unmapped tax codes"

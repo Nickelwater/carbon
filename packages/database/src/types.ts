@@ -8789,6 +8789,8 @@ export type Database = {
           operationIdleTimeoutMinutes: number | null;
           operationsDispatchNotificationGroup: string[] | null;
           otherDispatchNotificationGroup: string[] | null;
+          payPeriodAnchorDate: string;
+          payPeriodLengthDays: number;
           pickMadePartsOnRelease: boolean;
           planningWeekStartDay: Database["public"]["Enums"]["weekStartDay"];
           planReorderPointItemsFromStock: boolean;
@@ -8903,6 +8905,8 @@ export type Database = {
           operationIdleTimeoutMinutes?: number | null;
           operationsDispatchNotificationGroup?: string[] | null;
           otherDispatchNotificationGroup?: string[] | null;
+          payPeriodAnchorDate?: string;
+          payPeriodLengthDays?: number;
           pickMadePartsOnRelease?: boolean;
           planningWeekStartDay?: Database["public"]["Enums"]["weekStartDay"];
           planReorderPointItemsFromStock?: boolean;
@@ -9016,6 +9020,8 @@ export type Database = {
           operationIdleTimeoutMinutes?: number | null;
           operationsDispatchNotificationGroup?: string[] | null;
           otherDispatchNotificationGroup?: string[] | null;
+          payPeriodAnchorDate?: string;
+          payPeriodLengthDays?: number;
           pickMadePartsOnRelease?: boolean;
           planningWeekStartDay?: Database["public"]["Enums"]["weekStartDay"];
           planReorderPointItemsFromStock?: boolean;
@@ -19124,6 +19130,7 @@ export type Database = {
           customFields: Json | null;
           defaultStorageUnitId: string | null;
           departmentId: string | null;
+          enrollId: string | null;
           flsaStatus: Database["public"]["Enums"]["flsaStatus"] | null;
           id: string;
           isOfficer: boolean;
@@ -19144,6 +19151,7 @@ export type Database = {
           customFields?: Json | null;
           defaultStorageUnitId?: string | null;
           departmentId?: string | null;
+          enrollId?: string | null;
           flsaStatus?: Database["public"]["Enums"]["flsaStatus"] | null;
           id: string;
           isOfficer?: boolean;
@@ -19163,6 +19171,7 @@ export type Database = {
           customFields?: Json | null;
           defaultStorageUnitId?: string | null;
           departmentId?: string | null;
+          enrollId?: string | null;
           flsaStatus?: Database["public"]["Enums"]["flsaStatus"] | null;
           id?: string;
           isOfficer?: boolean;
@@ -87457,6 +87466,432 @@ export type Database = {
           }
         ];
       };
+      timeCardPunch: {
+        Row: {
+          companyId: string
+          createdAt: string
+          createdBy: string
+          employeeId: string
+          id: string
+          note: string | null
+          punchedAt: string
+          source: string
+          timeClockPunchId: string | null
+          updatedAt: string | null
+          updatedBy: string | null
+        }
+        Insert: {
+          companyId: string
+          createdAt?: string
+          createdBy: string
+          employeeId: string
+          id?: string
+          note?: string | null
+          punchedAt: string
+          source: string
+          timeClockPunchId?: string | null
+          updatedAt?: string | null
+          updatedBy?: string | null
+        }
+        Update: {
+          companyId?: string
+          createdAt?: string
+          createdBy?: string
+          employeeId?: string
+          id?: string
+          note?: string | null
+          punchedAt?: string
+          source?: string
+          timeClockPunchId?: string | null
+          updatedAt?: string | null
+          updatedBy?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "timeCardPunch_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "company"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "customFieldTables"
+            referencedColumns: ["companyId"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "integrations"
+            referencedColumns: ["companyId"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_employeeId_fkey"
+            columns: ["employeeId"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_employeeId_fkey"
+            columns: ["employeeId"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_employeeId_fkey"
+            columns: ["employeeId"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_employeeId_fkey"
+            columns: ["employeeId"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_employeeId_fkey"
+            columns: ["employeeId"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_timeClockPunchId_fkey"
+            columns: ["timeClockPunchId", "companyId"]
+            isOneToOne: false
+            referencedRelation: "timeClockPunch"
+            referencedColumns: ["id", "companyId"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeCardPunch_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          }
+        ]
+      }
+      timeClockDevice: {
+        Row: {
+          autoPoll: boolean
+          companyId: string
+          createdAt: string
+          createdBy: string
+          enabled: boolean
+          firmware: string | null
+          id: string
+          lastRegAt: string | null
+          lastSeenAt: string | null
+          modelName: string | null
+          name: string | null
+          pollIntervalSeconds: number
+          serialNumber: string
+          updatedAt: string | null
+          updatedBy: string | null
+        }
+        Insert: {
+          autoPoll?: boolean
+          companyId: string
+          createdAt?: string
+          createdBy: string
+          enabled?: boolean
+          firmware?: string | null
+          id?: string
+          lastRegAt?: string | null
+          lastSeenAt?: string | null
+          modelName?: string | null
+          name?: string | null
+          pollIntervalSeconds?: number
+          serialNumber: string
+          updatedAt?: string | null
+          updatedBy?: string | null
+        }
+        Update: {
+          autoPoll?: boolean
+          companyId?: string
+          createdAt?: string
+          createdBy?: string
+          enabled?: boolean
+          firmware?: string | null
+          id?: string
+          lastRegAt?: string | null
+          lastSeenAt?: string | null
+          modelName?: string | null
+          name?: string | null
+          pollIntervalSeconds?: number
+          serialNumber?: string
+          updatedAt?: string | null
+          updatedBy?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "timeClockDevice_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeClockDevice_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "company"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeClockDevice_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "customFieldTables"
+            referencedColumns: ["companyId"]
+          },
+          {
+            foreignKeyName: "timeClockDevice_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "integrations"
+            referencedColumns: ["companyId"]
+          },
+          {
+            foreignKeyName: "timeClockDevice_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeClockDevice_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeClockDevice_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeClockDevice_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeClockDevice_createdBy_fkey"
+            columns: ["createdBy"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          },
+          {
+            foreignKeyName: "timeClockDevice_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employeeSummary"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeClockDevice_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeClockDevice_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "employeesAcrossCompanies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeClockDevice_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "user"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeClockDevice_updatedBy_fkey"
+            columns: ["updatedBy"]
+            isOneToOne: false
+            referencedRelation: "userDefaults"
+            referencedColumns: ["userId"]
+          }
+        ]
+      }
+      timeClockPunch: {
+        Row: {
+          companyId: string
+          createdAt: string
+          deviceId: string
+          employeeId: string | null
+          enrollId: string
+          error: string | null
+          event: number
+          id: string
+          inout: number | null
+          mode: number
+          punchedAt: string
+          raw: Json
+          serialNumber: string
+          status: string
+          timeCardEntryId: string | null
+        }
+        Insert: {
+          companyId: string
+          createdAt?: string
+          deviceId: string
+          employeeId?: string | null
+          enrollId: string
+          error?: string | null
+          event?: number
+          id?: string
+          inout?: number | null
+          mode?: number
+          punchedAt: string
+          raw: Json
+          serialNumber: string
+          status?: string
+          timeCardEntryId?: string | null
+        }
+        Update: {
+          companyId?: string
+          createdAt?: string
+          deviceId?: string
+          employeeId?: string | null
+          enrollId?: string
+          error?: string | null
+          event?: number
+          id?: string
+          inout?: number | null
+          mode?: number
+          punchedAt?: string
+          raw?: Json
+          serialNumber?: string
+          status?: string
+          timeCardEntryId?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "timeClockPunch_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeClockPunch_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "company"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "timeClockPunch_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "customFieldTables"
+            referencedColumns: ["companyId"]
+          },
+          {
+            foreignKeyName: "timeClockPunch_companyId_fkey"
+            columns: ["companyId"]
+            isOneToOne: false
+            referencedRelation: "integrations"
+            referencedColumns: ["companyId"]
+          },
+          {
+            foreignKeyName: "timeClockPunch_deviceId_companyId_fkey"
+            columns: ["deviceId", "companyId"]
+            isOneToOne: false
+            referencedRelation: "timeClockDevice"
+            referencedColumns: ["id", "companyId"]
+          }
+        ]
+      }
       timesheetCertification: {
         Row: {
           certifiedAt: string;
@@ -98585,8 +99020,10 @@ export type Database = {
           operationSupplierProcessId: string | null;
           operationType: Database["public"]["Enums"]["operationType"];
           operationUnitCost: number;
+          operatorAttention: number | null;
           order: number;
           overheadRate: number;
+          partsPerCycle: number | null;
           priority: number;
           procedureId: string | null;
           processId: string;
@@ -98595,12 +99032,14 @@ export type Database = {
           quantityScrapped: number | null;
           readyAt: string | null;
           reworkId: string | null;
+          setupRate: number | null;
           setupTime: number;
           setupUnit: Database["public"]["Enums"]["factor"];
           startDate: string | null;
           status: Database["public"]["Enums"]["jobOperationStatus"];
           tags: string[] | null;
           targetQuantity: number | null;
+          timeBasis: Database["public"]["Enums"]["operationTimeBasis"] | null;
           updatedAt: string | null;
           updatedBy: string | null;
           workCenterId: string | null;
@@ -98639,8 +99078,10 @@ export type Database = {
           operationSupplierProcessId?: string | null;
           operationType?: Database["public"]["Enums"]["operationType"] | null;
           operationUnitCost?: number | null;
+          operatorAttention?: number | null;
           order?: number | null;
           overheadRate?: number | null;
+          partsPerCycle?: number | null;
           priority?: number | null;
           procedureId?: string | null;
           processId?: string | null;
@@ -98649,12 +99090,14 @@ export type Database = {
           quantityScrapped?: number | null;
           readyAt?: string | null;
           reworkId?: string | null;
+          setupRate?: number | null;
           setupTime?: number | null;
           setupUnit?: Database["public"]["Enums"]["factor"] | null;
           startDate?: string | null;
           status?: Database["public"]["Enums"]["jobOperationStatus"] | null;
           tags?: string[] | null;
           targetQuantity?: number | null;
+          timeBasis?: Database["public"]["Enums"]["operationTimeBasis"] | null;
           updatedAt?: string | null;
           updatedBy?: string | null;
           workCenterId?: string | null;
@@ -98692,8 +99135,10 @@ export type Database = {
           operationSupplierProcessId?: string | null;
           operationType?: Database["public"]["Enums"]["operationType"] | null;
           operationUnitCost?: number | null;
+          operatorAttention?: number | null;
           order?: number | null;
           overheadRate?: number | null;
+          partsPerCycle?: number | null;
           priority?: number | null;
           procedureId?: string | null;
           processId?: string | null;
@@ -98702,12 +99147,14 @@ export type Database = {
           quantityScrapped?: number | null;
           readyAt?: string | null;
           reworkId?: string | null;
+          setupRate?: number | null;
           setupTime?: number | null;
           setupUnit?: Database["public"]["Enums"]["factor"] | null;
           startDate?: string | null;
           status?: Database["public"]["Enums"]["jobOperationStatus"] | null;
           tags?: string[] | null;
           targetQuantity?: number | null;
+          timeBasis?: Database["public"]["Enums"]["operationTimeBasis"] | null;
           updatedAt?: string | null;
           updatedBy?: string | null;
           workCenterId?: string | null;
@@ -99027,8 +99474,10 @@ export type Database = {
           operationSupplierProcessId: string | null;
           operationType: Database["public"]["Enums"]["operationType"];
           operationUnitCost: number;
+          operatorAttention: number | null;
           order: number;
           overheadRate: number;
+          partsPerCycle: number | null;
           priority: number;
           procedureId: string | null;
           processId: string;
@@ -99037,12 +99486,14 @@ export type Database = {
           quantityScrapped: number | null;
           readyAt: string | null;
           reworkId: string | null;
+          setupRate: number | null;
           setupTime: number;
           setupUnit: Database["public"]["Enums"]["factor"];
           startDate: string | null;
           status: Database["public"]["Enums"]["jobOperationStatus"];
           tags: string[] | null;
           targetQuantity: number | null;
+          timeBasis: Database["public"]["Enums"]["operationTimeBasis"] | null;
           updatedAt: string | null;
           updatedBy: string | null;
           workCenterId: string | null;
@@ -102562,6 +103013,7 @@ export type Database = {
           createdAt: string;
           createdBy: string;
           customFields: Json | null;
+          customerPartSummary: string | null;
           defaultMethodType: Database["public"]["Enums"]["methodType"] | null;
           description: string | null;
           externalId: Json | null;
@@ -118538,6 +118990,7 @@ export type Database = {
         | "Completed"
         | "Skipped";
       oeeImpact: "Down" | "Planned" | "Impact" | "No Impact";
+      operationTimeBasis: "Piece" | "Cycle";
       operationType:
         | "Process"
         | "Assembly"

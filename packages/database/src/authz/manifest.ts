@@ -1878,6 +1878,23 @@ export const manifest = {
     ),
     delete: inCompany("companyId", "delete")
   }),
+  timeCardPunch: policies({
+    select: or(
+      and(owner("employeeId"), inCompany("companyId", "employee")),
+      inCompany("companyId", "view")
+    ),
+    insert: or(
+      and(owner("employeeId"), inCompany("companyId", "employee")),
+      inCompany("companyId", "create")
+    ),
+    update: or(
+      and(owner("employeeId"), inCompany("companyId", "employee")),
+      inCompany("companyId", "update")
+    ),
+    delete: inCompany("companyId", "delete")
+  }),
+  timeClockDevice: company(),
+  timeClockPunch: company(),
   // Government contracting Phase 5a: weekly certification and the DCAA
   // correction trail. Only the timesheet server functions write them, with
   // Kysely. The owner reads their own rows; projects_view reads every row.

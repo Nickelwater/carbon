@@ -3519,11 +3519,14 @@ msgstr "Agregar dimensión"
 msgid "Add dimension to line {lineNumber}"
 msgstr "Agregar dimensión a la línea {lineNumber}"
 
+msgid "Add employee"
+msgstr ""
+
 msgid "Add Employee"
 msgstr "Agregar empleado"
 
-msgid "Add Entry"
-msgstr "Agregar entrada"
+msgid "Add employee without email"
+msgstr ""
 
 msgid "Add Event"
 msgstr "Agregar Evento"
@@ -3704,6 +3707,9 @@ msgstr "Agregar propiedad"
 msgid "Add PTO"
 msgstr "Agregar PTO"
 
+msgid "Add punch"
+msgstr ""
+
 msgid "Add Purchase Order"
 msgstr "Agregar orden de compra"
 
@@ -3853,6 +3859,9 @@ msgstr "Agregar Unidad"
 
 msgid "Add Units"
 msgstr "Agregar unidades"
+
+msgid "Add without email"
+msgstr ""
 
 #. placeholder {0}: copy.noun
 msgid "Add your first {0}"
@@ -5887,6 +5896,9 @@ msgstr ""
 
 msgid "Auto-numbering formats for orders, jobs, parts, and more"
 msgstr "Formatos de numeración automática para pedidos, órdenes de trabajo, piezas y más"
+
+msgid "Auto-poll"
+msgstr ""
 
 msgid "Auto-print {label}"
 msgstr "Imprimir automáticamente {label}"
@@ -7955,6 +7967,9 @@ msgstr "CLIN"
 msgid "CLIN / SLIN"
 msgstr "CLIN / SLIN"
 
+msgid "Clock enroll ID"
+msgstr ""
+
 msgid "Clock In"
 msgstr "Fichar entrada"
 
@@ -7972,9 +7987,6 @@ msgstr "Fichado desde <0/>"
 
 msgid "Clocked on your timecard"
 msgstr "Registrado en tu hoja de tiempo"
-
-msgid "Clocked out"
-msgstr "Marcado salida"
 
 msgid "Close"
 msgstr "Cerrar"
@@ -8093,6 +8105,12 @@ msgstr "Contraer preparación"
 
 msgid "Collapse subtree"
 msgstr "Contraer subárbol"
+
+msgid "Collect all punches"
+msgstr ""
+
+msgid "Collect Now"
+msgstr ""
 
 msgid "Color"
 msgstr "Color"
@@ -8600,6 +8618,9 @@ msgid "Confirm Inventory Count"
 msgstr ""
 
 msgid "Confirm Mapping"
+msgstr ""
+
+msgid "Confirm Password"
 msgstr ""
 
 msgid "Confirm Skip"
@@ -9701,6 +9722,10 @@ msgstr "Crear un nuevo cliente de Stripe en su lugar"
 msgid "Create a new version"
 msgstr "Crear una nueva versión"
 
+#. placeholder {0}: company?.name ?? "Company"
+msgid "Create a password to join {0}. You will use it to sign in."
+msgstr ""
+
 msgid "Create a purchase order"
 msgstr "Crear una orden de compra"
 
@@ -10031,6 +10056,9 @@ msgstr "Crea {rfqCount, plural, one {# RFQ en borrador} other {# RFQs en borrado
 
 msgid "Creates a draft supplier credit memo for the shipped quantities that have not been credited yet"
 msgstr "Crea un borrador de nota de crédito del proveedor para las cantidades enviadas que aún no han sido acreditadas"
+
+msgid "Creates an active employee for timecards and shop floor use. They cannot log into ERP until you invite them with an email."
+msgstr ""
 
 msgid "Creates the 12 monthly periods for a fiscal year. Periods that already exist are kept."
 msgstr "Crea los 12 períodos mensuales de un ejercicio fiscal. Se conservan los períodos que ya existen."
@@ -10665,6 +10693,9 @@ msgstr "Día libre"
 
 msgid "Day Rate"
 msgstr "Tarifa Diaria"
+
+msgid "Day total"
+msgstr ""
 
 msgid "Day-to-day questions and hypercare after launch"
 msgstr "Preguntas diarias e hipersoporte después del lanzamiento"
@@ -11836,7 +11867,10 @@ msgid "Directly Associated Unallowable"
 msgstr "Directamente Asociado No Permitido"
 
 msgid "Disable"
-msgstr "Desactivar"
+msgstr ""
+
+msgid "Disable auto-poll"
+msgstr ""
 
 msgid "Disabled"
 msgstr "Deshabilitado"
@@ -13112,6 +13146,9 @@ msgstr "Dominios de correo electrónico"
 msgid "Email isn't set up. Invoices are posted but not emailed, and each one shows as Not sent."
 msgstr "Email no está configurado. Las facturas se contabilizan pero no se envían por correo, y cada una aparece como No enviada."
 
+msgid "Email me a magic link"
+msgstr ""
+
 msgid "Email notifications are not included in your company's current plan; email preferences will apply if they are enabled."
 msgstr "Las notificaciones por correo electrónico no se incluyen en el plan actual de su empresa; las preferencias de correo electrónico se aplicarán si se habilitan."
 
@@ -13207,10 +13244,13 @@ msgid "Enable accounting"
 msgstr "Habilitar Contabilidad"
 
 msgid "Enable Accounting"
-msgstr "Activar"
+msgstr ""
 
 msgid "Enable audit logging in settings to start tracking changes to your data."
 msgstr "Habilita el registro de auditoría en la configuración para comenzar a rastrear cambios en tus datos."
+
+msgid "Enable auto-poll"
+msgstr ""
 
 msgid "Enable browser notifications"
 msgstr "Activar notificaciones del navegador"
@@ -13395,6 +13435,9 @@ msgstr "Contacto de Ingeniería"
 msgid "Enroll"
 msgstr ""
 
+msgid "Enroll ID"
+msgstr ""
+
 msgid "Enter a batch number before setting the expiration date"
 msgstr "Ingrese un número de lote antes de establecer la fecha de caducidad"
 
@@ -13532,20 +13575,11 @@ msgstr "El tipo de entidad no puede ser cambiado"
 msgid "Entry"
 msgstr ""
 
-msgid "Entry added"
-msgstr "Entrada añadida"
-
 msgid "Entry Date"
 msgstr "Entrada agregada"
 
-msgid "Entry deleted"
-msgstr "Entrada eliminada"
-
 msgid "Entry Type"
 msgstr "Tipo de Entrada"
-
-msgid "Entry updated"
-msgstr "Entrada actualizada"
 
 msgid "Entry window (days)"
 msgstr "Ventana de Entrada (días)"
@@ -15950,7 +15984,7 @@ msgid "Hour"
 msgstr "Hora"
 
 msgid "hours"
-msgstr "horas"
+msgstr ""
 
 msgid "Hours"
 msgstr "Horas"
@@ -16749,6 +16783,9 @@ msgstr "Entradas"
 msgid "Insert field"
 msgstr "Insertar campo"
 
+msgid "Insert punch"
+msgstr ""
+
 msgid "Insert token"
 msgstr "Insertar token"
 
@@ -17071,8 +17108,16 @@ msgstr "Inventario, como producto terminado"
 msgid "Invite"
 msgstr "Invitar"
 
+#. placeholder {0}: person.firstName
+#. placeholder {1}: person.lastName
+msgid "Invite <0>{0} {1}</0> with an email so they can log into ERP. Existing timeclock PIN (if any) is kept."
+msgstr ""
+
 msgid "Invite Expired"
 msgstr "Invitación Vencida"
+
+msgid "Invite to ERP"
+msgstr ""
 
 msgid "Invited"
 msgstr "Invitado"
@@ -18083,6 +18128,9 @@ msgstr "Última ejecución"
 
 msgid "Last scheduled push {when}:"
 msgstr "Último envío programado {when}:"
+
+msgid "Last seen"
+msgstr ""
 
 msgid "Last synced: <0/>"
 msgstr "Última sincronización: <0/>"
@@ -19842,6 +19890,9 @@ msgstr "Información Faltante"
 msgid "Missing Operations"
 msgstr "Operaciones Faltantes"
 
+msgid "Missing punch"
+msgstr ""
+
 msgid "Missing Shipping Costs"
 msgstr "Costos de envío faltantes"
 
@@ -20939,6 +20990,9 @@ msgstr "Total de la próxima factura"
 msgid "Next page"
 msgstr "Página siguiente"
 
+msgid "Next pay period"
+msgstr ""
+
 msgid "Next Payment:"
 msgstr "Próximo Pago:"
 
@@ -21368,6 +21422,9 @@ msgstr "Sin empleados en esta ubicación"
 msgid "No employees found"
 msgstr "No se encontraron empleados"
 
+msgid "No employees found."
+msgstr ""
+
 msgid "No end"
 msgstr "Sin fin"
 
@@ -21547,6 +21604,9 @@ msgstr "No hay variables de lista disponibles arriba."
 
 msgid "No locations found."
 msgstr "No se encontraron ubicaciones."
+
+msgid "No login"
+msgstr ""
 
 msgid "No logo uploaded"
 msgstr "Sin logo cargado"
@@ -22043,9 +22103,6 @@ msgstr "Sin código de impuesto (exento o no gravado)"
 
 msgid "No tax registration for {unregistered}"
 msgstr "Sin registro fiscal para {unregistered}"
-
-msgid "No time entries for this week"
-msgstr "No hay entradas de tiempo para esta semana"
 
 msgid "No time logged"
 msgstr "Sin tiempo registrado"
@@ -23172,6 +23229,9 @@ msgstr "Cuentas por pagar abiertas por proveedor y antigüedad"
 msgid "Open Person"
 msgstr "Persona abierta"
 
+msgid "Open person page"
+msgstr ""
+
 #. placeholder {0}: file.label
 msgid "Open photo: {0}"
 msgstr "Abrir foto: {0}"
@@ -23434,6 +23494,9 @@ msgstr "Tasa fija opcional utilizada al traducir saldos de patrimonio según IAS
 
 msgid "Optional pages & sections"
 msgstr "Páginas y secciones opcionales"
+
+msgid "Optional. Matches the enroll ID programmed on the timeclock."
+msgstr ""
 
 msgid "Optional. Stops new purchase suggestions after this date."
 msgstr "Opcional. Detiene las sugerencias de compra después de esta fecha."
@@ -24042,6 +24105,9 @@ msgstr "Llaves de acceso"
 msgid "Passkeys are disabled"
 msgstr "Las llaves de acceso están deshabilitadas"
 
+msgid "Password"
+msgstr ""
+
 msgid "Past due"
 msgstr "Vencido"
 
@@ -24086,6 +24152,12 @@ msgstr "Reembolsar"
 
 msgid "Pay expense"
 msgstr "Pagar gasto"
+
+msgid "Pay period"
+msgstr ""
+
+msgid "Pay period length"
+msgstr ""
 
 msgid "Payables"
 msgstr "Cuentas por Pagar (predeterminada)"
@@ -24335,6 +24407,9 @@ msgstr "Período"
 
 msgid "Period {periodNumber}"
 msgstr "Período {periodNumber}"
+
+msgid "Period anchor date"
+msgstr ""
 
 msgid "Period close"
 msgstr "Cierre de período"
@@ -25110,6 +25185,9 @@ msgstr "Día Anterior"
 msgid "Previous page"
 msgstr "Página anterior"
 
+msgid "Previous pay period"
+msgstr ""
+
 msgid "Previous step"
 msgstr "Paso anterior"
 
@@ -25605,6 +25683,9 @@ msgstr "Coincidencias propuestas donde el número de cuenta de Carbon es exactam
 msgid "Proposed matches where the Carbon dimension value's name equals a provider option name exactly."
 msgstr "Coincidencias propuestas donde el nombre del valor de dimensión Carbon es igual al nombre de la opción del proveedor exactamente."
 
+msgid "ProPunch / timeclock enroll id used on hardware punches"
+msgstr ""
+
 msgid "Protect the go-live date"
 msgstr "Proteger la fecha de puesta en marcha"
 
@@ -25701,6 +25782,9 @@ msgstr "Tomar del inventario"
 
 msgid "Pull, map, and load your data"
 msgstr "Extraer, asignar y cargar sus datos"
+
+msgid "Punch time"
+msgstr ""
 
 msgid "Purchase"
 msgstr "Compra"
@@ -27607,6 +27691,9 @@ msgstr "Reimprimir"
 msgid "Reprint job created"
 msgstr "Orden de trabajo de reimpresión creada"
 
+msgid "Reprocess"
+msgstr ""
+
 msgid "Request"
 msgstr "Solicitud"
 
@@ -28971,6 +29058,12 @@ msgstr "Guardar borrador"
 msgid "Save Method"
 msgstr "Guardar Método"
 
+msgid "Save pay period"
+msgstr ""
+
+msgid "Save punch"
+msgstr ""
+
 msgid "Save Sample"
 msgstr ""
 
@@ -29323,7 +29416,7 @@ msgid "Search elements"
 msgstr "Buscar elementos"
 
 msgid "Search employees"
-msgstr "Buscar empleados"
+msgstr ""
 
 msgid "Search employees..."
 msgstr "Buscar empleados..."
@@ -29879,6 +29972,9 @@ msgstr "Error de envío"
 
 msgid "Send Estimate {serviceJobId}"
 msgstr "Enviar Presupuesto {serviceJobId}"
+
+msgid "Send invite"
+msgstr ""
 
 msgid "Send Invite"
 msgstr "Enviar Invitación"
@@ -30857,6 +30953,9 @@ msgstr "Mezclar"
 msgid "Sign here"
 msgstr "Firme aquí"
 
+msgid "Sign in"
+msgstr ""
+
 msgid "Sign in here instead"
 msgstr "Inicie sesión aquí en su lugar"
 
@@ -30877,6 +30976,9 @@ msgstr "Iniciar sesión con Outlook"
 
 msgid "Sign in with Passkey"
 msgstr "Inicie sesión con llave de acceso"
+
+msgid "Sign in with password"
+msgstr ""
 
 msgid "Sign out"
 msgstr "Cerrar sesión"
@@ -34013,6 +34115,9 @@ msgstr "El proveedor no ofrece destinos de dimensión. Habilita la función en e
 msgid "The provider returned no tax rates — check the connection and reload."
 msgstr "El proveedor no devolvió tasas de impuesto — verifique la conexión y recargue."
 
+msgid "The punch grid groups clocks into this period. Turn timecards on at Settings → Time. Clocks themselves are under People → Timeclocks."
+msgstr ""
+
 #. placeholder {0}: formatter.format(invoicedOption)
 msgid "The purchase option is already invoiced at {0}. Exercise it at that price, or delete the invoice first."
 msgstr "La opción de compra ya está facturada en {0}. Ejérzala a ese precio, o elimine primero la factura."
@@ -35293,6 +35398,9 @@ msgstr "Configuración de tarjeta de horario actualizada"
 msgid "Timecards"
 msgstr "Registro de tiempos"
 
+msgid "Timeclocks"
+msgstr ""
+
 msgid "Timekeeping"
 msgstr "Control de tiempo"
 
@@ -36309,6 +36417,9 @@ msgid "Unmapped dimension values"
 msgstr "Valores de dimensión sin mapear"
 
 msgid "Unmapped Extracted Lines"
+msgstr ""
+
+msgid "Unmapped punches"
 msgstr ""
 
 msgid "Unmapped tax codes"

@@ -4891,3 +4891,13 @@ only once it has moved a few pixels (`DRAG_SLOP_PX`). Until then a tap is a tap.
 
 **Applies to:** `BottomSheetContent` (`packages/react/src/BottomSheet.tsx`), and any
 drag handle that wraps clickable content.
+
+## ProPunch punch times are company wall clock, not UTC
+
+**Context:** Ingesting FPC18 / ProPunch `sendlog` records into `timeClockPunch.punchedAt`.
+
+**Problem:** Terminal `time` is `Y-m-d H:i:s` in the company timezone (same as `cloudtime`). Storing the naive string as UTC shifts punches by the company offset (e.g. 4:39 PM CDT shown as 11:39 AM).
+
+**Rule:** Always run `propunchTimeToIso(time, company.timezone)` (and emit `cloudtime` via `formatCloudtime(company.timezone)`). Never treat the naive string as UTC or use the Node process timezone. Keep `company.timezone` aligned with the plant/clock.
+
+**Applies to:** `packages/timeclock` ingest/gateway/protocol; any future hardware punch source.

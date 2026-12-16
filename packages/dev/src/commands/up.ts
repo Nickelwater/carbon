@@ -41,6 +41,7 @@ import {
   spawnAssembler,
   spawnEmailPreview,
   spawnStripeListener,
+  spawnTimeclockGateway,
   stopAuxApps,
   syncEnvSymlinks,
   whenAuxAppExits
@@ -387,6 +388,11 @@ export async function up(opts: UpOpts = {}) {
   const stripe =
     process.env.CARBON_EDITION === "cloud" ? spawnStripeListener(root) : null;
   if (stripe) log.info("stripe listener spawned (CARBON_EDITION=cloud)");
+
+  const timeclockChild = spawnTimeclockGateway(root);
+  if (timeclockChild) {
+    log.info("timeclock gateway spawned (TIMECLOCK_COMPANY_ID set)");
+  }
   if (selectedApps.includes("assembler")) {
     spawnAssembler({ root, ports: ctx.ports });
   }

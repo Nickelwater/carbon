@@ -1340,6 +1340,9 @@ msgstr "E-Mail"
 msgid "Email Address"
 msgstr "E-Mail-Adresse"
 
+msgid "Email me a magic link"
+msgstr ""
+
 msgid "Email notifications are not included in your company's current plan; email preferences will apply if they are enabled."
 msgstr "E-Mail-Benachrichtigungen sind nicht in Ihrem aktuellen Unternehmensplan enthalten; E-Mail-Einstellungen werden angewendet, wenn sie aktiviert sind."
 
@@ -2021,7 +2024,7 @@ msgid "Low"
 msgstr "Niedrig"
 
 msgid "Low · {kitsReady} ready"
-msgstr "Niedrig · {kitsReady} bereit"
+msgstr ""
 
 msgid "Machine"
 msgstr "Maschine"
@@ -2782,6 +2785,9 @@ msgstr "Passkeys"
 
 msgid "Passkeys are disabled"
 msgstr "Passkeys sind deaktiviert"
+
+msgid "Password"
+msgstr ""
 
 msgid "Pause"
 msgstr "Unterbrechen"
@@ -3714,6 +3720,9 @@ msgstr "Mischen"
 msgid "Sign here"
 msgstr "Hier unterschreiben"
 
+msgid "Sign in"
+msgstr ""
+
 msgid "Sign in with biometrics instead of a magic link. Passkeys are secured by Face ID, Touch ID, or your device PIN."
 msgstr "Melden Sie sich mit Biometrie anstelle eines Magic Link an. Passkeys werden durch Face ID, Touch ID oder Ihre Geräte-PIN geschützt."
 
@@ -3728,6 +3737,9 @@ msgstr "Mit Outlook anmelden"
 
 msgid "Sign in with Passkey"
 msgstr "Mit Passkey anmelden"
+
+msgid "Sign in with password"
+msgstr ""
 
 msgid "Sign out"
 msgstr "Abmelden"

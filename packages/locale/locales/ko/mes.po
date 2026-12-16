@@ -1340,6 +1340,9 @@ msgstr "이메일"
 msgid "Email Address"
 msgstr "이메일 주소"
 
+msgid "Email me a magic link"
+msgstr ""
+
 msgid "Email notifications are not included in your company's current plan; email preferences will apply if they are enabled."
 msgstr "이메일 알림은 회사의 현재 요금제에 포함되지 않습니다. 활성화되면 이메일 기본 설정이 적용됩니다."
 
@@ -2021,7 +2024,7 @@ msgid "Low"
 msgstr "낮음"
 
 msgid "Low · {kitsReady} ready"
-msgstr "낮음 · {kitsReady} 준비됨"
+msgstr ""
 
 msgid "Machine"
 msgstr "기계"
@@ -2782,6 +2785,9 @@ msgstr "패스키"
 
 msgid "Passkeys are disabled"
 msgstr "패스키가 비활성화됨"
+
+msgid "Password"
+msgstr ""
 
 msgid "Pause"
 msgstr "일시 중지"
@@ -3714,6 +3720,9 @@ msgstr "섞기"
 msgid "Sign here"
 msgstr "여기에 서명하세요"
 
+msgid "Sign in"
+msgstr ""
+
 msgid "Sign in with biometrics instead of a magic link. Passkeys are secured by Face ID, Touch ID, or your device PIN."
 msgstr "매직 링크 대신 생체 인식으로 로그인하십시오. 패스키는 Face ID, Touch ID 또는 기기 PIN으로 보호됩니다."
 
@@ -3728,6 +3737,9 @@ msgstr "Outlook으로 로그인"
 
 msgid "Sign in with Passkey"
 msgstr "패스키로 로그인"
+
+msgid "Sign in with password"
+msgstr ""
 
 msgid "Sign out"
 msgstr "로그아웃"

@@ -3519,11 +3519,14 @@ msgstr "차원 추가"
 msgid "Add dimension to line {lineNumber}"
 msgstr "{lineNumber}번 라인에 차원 추가"
 
+msgid "Add employee"
+msgstr ""
+
 msgid "Add Employee"
 msgstr "직원 추가"
 
-msgid "Add Entry"
-msgstr "항목 추가"
+msgid "Add employee without email"
+msgstr ""
 
 msgid "Add Event"
 msgstr "이벤트 추가"
@@ -3704,6 +3707,9 @@ msgstr "속성 추가"
 msgid "Add PTO"
 msgstr "PTO 추가"
 
+msgid "Add punch"
+msgstr ""
+
 msgid "Add Purchase Order"
 msgstr "발주서 추가"
 
@@ -3853,6 +3859,9 @@ msgstr "개 추가"
 
 msgid "Add Units"
 msgstr "단위 추가"
+
+msgid "Add without email"
+msgstr ""
 
 #. placeholder {0}: copy.noun
 msgid "Add your first {0}"
@@ -5887,6 +5896,9 @@ msgstr ""
 
 msgid "Auto-numbering formats for orders, jobs, parts, and more"
 msgstr "주문, 작업 지시, 부품 등의 자동 번호 지정 형식"
+
+msgid "Auto-poll"
+msgstr ""
 
 msgid "Auto-print {label}"
 msgstr "{label} 자동 인쇄"
@@ -7955,6 +7967,9 @@ msgstr "CLIN"
 msgid "CLIN / SLIN"
 msgstr "CLIN / SLIN"
 
+msgid "Clock enroll ID"
+msgstr ""
+
 msgid "Clock In"
 msgstr "작업 시작"
 
@@ -7972,9 +7987,6 @@ msgstr "<0/> 이후로 근무 중"
 
 msgid "Clocked on your timecard"
 msgstr "시간 카드에 기록됨"
-
-msgid "Clocked out"
-msgstr "퇴근"
 
 msgid "Close"
 msgstr "닫기"
@@ -8093,6 +8105,12 @@ msgstr "셋업 접기"
 
 msgid "Collapse subtree"
 msgstr "하위 트리 접기"
+
+msgid "Collect all punches"
+msgstr ""
+
+msgid "Collect Now"
+msgstr ""
 
 msgid "Color"
 msgstr "색상"
@@ -8601,6 +8619,9 @@ msgstr "재고 실사 확인"
 
 msgid "Confirm Mapping"
 msgstr "매핑 확인"
+
+msgid "Confirm Password"
+msgstr ""
 
 msgid "Confirm Skip"
 msgstr "건너뛰기 확인"
@@ -9701,6 +9722,10 @@ msgstr "대신 새 Stripe 고객을 생성합니다."
 msgid "Create a new version"
 msgstr "새 버전을 생성합니다."
 
+#. placeholder {0}: company?.name ?? "Company"
+msgid "Create a password to join {0}. You will use it to sign in."
+msgstr ""
+
 msgid "Create a purchase order"
 msgstr "발주서를 생성합니다."
 
@@ -10031,6 +10056,9 @@ msgstr "{rfqCount, plural, one {초안 견적 요청 #건} other {초안 견적 
 
 msgid "Creates a draft supplier credit memo for the shipped quantities that have not been credited yet"
 msgstr "아직 대변전표로 처리되지 않은 출하된 수량에 대한 공급업체 대변전표 초안을 생성합니다"
+
+msgid "Creates an active employee for timecards and shop floor use. They cannot log into ERP until you invite them with an email."
+msgstr ""
 
 msgid "Creates the 12 monthly periods for a fiscal year. Periods that already exist are kept."
 msgstr "회계연도의 12개월 기간을 생성합니다. 이미 존재하는 기간은 유지됩니다."
@@ -10665,6 +10693,9 @@ msgstr "휴무일"
 
 msgid "Day Rate"
 msgstr "일일 요금"
+
+msgid "Day total"
+msgstr ""
 
 msgid "Day-to-day questions and hypercare after launch"
 msgstr "도입 후 일상적인 질문 대응 및 하이퍼케어"
@@ -11836,7 +11867,10 @@ msgid "Directly Associated Unallowable"
 msgstr "직접 연관된 허용 불가"
 
 msgid "Disable"
-msgstr "비활성화"
+msgstr ""
+
+msgid "Disable auto-poll"
+msgstr ""
 
 msgid "Disabled"
 msgstr "비활성화됨"
@@ -13112,6 +13146,9 @@ msgstr "이메일 도메인"
 msgid "Email isn't set up. Invoices are posted but not emailed, and each one shows as Not sent."
 msgstr "이메일이 설정되지 않았습니다. 송장은 전기되지만 이메일로 발송되지 않으며, 각 송장에는 \"발송 안 됨\"으로 표시됩니다."
 
+msgid "Email me a magic link"
+msgstr ""
+
 msgid "Email notifications are not included in your company's current plan; email preferences will apply if they are enabled."
 msgstr "이메일 알림은 회사의 현재 요금제에 포함되어 있지 않습니다. 이메일 환경 설정이 활성화된 경우 적용됩니다."
 
@@ -13207,10 +13244,13 @@ msgid "Enable accounting"
 msgstr "회계 활성화"
 
 msgid "Enable Accounting"
-msgstr "회계 활성화"
+msgstr ""
 
 msgid "Enable audit logging in settings to start tracking changes to your data."
 msgstr "데이터 변경 사항 추적을 시작하려면 설정에서 감사 로깅을 활성화하세요."
+
+msgid "Enable auto-poll"
+msgstr ""
 
 msgid "Enable browser notifications"
 msgstr "브라우저 알림 활성화"
@@ -13395,6 +13435,9 @@ msgstr "엔지니어링 담당자"
 msgid "Enroll"
 msgstr "등록"
 
+msgid "Enroll ID"
+msgstr ""
+
 msgid "Enter a batch number before setting the expiration date"
 msgstr "만료일을 설정하기 전에 배치 번호를 입력하세요."
 
@@ -13532,20 +13575,11 @@ msgstr "개체 유형은 변경할 수 없습니다"
 msgid "Entry"
 msgstr "항목"
 
-msgid "Entry added"
-msgstr "항목 추가됨"
-
 msgid "Entry Date"
 msgstr "입력 날짜"
 
-msgid "Entry deleted"
-msgstr "항목 삭제"
-
 msgid "Entry Type"
 msgstr "항목 유형"
-
-msgid "Entry updated"
-msgstr "항목이 업데이트되었습니다"
 
 msgid "Entry window (days)"
 msgstr "입력 창(일)"
@@ -15950,7 +15984,7 @@ msgid "Hour"
 msgstr "시간"
 
 msgid "hours"
-msgstr "시간"
+msgstr ""
 
 msgid "Hours"
 msgstr "시간"
@@ -16749,6 +16783,9 @@ msgstr "입력"
 msgid "Insert field"
 msgstr "필드 삽입"
 
+msgid "Insert punch"
+msgstr ""
+
 msgid "Insert token"
 msgstr "토큰 삽입"
 
@@ -17071,8 +17108,16 @@ msgstr "재고 관리, 완제품으로서"
 msgid "Invite"
 msgstr "초대"
 
+#. placeholder {0}: person.firstName
+#. placeholder {1}: person.lastName
+msgid "Invite <0>{0} {1}</0> with an email so they can log into ERP. Existing timeclock PIN (if any) is kept."
+msgstr ""
+
 msgid "Invite Expired"
 msgstr "초대권 만료됨"
+
+msgid "Invite to ERP"
+msgstr ""
 
 msgid "Invited"
 msgstr "초대됨"
@@ -18083,6 +18128,9 @@ msgstr "마지막 실행"
 
 msgid "Last scheduled push {when}:"
 msgstr "마지막 예약된 푸시 {when}:"
+
+msgid "Last seen"
+msgstr ""
 
 msgid "Last synced: <0/>"
 msgstr "마지막 동기화: <0/>"
@@ -19842,6 +19890,9 @@ msgstr "누락된 정보"
 msgid "Missing Operations"
 msgstr "누락된 공정작업"
 
+msgid "Missing punch"
+msgstr ""
+
 msgid "Missing Shipping Costs"
 msgstr "누락된 운송비"
 
@@ -20939,6 +20990,9 @@ msgstr "다음 송장 총계"
 msgid "Next page"
 msgstr "다음 페이지"
 
+msgid "Next pay period"
+msgstr ""
+
 msgid "Next Payment:"
 msgstr "다음 지불:"
 
@@ -21368,6 +21422,9 @@ msgstr "이 사업장에 직원이 없습니다"
 msgid "No employees found"
 msgstr "직원이 없습니다"
 
+msgid "No employees found."
+msgstr ""
+
 msgid "No end"
 msgstr "종료 없음"
 
@@ -21547,6 +21604,9 @@ msgstr "업스트림에서 사용 가능한 목록 변수가 없습니다."
 
 msgid "No locations found."
 msgstr "위치가 없습니다."
+
+msgid "No login"
+msgstr ""
 
 msgid "No logo uploaded"
 msgstr "업로드된 로고가 없습니다"
@@ -22043,9 +22103,6 @@ msgstr "세금 코드 없음(면세 또는 과세 대상 아님)"
 
 msgid "No tax registration for {unregistered}"
 msgstr "{unregistered}에 대한 세금 등록 없음"
-
-msgid "No time entries for this week"
-msgstr "이번 주 시간 기록이 없습니다"
 
 msgid "No time logged"
 msgstr "기록된 시간 없음"
@@ -23172,6 +23229,9 @@ msgstr "공급업체 및 기간별 미결 매입채무"
 msgid "Open Person"
 msgstr "개인 열기"
 
+msgid "Open person page"
+msgstr ""
+
 #. placeholder {0}: file.label
 msgid "Open photo: {0}"
 msgstr "사진 열기: {0}"
@@ -23434,6 +23494,9 @@ msgstr "IAS 21에 따라 자본 잔액을 환산할 때 사용하는 선택적 �
 
 msgid "Optional pages & sections"
 msgstr "선택적 페이지 및 섹션"
+
+msgid "Optional. Matches the enroll ID programmed on the timeclock."
+msgstr ""
 
 msgid "Optional. Stops new purchase suggestions after this date."
 msgstr "선택사항. 이 날짜 이후로 새로운 구매 제안을 중단합니다."
@@ -24042,6 +24105,9 @@ msgstr "패스키"
 msgid "Passkeys are disabled"
 msgstr "패스키가 비활성화되었습니다"
 
+msgid "Password"
+msgstr ""
+
 msgid "Past due"
 msgstr "기한 초과"
 
@@ -24086,6 +24152,12 @@ msgstr "상환"
 
 msgid "Pay expense"
 msgstr "비용 지불"
+
+msgid "Pay period"
+msgstr ""
+
+msgid "Pay period length"
+msgstr ""
 
 msgid "Payables"
 msgstr "매입채무"
@@ -24335,6 +24407,9 @@ msgstr "기간"
 
 msgid "Period {periodNumber}"
 msgstr "기간 {periodNumber}"
+
+msgid "Period anchor date"
+msgstr ""
 
 msgid "Period close"
 msgstr "기간 종료"
@@ -25110,6 +25185,9 @@ msgstr "이전 날"
 msgid "Previous page"
 msgstr "이전 페이지"
 
+msgid "Previous pay period"
+msgstr ""
+
 msgid "Previous step"
 msgstr "이전 단계"
 
@@ -25605,6 +25683,9 @@ msgstr "Carbon 계정 번호가 공급자 계정 코드와 정확히 일치하�
 msgid "Proposed matches where the Carbon dimension value's name equals a provider option name exactly."
 msgstr "Carbon 차원 값의 이름이 제공자 옵션 이름과 정확히 일치하는 제안된 일치 항목입니다."
 
+msgid "ProPunch / timeclock enroll id used on hardware punches"
+msgstr ""
+
 msgid "Protect the go-live date"
 msgstr "도입일을 사수하세요"
 
@@ -25701,6 +25782,9 @@ msgstr "재고 사용"
 
 msgid "Pull, map, and load your data"
 msgstr "데이터를 가져와서 매핑하고 로드하세요"
+
+msgid "Punch time"
+msgstr ""
 
 msgid "Purchase"
 msgstr "구매"
@@ -27607,6 +27691,9 @@ msgstr "재출력"
 msgid "Reprint job created"
 msgstr "재인쇄 작업 지시가 생성되었습니다"
 
+msgid "Reprocess"
+msgstr ""
+
 msgid "Request"
 msgstr "요청"
 
@@ -28971,6 +29058,12 @@ msgstr "초안 저장"
 msgid "Save Method"
 msgstr "저장 방법"
 
+msgid "Save pay period"
+msgstr ""
+
+msgid "Save punch"
+msgstr ""
+
 msgid "Save Sample"
 msgstr ""
 
@@ -29323,7 +29416,7 @@ msgid "Search elements"
 msgstr "검색 요소"
 
 msgid "Search employees"
-msgstr "직원 검색"
+msgstr ""
 
 msgid "Search employees..."
 msgstr "직원 검색..."
@@ -29879,6 +29972,9 @@ msgstr "전송 오류"
 
 msgid "Send Estimate {serviceJobId}"
 msgstr "견적 {serviceJobId} 전송"
+
+msgid "Send invite"
+msgstr ""
 
 msgid "Send Invite"
 msgstr "초대 보내기"
@@ -30857,6 +30953,9 @@ msgstr "섞기"
 msgid "Sign here"
 msgstr "여기에 서명하세요"
 
+msgid "Sign in"
+msgstr ""
+
 msgid "Sign in here instead"
 msgstr "대신 여기에 로그인하세요"
 
@@ -30877,6 +30976,9 @@ msgstr "Outlook으로 로그인"
 
 msgid "Sign in with Passkey"
 msgstr "패스키로 로그인"
+
+msgid "Sign in with password"
+msgstr ""
 
 msgid "Sign out"
 msgstr "로그아웃"
@@ -34013,6 +34115,9 @@ msgstr "제공자가 차원 대상을 제공하지 않습니다. 먼저 제공�
 msgid "The provider returned no tax rates — check the connection and reload."
 msgstr "제공자가 세금 율을 반환하지 않았습니다 — 연결을 확인하고 다시 로드하세요."
 
+msgid "The punch grid groups clocks into this period. Turn timecards on at Settings → Time. Clocks themselves are under People → Timeclocks."
+msgstr ""
+
 #. placeholder {0}: formatter.format(invoicedOption)
 msgid "The purchase option is already invoiced at {0}. Exercise it at that price, or delete the invoice first."
 msgstr "구매 옵션이 이미 {0}에서 송장 발행되었습니다. 그 가격에 행사하거나 먼저 송장을 삭제합니다."
@@ -35293,6 +35398,9 @@ msgstr "타임카드 설정 업데이트됨"
 msgid "Timecards"
 msgstr "타임카드"
 
+msgid "Timeclocks"
+msgstr ""
+
 msgid "Timekeeping"
 msgstr "시간 관리"
 
@@ -36310,6 +36418,9 @@ msgstr "매핑되지 않은 차원 값"
 
 msgid "Unmapped Extracted Lines"
 msgstr "매핑되지 않은 추출 라인"
+
+msgid "Unmapped punches"
+msgstr ""
 
 msgid "Unmapped tax codes"
 msgstr "매핑되지 않은 세금 코드"

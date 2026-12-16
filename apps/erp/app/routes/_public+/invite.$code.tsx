@@ -7,17 +7,25 @@ import {
   CONTROLLED_ENVIRONMENT,
   error,
   getAppUrl,
+  inviteSetPasswordValidator,
   success as successFlash
 } from "@carbon/auth";
+import {
+  isPasswordLoginPrimary,
+  signInWithEmail
+} from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { setCompanyId } from "@carbon/auth/company.server";
 import {
   clearAuthCookies,
   flash,
   getAuthSession,
+  setAuthSession,
   updateCompanySession
 } from "@carbon/auth/session.server";
+import { getUserByEmail } from "@carbon/auth/users.server";
 import { InviteEmail } from "@carbon/documents/email";
+import { Password, Submit, ValidatedForm, validator } from "@carbon/form";
 import { trigger } from "@carbon/jobs";
 import { Ratelimit, redis } from "@carbon/kv";
 import { getLogger } from "@carbon/logger";
@@ -37,7 +45,8 @@ import { Form, Link, useLoaderData, useNavigation } from "react-router";
 import {
   acceptInvite,
   inviteOrigin,
-  isControlledInviteExpired
+  isControlledInviteExpired,
+  resetPassword
 } from "~/modules/users/users.service";
 import { getDatabaseClient } from "~/services/database.server";
 import { path } from "~/utils/path";
@@ -54,6 +63,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   if (!code) throw new Error("No code provided");
 
   const serviceRole = getCarbonServiceRole();
+  const authSession = await getAuthSession(request);
   const invite = await serviceRole
     .from("invite")
     .select("*, company(name)")
@@ -61,20 +71,34 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     .single();
 
   if (!invite.data || invite.data.acceptedAt || invite.data.revokedAt) {
-    return { success: false, expired: false, company: null };
+    return {
+      success: false,
+      expired: false,
+      company: null,
+      requirePassword: false
+    };
   }
 
   // Controlled environments expire invites 7 days after creation. Surface this
   // as a distinct state so the invitee can self-serve a fresh invite.
   if (isControlledInviteExpired(invite.data.createdAt)) {
-    return { success: false, expired: true, company: invite.data.company };
+    return {
+      success: false,
+      expired: true,
+      company: invite.data.company,
+      requirePassword: false
+    };
   }
+
+  const requirePassword =
+    isPasswordLoginPrimary() && !authSession && Boolean(invite.data.email);
 
   return {
     success: true,
     expired: false,
     company: invite.data.company,
-    controlledEnvironment: CONTROLLED_ENVIRONMENT
+    controlledEnvironment: CONTROLLED_ENVIRONMENT,
+    requirePassword
   };
 }
 
@@ -90,7 +114,117 @@ export async function action({ request, params }: ActionFunctionArgs) {
     return requestNewInvite(request, code, serviceRole);
   }
 
-  const authSession = await getAuthSession(request);
+  let authSession = await getAuthSession(request);
+
+  // On-prem: unauthenticated invitee sets a password, then we sign them in
+  // and accept — invite code is the proof (no magic link / SMTP required).
+  if (intent === "set-password" && isPasswordLoginPrimary() && !authSession) {
+    const validation = await validator(inviteSetPasswordValidator).validate(
+      formData
+    );
+    if (validation.error) {
+      throw redirect(
+        path.to.invite(code),
+        await flash(request, error(validation.error, "Invalid password"))
+      );
+    }
+
+    const invite = await serviceRole
+      .from("invite")
+      .select("email, acceptedAt, revokedAt, createdAt")
+      .eq("code", code)
+      .maybeSingle();
+
+    if (
+      invite.error ||
+      !invite.data ||
+      invite.data.acceptedAt ||
+      invite.data.revokedAt ||
+      isControlledInviteExpired(invite.data.createdAt)
+    ) {
+      throw redirect(
+        path.to.root,
+        await flash(request, error(null, "Invite not found or expired"))
+      );
+    }
+
+    const user = await getUserByEmail(invite.data.email);
+    if (!user.data?.id) {
+      throw redirect(
+        path.to.root,
+        await flash(request, error(null, "Invite user not found"))
+      );
+    }
+
+    const setPw = await resetPassword(user.data.id, validation.data.password);
+    if (setPw.error) {
+      throw redirect(
+        path.to.invite(code),
+        await flash(request, error(setPw.error, "Failed to set password"))
+      );
+    }
+
+    const signedIn = await signInWithEmail(
+      invite.data.email,
+      validation.data.password
+    );
+    if (!signedIn) {
+      throw redirect(
+        path.to.invite(code),
+        await flash(
+          request,
+          error(null, "Failed to sign in after set password")
+        )
+      );
+    }
+
+    const accept = await acceptInvite(
+      serviceRole,
+      getDatabaseClient(),
+      code,
+      signedIn.email,
+      request
+    );
+    if (accept.error) {
+      throw redirect(
+        path.to.root,
+        await flash(
+          request,
+          error(accept.error, accept.error.message ?? "Failed to accept invite")
+        )
+      );
+    }
+
+    const { data: companyRecord } = await serviceRole
+      .from("company")
+      .select("companyGroupId")
+      .eq("id", accept.data.companyId)
+      .single();
+
+    const sessionCookie = await setAuthSession(request, {
+      authSession: {
+        ...signedIn,
+        companyId: accept.data.companyId,
+        companyGroupId: companyRecord?.companyGroupId ?? ""
+      }
+    });
+    const companyIdCookie = setCompanyId(accept.data.companyId);
+    throw redirect(path.to.authenticatedRoot, {
+      headers: [
+        ["Set-Cookie", sessionCookie],
+        ["Set-Cookie", companyIdCookie]
+      ]
+    });
+  }
+
+  // On-prem without a session: only set-password (above) may accept — do not
+  // fall through to magic-link handoff (SMTP may be unavailable).
+  if (!authSession && isPasswordLoginPrimary()) {
+    throw redirect(
+      path.to.invite(code),
+      await flash(request, error(null, "Set a password to accept this invite"))
+    );
+  }
 
   const accept = await acceptInvite(
     serviceRole,
@@ -402,16 +536,41 @@ export default function Invite() {
           <Trans>Welcome to Carbon</Trans>
         </Heading>
 
-        <Form method="post">
-          <Button
-            size="lg"
-            type="submit"
-            autoFocus
-            isLoading={navigation.state !== "idle"}
+        {"requirePassword" in data && data.requirePassword ? (
+          <ValidatedForm
+            method="post"
+            validator={inviteSetPasswordValidator}
+            className="w-full max-w-sm"
           >
-            <Trans>Join {company?.name ?? "Company"}</Trans>
-          </Button>
-        </Form>
+            <input type="hidden" name="intent" value="set-password" />
+            <VStack spacing={3} className="items-stretch text-left">
+              <p className="text-sm text-muted-foreground text-center">
+                <Trans>
+                  Create a password to join {company?.name ?? "Company"}. You
+                  will use it to sign in.
+                </Trans>
+              </p>
+              <Password name="password" label={t`Password`} />
+              <Password name="confirmPassword" label={t`Confirm Password`} />
+              <Submit size="lg" className="w-full" withBlocker={false}>
+                <Trans>Join {company?.name ?? "Company"}</Trans>
+              </Submit>
+            </VStack>
+          </ValidatedForm>
+        ) : (
+          <Form method="post">
+            <Button
+              {...fade}
+              transition={{ duration: 1.2, ease: "easeInOut", delay: 1.5 }}
+              size="lg"
+              type="submit"
+              autoFocus
+              isLoading={navigation.state !== "idle"}
+            >
+              <Trans>Join {company?.name ?? "Company"}</Trans>
+            </Button>
+          </Form>
+        )}
 
         {controlledEnvironment ? (
           <p className="text-sm text-muted-foreground text-center max-w-md">

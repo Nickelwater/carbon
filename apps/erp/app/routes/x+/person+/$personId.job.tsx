@@ -87,6 +87,7 @@ export default function PersonJobRoute() {
     flsaStatus: job.flsaStatus ?? undefined,
     isOfficer: job.isOfficer ?? false,
     timesheetRequired: job.timesheetRequired ?? true,
+    enrollId: job.enrollId ?? "",
     ...getCustomFields(job.customFields)
   };
 

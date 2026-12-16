@@ -1340,6 +1340,9 @@ msgstr "メール"
 msgid "Email Address"
 msgstr "メール住所"
 
+msgid "Email me a magic link"
+msgstr ""
+
 msgid "Email notifications are not included in your company's current plan; email preferences will apply if they are enabled."
 msgstr "メール通知は会社の現在のプランに含まれていません。有効にすると、メール設定が適用されます。"
 
@@ -2021,7 +2024,7 @@ msgid "Low"
 msgstr "低"
 
 msgid "Low · {kitsReady} ready"
-msgstr "低 · {kitsReady} 準備完了"
+msgstr ""
 
 msgid "Machine"
 msgstr "機械"
@@ -2782,6 +2785,9 @@ msgstr "パスキー"
 
 msgid "Passkeys are disabled"
 msgstr "パスキーが無効です"
+
+msgid "Password"
+msgstr ""
 
 msgid "Pause"
 msgstr "一時停止"
@@ -3714,6 +3720,9 @@ msgstr "シャッフル"
 msgid "Sign here"
 msgstr "ここに署名"
 
+msgid "Sign in"
+msgstr ""
+
 msgid "Sign in with biometrics instead of a magic link. Passkeys are secured by Face ID, Touch ID, or your device PIN."
 msgstr "マジックリンクの代わりに生体認証でサインインしてください。パスキーはFace ID、Touch ID、またはデバイスPINで保護されています。"
 
@@ -3728,6 +3737,9 @@ msgstr "Outlookでサインイン"
 
 msgid "Sign in with Passkey"
 msgstr "パスキーでサインイン"
+
+msgid "Sign in with password"
+msgstr ""
 
 msgid "Sign out"
 msgstr "サインアウト"

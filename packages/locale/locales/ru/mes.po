@@ -1340,6 +1340,9 @@ msgstr "Электронная почта"
 msgid "Email Address"
 msgstr "Адрес электронной почты"
 
+msgid "Email me a magic link"
+msgstr ""
+
 msgid "Email notifications are not included in your company's current plan; email preferences will apply if they are enabled."
 msgstr "Уведомления по электронной почте не включены в текущий план вашей организации; предпочтения электронной почты будут применены, если они включены."
 
@@ -2021,7 +2024,7 @@ msgid "Low"
 msgstr "Низкий"
 
 msgid "Low · {kitsReady} ready"
-msgstr "Низкий · {kitsReady} готово"
+msgstr ""
 
 msgid "Machine"
 msgstr "Станок"
@@ -2782,6 +2785,9 @@ msgstr "Ключи доступа"
 
 msgid "Passkeys are disabled"
 msgstr "Ключи доступа отключены"
+
+msgid "Password"
+msgstr ""
 
 msgid "Pause"
 msgstr "Приостановить"
@@ -3714,6 +3720,9 @@ msgstr "Перемешать"
 msgid "Sign here"
 msgstr "Подпишитесь здесь"
 
+msgid "Sign in"
+msgstr ""
+
 msgid "Sign in with biometrics instead of a magic link. Passkeys are secured by Face ID, Touch ID, or your device PIN."
 msgstr "Войдите с помощью биометрии вместо волшебной ссылки. Ключи доступа защищены с помощью Face ID, Touch ID или PIN вашего устройства."
 
@@ -3728,6 +3737,9 @@ msgstr "Войти через Outlook"
 
 msgid "Sign in with Passkey"
 msgstr "Войти с ключом доступа"
+
+msgid "Sign in with password"
+msgstr ""
 
 msgid "Sign out"
 msgstr "Выход"

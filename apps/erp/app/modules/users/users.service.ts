@@ -6,6 +6,7 @@ import {
   ConflictRefusal,
   ForbiddenRefusal,
   InternalFailure,
+  isServiceError,
   NotFoundRefusal,
   refusal,
   RuleRefusal,
@@ -14,6 +15,7 @@ import {
   ValidationRefusal
 } from "@carbon/api/refusal";
 import {
+  type Actor,
   type ErrorCategory,
   type ServiceContext
 } from "@carbon/api/service-fn.server";
@@ -401,7 +403,9 @@ export const CONSOLE_OPERATORS_PAGING: Paging = {
 };
 
 /**
- * Gets console operators — users with @console.internal emails.
+ * Gets console operators and other no-login employees — users with
+ * synthetic @console.internal emails. Basic employees without an email share
+ * that domain with MES console operators.
  * Uses the employees view (which joins user + employee) and filters
  * by the synthetic email pattern since there's no FK from employee to user
  * for PostgREST to use directly.
@@ -2052,13 +2056,15 @@ async function insertUser(
 }
 
 /**
- * Creates a console-only operator: a lightweight user record that can pin in
- * at MES terminals without needing email, password, or Supabase Auth.
+ * Creates a no-login employee: a lightweight user record with no email,
+ * password, or Supabase Auth. Used for timecard-only workers and, via
+ * `createConsoleOperator`, MES console operators.
  *
  * Uses a synthetic email ({uuid}@console.internal) to satisfy the NOT NULL
- * constraint. No auth.users entry is created — operators cannot log in.
+ * constraint. No auth.users entry is created — they cannot log in until
+ * promoted. `enrollId` is the hardware timeclock id, stored on employeeJob.
  */
-export async function createConsoleOperator(
+export async function createBasicEmployee(
   client: SupabaseClient<Database>,
   {
     firstName,
@@ -2066,7 +2072,8 @@ export async function createConsoleOperator(
     employeeType,
     locationId,
     companyId,
-    createdBy
+    createdBy,
+    enrollId
   }: {
     firstName: string;
     lastName: string;
@@ -2074,6 +2081,7 @@ export async function createConsoleOperator(
     locationId: string;
     companyId: string;
     createdBy: string;
+    enrollId?: string | null;
   }
 ): Promise<
   | { success: false; message: string }
@@ -2118,11 +2126,13 @@ export async function createConsoleOperator(
     return { success: false, message: employeeInsert.error.message };
   }
 
-  // 3. Insert employeeJob
+  // 3. Insert employeeJob. enrollId maps a hardware punch to this person.
+  const trimmedEnrollId = enrollId?.trim() ? enrollId.trim() : null;
   const jobInsert = await insertEmployeeJob(client, {
     id: userId,
     companyId,
-    locationId
+    locationId,
+    enrollId: trimmedEnrollId
   });
 
   if (jobInsert.error) {
@@ -2153,12 +2163,43 @@ export async function createConsoleOperator(
   };
 }
 
+/** Console-operator create: the same no-login identity, without an enroll id. */
+export function createConsoleOperator(
+  client: SupabaseClient<Database>,
+  args: {
+    firstName: string;
+    lastName: string;
+    employeeType: string;
+    locationId: string;
+    companyId: string;
+    createdBy: string;
+  }
+) {
+  return createBasicEmployee(client, args);
+}
+
 /**
  * Creates the auth account, then one `writeAccessGrants` write moves the user row
  * and type; when that write refuses, the auth account is deleted.
+ * On success, `code` is the invite the caller can email. Basic employees and
+ * console operators share this path; it does not wipe `employeePin`.
  */
-export async function convertConsoleOperatorToUser(
-  ctx: ServiceContext,
+async function convertNoLoginEmployee(
+  {
+    caller,
+    serviceRole,
+    db,
+    companyId,
+    createdBy,
+    actor
+  }: {
+    caller: SupabaseClient<Database>;
+    serviceRole: SupabaseClient<Database>;
+    db: Kysely<KyselyDatabase>;
+    companyId: string;
+    createdBy: string;
+    actor?: Actor;
+  },
   {
     userId,
     email,
@@ -2170,11 +2211,7 @@ export async function convertConsoleOperatorToUser(
     employeeType: string;
     ip?: string;
   }
-): Promise<ServiceError | null> {
-  const serviceRole = ctx.asSystem.supabase;
-  const companyId = ctx.company.id;
-  const createdBy = ctx.auditUserId;
-
+): Promise<ServiceError | { code: string | null; email: string }> {
   // userId comes from the URL and every write below is service-role, so prove
   // the operator is an employee of THIS company — otherwise another company's
   // operator could be given an auth login under an email the caller chose —
@@ -2247,37 +2284,33 @@ export async function convertConsoleOperatorToUser(
     });
   }
 
-  const written = await writeAccessGrants(
-    ctx.asCaller.supabase,
-    ctx.asSystem.pg,
-    {
-      companyId,
-      subject: { userId },
-      change: { keep: true },
-      employeeType,
-      subjectRow: async (tx) => {
-        const updated = await tx
-          .updateTable("user")
-          .set({ email: email.toLowerCase(), isConsoleOperator: false })
-          .where("id", "in", (eb) =>
-            eb
-              .selectFrom("employee")
-              .select("id")
-              .where("id", "=", userId)
-              .where("companyId", "=", companyId)
-          )
-          .where("isConsoleOperator", "=", true)
-          .executeTakeFirst();
-        if (!updated.numUpdatedRows) {
-          throw new Error("The operator is no longer a console operator");
-        }
-      },
-      actor: ctx.actor,
-      actorId: createdBy,
-      ip,
-      reason: "Console operator converted to a user"
-    }
-  );
+  const written = await writeAccessGrants(caller, db, {
+    companyId,
+    subject: { userId },
+    change: { keep: true },
+    employeeType,
+    subjectRow: async (tx) => {
+      const updated = await tx
+        .updateTable("user")
+        .set({ email: email.toLowerCase(), isConsoleOperator: false })
+        .where("id", "in", (eb) =>
+          eb
+            .selectFrom("employee")
+            .select("id")
+            .where("id", "=", userId)
+            .where("companyId", "=", companyId)
+        )
+        .where("isConsoleOperator", "=", true)
+        .executeTakeFirst();
+      if (!updated.numUpdatedRows) {
+        throw new Error("The operator is no longer a console operator");
+      }
+    },
+    actor,
+    actorId: createdBy,
+    ip,
+    reason: "Console operator converted to a user"
+  });
   if (written.error) {
     // Only the new sign-in: the user row is the operator's and was rolled back.
     const removed = await serviceRole.auth.admin.deleteUser(userId);
@@ -2290,14 +2323,18 @@ export async function convertConsoleOperatorToUser(
     return grantWriteRefusal(written.error);
   }
 
-  // Create invite so user gets the magic link email
+  // Create invite so the caller can email the magic link. employeePin stays.
   const code = crypto.randomUUID();
-  const employee = await ctx.asCaller.supabase
+  let inviteCode: string | null = null;
+  const employee = await caller
     .from("employee")
     .select("employeeTypeId")
     .eq("id", userId)
     .eq("companyId", companyId)
     .single();
+  if (employee.error) {
+    return new InternalFailure({ message: employee.error.message });
+  }
 
   if (employee.data?.employeeTypeId) {
     // Access comes from the employee type's grants.
@@ -2314,10 +2351,78 @@ export async function convertConsoleOperatorToUser(
       logger.error("Failed to create invite for converted operator", {
         error: inviteResult.error
       });
+    } else {
+      inviteCode = code;
     }
   }
 
+  return { code: inviteCode, email: email.toLowerCase() };
+}
+
+/** Console-operator and basic-employee promotion. `null` means the invite was created. */
+export async function convertConsoleOperatorToUser(
+  ctx: ServiceContext,
+  input: {
+    userId: string;
+    email: string;
+    employeeType: string;
+    ip?: string;
+  }
+): Promise<ServiceError | null> {
+  const converted = await convertNoLoginEmployee(
+    {
+      caller: ctx.asCaller.supabase,
+      serviceRole: ctx.asSystem.supabase,
+      db: ctx.asSystem.pg,
+      companyId: ctx.company.id,
+      createdBy: ctx.auditUserId,
+      actor: ctx.actor
+    },
+    input
+  );
+  if (isServiceError(converted)) return converted;
   return null;
+}
+
+/**
+ * Promote a basic / no-login employee to an email login. Same write as
+ * `convertConsoleOperatorToUser`; returns the invite code so the route can
+ * send the email. Does not wipe `employeePin`.
+ */
+export async function promoteBasicEmployeeToUser(
+  client: SupabaseClient<Database>,
+  db: Kysely<KyselyDatabase>,
+  {
+    userId,
+    email,
+    employeeType,
+    companyId,
+    createdBy
+  }: {
+    userId: string;
+    email: string;
+    employeeType: string;
+    companyId: string;
+    createdBy: string;
+  }
+): Promise<
+  | { success: false; message: string }
+  | { success: true; code: string | null; email: string }
+> {
+  const converted = await convertNoLoginEmployee(
+    {
+      caller: client,
+      serviceRole: getCarbonServiceRole(),
+      db,
+      companyId,
+      createdBy
+    },
+    { userId, email, employeeType }
+  );
+  if (isServiceError(converted)) {
+    return { success: false, message: converted.message };
+  }
+  return { success: true, code: converted.code, email: converted.email };
 }
 
 /** Re-adding a deactivated employee writes outside RLS, so the inviter needs

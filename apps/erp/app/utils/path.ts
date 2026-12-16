@@ -1766,6 +1766,7 @@ export const path = {
     investigationType: (id: string) =>
       generatePath(`${x}/quality/investigation-types/${id}`),
     investigationTypes: `${x}/quality/investigation-types`,
+    invite: (code: string) => generatePath(`/invite/${code}`),
     invoicing: `${x}/invoicing`,
     invoicingPurchasing: `${x}/invoicing/purchasing`,
     invoicingSales: `${x}/invoicing/sales`,
@@ -2038,6 +2039,7 @@ export const path = {
     newAttributeCategory: `${x}/people/attributes/new`,
     newAttributeForCategory: (id: string) =>
       generatePath(`${x}/people/attributes/list/${id}/new`),
+    newBasicEmployee: `${x}/users/employees/new-basic`,
     newBatch: `${x}/inventory/batches/new`,
     newBulkJob: `${x}/job/bulk/new`,
     // Create form lives at its own top-level route (like /x/part/new and
@@ -2349,6 +2351,11 @@ export const path = {
     people: `${x}/people/employee`,
     peopleSettings: `${x}/settings/people`,
     peopleTimecard: `${x}/people/timecard`,
+    peopleTimeclockCollect: (id: string) =>
+      generatePath(`${x}/people/timeclocks/${id}/collect`),
+    peopleTimeclockReprocess: (id: string) =>
+      generatePath(`${x}/people/timeclocks/punch/${id}/reprocess`),
+    peopleTimeclocks: `${x}/people/timeclocks`,
     person: (id: string) => generatePath(`${x}/person/${id}`),
     personAbilities: (id: string) =>
       generatePath(`${x}/person/${id}/abilities`),
@@ -2413,6 +2420,8 @@ export const path = {
       generatePath(`${x}/production/planning/${itemId}`),
     productionSettings: `${x}/settings/production`,
     profile: `${x}/account/profile`,
+    promoteBasicEmployee: (id: string) =>
+      generatePath(`${x}/person/${id}/promote`),
     project: (id: string) => generatePath(`${x}/project/${id}`),
     projectBaselineCompare: (id: string, from: string, to = "current") =>
       `${generatePath(`${x}/project/${id}/baselines/compare`)}?${new URLSearchParams({ from, to })}`,

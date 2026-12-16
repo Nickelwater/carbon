@@ -3519,11 +3519,14 @@ msgstr "Добавить измерение"
 msgid "Add dimension to line {lineNumber}"
 msgstr "Добавить измерение в строку {lineNumber}"
 
+msgid "Add employee"
+msgstr ""
+
 msgid "Add Employee"
 msgstr "Добавить сотрудника"
 
-msgid "Add Entry"
-msgstr "Добавить запись"
+msgid "Add employee without email"
+msgstr ""
 
 msgid "Add Event"
 msgstr "Добавить событие"
@@ -3704,6 +3707,9 @@ msgstr "Добавить свойство"
 msgid "Add PTO"
 msgstr "Добавить PTO"
 
+msgid "Add punch"
+msgstr ""
+
 msgid "Add Purchase Order"
 msgstr "Добавить заказ поставщику"
 
@@ -3853,6 +3859,9 @@ msgstr "Добавить единицу"
 
 msgid "Add Units"
 msgstr "Добавить единицы"
+
+msgid "Add without email"
+msgstr ""
 
 #. placeholder {0}: copy.noun
 msgid "Add your first {0}"
@@ -5887,6 +5896,9 @@ msgstr ""
 
 msgid "Auto-numbering formats for orders, jobs, parts, and more"
 msgstr "Форматы автонумерации для заказов, производственных заказов, деталей и прочего"
+
+msgid "Auto-poll"
+msgstr ""
 
 msgid "Auto-print {label}"
 msgstr "Автоматически печатать {label}"
@@ -7955,6 +7967,9 @@ msgstr "CLIN"
 msgid "CLIN / SLIN"
 msgstr "CLIN / SLIN"
 
+msgid "Clock enroll ID"
+msgstr ""
+
 msgid "Clock In"
 msgstr "Начало работы"
 
@@ -7972,9 +7987,6 @@ msgstr "Работаю с <0/>"
 
 msgid "Clocked on your timecard"
 msgstr "Отражено на вашей табеле учета времени"
-
-msgid "Clocked out"
-msgstr "Время отмечено"
 
 msgid "Close"
 msgstr "Закрыть"
@@ -8093,6 +8105,12 @@ msgstr "Свернуть настройку"
 
 msgid "Collapse subtree"
 msgstr "Свернуть поддерево"
+
+msgid "Collect all punches"
+msgstr ""
+
+msgid "Collect Now"
+msgstr ""
 
 msgid "Color"
 msgstr "Цвет"
@@ -8600,6 +8618,9 @@ msgid "Confirm Inventory Count"
 msgstr ""
 
 msgid "Confirm Mapping"
+msgstr ""
+
+msgid "Confirm Password"
 msgstr ""
 
 msgid "Confirm Skip"
@@ -9701,6 +9722,10 @@ msgstr "Вместо этого создать нового покупателя
 msgid "Create a new version"
 msgstr "Создать новую версию"
 
+#. placeholder {0}: company?.name ?? "Company"
+msgid "Create a password to join {0}. You will use it to sign in."
+msgstr ""
+
 msgid "Create a purchase order"
 msgstr "Создать заказ поставщику"
 
@@ -10031,6 +10056,9 @@ msgstr "Будет создано {rfqCount, plural, one {# черновик з�
 
 msgid "Creates a draft supplier credit memo for the shipped quantities that have not been credited yet"
 msgstr "Создает черновик кредит-ноты поставщика для отправленных количеств, которые еще не были скредитованы"
+
+msgid "Creates an active employee for timecards and shop floor use. They cannot log into ERP until you invite them with an email."
+msgstr ""
 
 msgid "Creates the 12 monthly periods for a fiscal year. Periods that already exist are kept."
 msgstr "Создает 12 ежемесячных периодов для финансового года. Уже существующие периоды сохраняются."
@@ -10665,6 +10693,9 @@ msgstr "Выходной"
 
 msgid "Day Rate"
 msgstr "Дневная ставка"
+
+msgid "Day total"
+msgstr ""
 
 msgid "Day-to-day questions and hypercare after launch"
 msgstr "Ежедневные вопросы и поддержка после запуска"
@@ -11836,7 +11867,10 @@ msgid "Directly Associated Unallowable"
 msgstr "Непосредственно связанные недопустимые"
 
 msgid "Disable"
-msgstr "Отключить"
+msgstr ""
+
+msgid "Disable auto-poll"
+msgstr ""
 
 msgid "Disabled"
 msgstr "Отключено"
@@ -13112,6 +13146,9 @@ msgstr "Домены электронной почты"
 msgid "Email isn't set up. Invoices are posted but not emailed, and each one shows as Not sent."
 msgstr "Email не настроен. Счет-фактуры проводятся, но не отправляются по электронной почте, и у каждой отображается статус «Не отправлено»."
 
+msgid "Email me a magic link"
+msgstr ""
+
 msgid "Email notifications are not included in your company's current plan; email preferences will apply if they are enabled."
 msgstr "Уведомления по электронной почте не включены в текущий план вашей организации; настройки электронной почты будут применяться, если они включены."
 
@@ -13207,10 +13244,13 @@ msgid "Enable accounting"
 msgstr "Включить бухгалтерию"
 
 msgid "Enable Accounting"
-msgstr "Включить бухгалтерию"
+msgstr ""
 
 msgid "Enable audit logging in settings to start tracking changes to your data."
 msgstr "Включите аудит в настройках, чтобы начать отслеживать изменения ваших данных."
+
+msgid "Enable auto-poll"
+msgstr ""
 
 msgid "Enable browser notifications"
 msgstr "Включить уведомления браузера"
@@ -13395,6 +13435,9 @@ msgstr "Контактное лицо инженерии"
 msgid "Enroll"
 msgstr ""
 
+msgid "Enroll ID"
+msgstr ""
+
 msgid "Enter a batch number before setting the expiration date"
 msgstr "Введите номер серии перед установкой даты истечения срока"
 
@@ -13532,20 +13575,11 @@ msgstr "Тип сущности не может быть изменён"
 msgid "Entry"
 msgstr ""
 
-msgid "Entry added"
-msgstr "Запись добавлена"
-
 msgid "Entry Date"
 msgstr "Дата записи"
 
-msgid "Entry deleted"
-msgstr "Запись удалена"
-
 msgid "Entry Type"
 msgstr "Тип записи"
-
-msgid "Entry updated"
-msgstr "Запись обновлена"
 
 msgid "Entry window (days)"
 msgstr "Окно ввода (дни)"
@@ -15950,7 +15984,7 @@ msgid "Hour"
 msgstr "Час"
 
 msgid "hours"
-msgstr "часы"
+msgstr ""
 
 msgid "Hours"
 msgstr "Часы"
@@ -16749,6 +16783,9 @@ msgstr "Входные данные"
 msgid "Insert field"
 msgstr "Вставить поле"
 
+msgid "Insert punch"
+msgstr ""
+
 msgid "Insert token"
 msgstr "Вставить токен"
 
@@ -17071,8 +17108,16 @@ msgstr "Запасы готовой продукции"
 msgid "Invite"
 msgstr "Пригласить"
 
+#. placeholder {0}: person.firstName
+#. placeholder {1}: person.lastName
+msgid "Invite <0>{0} {1}</0> with an email so they can log into ERP. Existing timeclock PIN (if any) is kept."
+msgstr ""
+
 msgid "Invite Expired"
 msgstr "Истек срок приглашения"
+
+msgid "Invite to ERP"
+msgstr ""
 
 msgid "Invited"
 msgstr "Приглашено"
@@ -18083,6 +18128,9 @@ msgstr "Последний запуск"
 
 msgid "Last scheduled push {when}:"
 msgstr "Последняя запланированная отправка {when}:"
+
+msgid "Last seen"
+msgstr ""
 
 msgid "Last synced: <0/>"
 msgstr "Последняя синхронизация: <0/>"
@@ -19842,6 +19890,9 @@ msgstr "Отсутствует информация"
 msgid "Missing Operations"
 msgstr "Отсутствуют операции"
 
+msgid "Missing punch"
+msgstr ""
+
 msgid "Missing Shipping Costs"
 msgstr "Отсутствующие стоимости доставки"
 
@@ -20939,6 +20990,9 @@ msgstr "Итого следующего счета-фактуры"
 msgid "Next page"
 msgstr "Следующая страница"
 
+msgid "Next pay period"
+msgstr ""
+
 msgid "Next Payment:"
 msgstr "Следующий платеж:"
 
@@ -21368,6 +21422,9 @@ msgstr "На этой площадке нет сотрудников"
 msgid "No employees found"
 msgstr "Сотрудники не найдены"
 
+msgid "No employees found."
+msgstr ""
+
 msgid "No end"
 msgstr "Нет конца"
 
@@ -21547,6 +21604,9 @@ msgstr "Нет доступных переменных списка выше."
 
 msgid "No locations found."
 msgstr "Локации не найдены."
+
+msgid "No login"
+msgstr ""
 
 msgid "No logo uploaded"
 msgstr "Логотип не загружен"
@@ -22043,9 +22103,6 @@ msgstr "Налоговый код не указан (освобождено ил
 
 msgid "No tax registration for {unregistered}"
 msgstr "Нет налоговой регистрации для {unregistered}"
-
-msgid "No time entries for this week"
-msgstr "Нет записей о времени на эту неделю"
 
 msgid "No time logged"
 msgstr "Время не записано"
@@ -23172,6 +23229,9 @@ msgstr "Открытая кредиторская задолженность п�
 msgid "Open Person"
 msgstr "Открытое физическое лицо"
 
+msgid "Open person page"
+msgstr ""
+
 #. placeholder {0}: file.label
 msgid "Open photo: {0}"
 msgstr "Открыть фото: {0}"
@@ -23434,6 +23494,9 @@ msgstr "Дополнительный фиксированный курс, исп
 
 msgid "Optional pages & sections"
 msgstr "Дополнительные страницы и разделы"
+
+msgid "Optional. Matches the enroll ID programmed on the timeclock."
+msgstr ""
 
 msgid "Optional. Stops new purchase suggestions after this date."
 msgstr "Опционально. Останавливает новые предложения по закупкам после этой даты."
@@ -24042,6 +24105,9 @@ msgstr "Ключи доступа"
 msgid "Passkeys are disabled"
 msgstr "Ключи доступа отключены"
 
+msgid "Password"
+msgstr ""
+
 msgid "Past due"
 msgstr "Просрочено"
 
@@ -24086,6 +24152,12 @@ msgstr "Возвратить платеж"
 
 msgid "Pay expense"
 msgstr "Оплатить расход"
+
+msgid "Pay period"
+msgstr ""
+
+msgid "Pay period length"
+msgstr ""
 
 msgid "Payables"
 msgstr "Кредиторская задолженность (по умолчанию)"
@@ -24335,6 +24407,9 @@ msgstr "Период"
 
 msgid "Period {periodNumber}"
 msgstr "Период {periodNumber}"
+
+msgid "Period anchor date"
+msgstr ""
 
 msgid "Period close"
 msgstr "Закрытие периода"
@@ -25110,6 +25185,9 @@ msgstr "Предыдущий день"
 msgid "Previous page"
 msgstr "Предыдущая страница"
 
+msgid "Previous pay period"
+msgstr ""
+
 msgid "Previous step"
 msgstr "Предыдущий шаг"
 
@@ -25605,6 +25683,9 @@ msgstr "Предложенные совпадения, где номер сче�
 msgid "Proposed matches where the Carbon dimension value's name equals a provider option name exactly."
 msgstr "Предложенные совпадения, где название значения измерения Carbon точно совпадает с названием варианта поставщика."
 
+msgid "ProPunch / timeclock enroll id used on hardware punches"
+msgstr ""
+
 msgid "Protect the go-live date"
 msgstr "Защитите дату запуска"
 
@@ -25701,6 +25782,9 @@ msgstr "Со склада"
 
 msgid "Pull, map, and load your data"
 msgstr "Извлеките, сопоставьте и загрузите ваши данные"
+
+msgid "Punch time"
+msgstr ""
 
 msgid "Purchase"
 msgstr "Покупка"
@@ -27607,6 +27691,9 @@ msgstr "Перепечать"
 msgid "Reprint job created"
 msgstr "Переиспечатка производственного заказа создана"
 
+msgid "Reprocess"
+msgstr ""
+
 msgid "Request"
 msgstr "Запрос"
 
@@ -28971,6 +29058,12 @@ msgstr "Сохранить черновик"
 msgid "Save Method"
 msgstr "Сохранить метод"
 
+msgid "Save pay period"
+msgstr ""
+
+msgid "Save punch"
+msgstr ""
+
 msgid "Save Sample"
 msgstr ""
 
@@ -29323,7 +29416,7 @@ msgid "Search elements"
 msgstr "Поиск элементов"
 
 msgid "Search employees"
-msgstr "Поиск сотрудников"
+msgstr ""
 
 msgid "Search employees..."
 msgstr "Поиск сотрудников..."
@@ -29879,6 +29972,9 @@ msgstr "Ошибка отправки"
 
 msgid "Send Estimate {serviceJobId}"
 msgstr "Отправить смету {serviceJobId}"
+
+msgid "Send invite"
+msgstr ""
 
 msgid "Send Invite"
 msgstr "Отправить приглашение"
@@ -30857,6 +30953,9 @@ msgstr "Перемешать"
 msgid "Sign here"
 msgstr "Подпишитесь здесь"
 
+msgid "Sign in"
+msgstr ""
+
 msgid "Sign in here instead"
 msgstr "Вместо этого войдите здесь"
 
@@ -30877,6 +30976,9 @@ msgstr "Войти через Outlook"
 
 msgid "Sign in with Passkey"
 msgstr "Вход с Ключом доступа"
+
+msgid "Sign in with password"
+msgstr ""
 
 msgid "Sign out"
 msgstr "Выход"
@@ -34013,6 +34115,9 @@ msgstr "Поставщик не предлагает целевые показа
 msgid "The provider returned no tax rates — check the connection and reload."
 msgstr "Поставщик не вернул налоговые ставки — проверьте подключение и перезагрузите."
 
+msgid "The punch grid groups clocks into this period. Turn timecards on at Settings → Time. Clocks themselves are under People → Timeclocks."
+msgstr ""
+
 #. placeholder {0}: formatter.format(invoicedOption)
 msgid "The purchase option is already invoiced at {0}. Exercise it at that price, or delete the invoice first."
 msgstr "Опция покупки уже выставлена счетом на {0}. Выполните ее по этой цене или сначала удалите счет."
@@ -35293,6 +35398,9 @@ msgstr "Параметры табеля учета рабочего времен
 msgid "Timecards"
 msgstr "Табели учета рабочего времени"
 
+msgid "Timeclocks"
+msgstr ""
+
 msgid "Timekeeping"
 msgstr "Учет рабочего времени"
 
@@ -36309,6 +36417,9 @@ msgid "Unmapped dimension values"
 msgstr "Неотображенные значения измерений"
 
 msgid "Unmapped Extracted Lines"
+msgstr ""
+
+msgid "Unmapped punches"
 msgstr ""
 
 msgid "Unmapped tax codes"

@@ -416,6 +416,7 @@ export const COVERAGE = {
     values: enumValues("riskRegisterType"),
     missing: matrix("quality matrix", "riskRegister type")
   },
+  // Fork inspection enums — require coverage once datasets seed lot inspections.
   inspectionStatus: {
     values: enumValues("inspectionStatusType", {
       "In Progress": OPTIONAL,

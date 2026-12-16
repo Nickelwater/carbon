@@ -35,6 +35,14 @@ cd tests && pnpm exec vitest list integration/platform/oauth-consent integration
 - An `auth.sso_domains` row without a `ssoDomain` claim is refused (`enforce_sso_domain_claim`).
 - `resolveConsolePinIn` checks on each request that the operator is still an active employee and the console is still enabled.
 
+## Password is primary off Cloud
+
+`isPasswordLoginPrimary()` (`auth.server.ts`) is true when `CarbonEdition !== Cloud` (Community, Enterprise, Test). On those editions, ERP and MES show email + password first (`passwordLoginValidator` → `attemptPasswordLogin` → `signInWithEmail`). Magic link stays a secondary “Email me a magic link” path on the same page. Cloud stays magic-link-first. SSO-required domains still refuse both password and magic link (`isSsoRequiredForEmail`).
+
+`attemptPasswordLogin` applies the IP rate limit and `AccountLockout` (cleared on success), the optional bot check, then `signInWithEmail`. Failures return a generic “Invalid email or password”. Enrolled TOTP still challenges on the same session path as other first factors.
+
+Unauthenticated accept of `/invite/:code` when password is primary shows set-password and confirm (`inviteSetPasswordValidator`). The action sets the password with `auth.admin.updateUserById`, signs in with `signInWithEmail`, then `acceptInvite` — the invite code is the proof, so the first credential does not need SMTP. An invitee who is already signed in keeps one-click accept. Cloud invite accept is unchanged (magic-link handoff when unauthenticated).
+
 ## Where to start reading
 
 - Session read, refresh and MFA re-check: `requireAuthSession`, `refreshAccessToken` (`packages/auth/src/services/session.server.ts`).

@@ -10,6 +10,7 @@ import {
   LuClock,
   LuListChecks,
   LuNetwork,
+  LuRadar,
   LuUsers
 } from "react-icons/lu";
 import { usePermissions } from "~/hooks";
@@ -42,6 +43,13 @@ export default function usePeopleSubmodules() {
           icon: <LuClock />,
           setting: "timeCardEnabled",
           table: "timeCardEntry"
+        },
+        {
+          name: t`Timeclocks`,
+          to: path.to.peopleTimeclocks,
+          icon: <LuRadar />,
+          setting: "timeCardEnabled",
+          table: "timeClockDevice"
         },
         ...(isGovernmentContracting
           ? [

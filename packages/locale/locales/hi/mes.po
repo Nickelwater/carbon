@@ -1340,6 +1340,9 @@ msgstr "ईमेल"
 msgid "Email Address"
 msgstr "ईमेल पता"
 
+msgid "Email me a magic link"
+msgstr ""
+
 msgid "Email notifications are not included in your company's current plan; email preferences will apply if they are enabled."
 msgstr "ईमेल सूचनाएं आपकी कंपनी की वर्तमान योजना में शामिल नहीं हैं; ईमेल प्राथमिकताएं लागू होंगी यदि वे सक्षम हैं।"
 
@@ -2021,7 +2024,7 @@ msgid "Low"
 msgstr "निम्न"
 
 msgid "Low · {kitsReady} ready"
-msgstr "निम्न · {kitsReady} तैयार"
+msgstr ""
 
 msgid "Machine"
 msgstr "मशीन"
@@ -2782,6 +2785,9 @@ msgstr "पासकीज़"
 
 msgid "Passkeys are disabled"
 msgstr "पासकी अक्षम हैं"
+
+msgid "Password"
+msgstr ""
 
 msgid "Pause"
 msgstr "रोकें"
@@ -3714,6 +3720,9 @@ msgstr "शफल करें"
 msgid "Sign here"
 msgstr "यहाँ साइन करें"
 
+msgid "Sign in"
+msgstr ""
+
 msgid "Sign in with biometrics instead of a magic link. Passkeys are secured by Face ID, Touch ID, or your device PIN."
 msgstr "जादुई लिंक के बजाय बायोमेट्रिक्स से साइन इन करें। पासकी को Face ID, Touch ID, या आपकी डिवाइस PIN द्वारा सुरक्षित किया जाता है।"
 
@@ -3728,6 +3737,9 @@ msgstr "Outlook के साथ साइन इन करें"
 
 msgid "Sign in with Passkey"
 msgstr "पासकी के साथ साइन इन करें"
+
+msgid "Sign in with password"
+msgstr ""
 
 msgid "Sign out"
 msgstr "साइन आउट करें"

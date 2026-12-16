@@ -47,7 +47,9 @@ cd packages/jobs && pnpm exec vitest list src/invite-refresh
 - User — the global identity; `id` is the Supabase auth user's id. One user can belong to many companies.
 - Membership — a `userToCompany` row. Its `role` is `employee`, `customer` or `supplier`. That role is not the job title.
 - Employee — the user in one company. Key `(id, companyId)`, and `id` is the user's id. `employeeTypeId` names the permission set.
-- Employee job — the person's placement: title, location, department, shift, manager. "Job" is a role in the company, not a production `job`.
+- Employee job — the person's placement: title, location, department, shift, manager. "Job" is a role in the company, not a production `job`. `enrollId` is the ProPunch / timeclock enroll id, unique per company when set. A hardware punch maps `enrollId` to `employeeJob.id` (the user's id). No email or auth account is required for that match.
+- Employee without an email — `createBasicEmployee` inserts `isConsoleOperator = true`, a synthetic `{uuid}@console.internal` email (the column is NOT NULL), and no `auth.users` row. The `employee` row is active immediately, with no invite. That is the timecard-only worker and the MES console operator. `promoteBasicEmployeeToUser` / `convertConsoleOperatorToUser` adds a real email, an auth account and an invite, and does not wipe `employeePin`.
+- Password-primary login — on non-Cloud editions (`isPasswordLoginPrimary`), email and password are the first sign-in. Cloud stays magic-link-first. See `.claude/rules/authentication-system.md`.
 - Employee type — a company's role. `systemType` marks the one Admin and the one Console Operator type; only the server sets it.
 - Grant — a `permission` row for a type, a person or an API key: module, optional page, level. The Admin type is Full with no rows.
 - `userPermission` — the flat legacy key set. It still holds a customer or supplier portal account's keys. `employeeTypePermission` is legacy; no check reads it.

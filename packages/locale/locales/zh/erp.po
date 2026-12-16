@@ -3519,11 +3519,14 @@ msgstr "添加维度"
 msgid "Add dimension to line {lineNumber}"
 msgstr "为第 {lineNumber} 行添加维度"
 
+msgid "Add employee"
+msgstr ""
+
 msgid "Add Employee"
 msgstr "添加员工"
 
-msgid "Add Entry"
-msgstr "添加条目"
+msgid "Add employee without email"
+msgstr ""
 
 msgid "Add Event"
 msgstr "添加事件"
@@ -3704,6 +3707,9 @@ msgstr "添加属性"
 msgid "Add PTO"
 msgstr "添加 PTO"
 
+msgid "Add punch"
+msgstr ""
+
 msgid "Add Purchase Order"
 msgstr "添加采购订单"
 
@@ -3853,6 +3859,9 @@ msgstr "添加 件"
 
 msgid "Add Units"
 msgstr "添加设备"
+
+msgid "Add without email"
+msgstr ""
 
 #. placeholder {0}: copy.noun
 msgid "Add your first {0}"
@@ -5887,6 +5896,9 @@ msgstr ""
 
 msgid "Auto-numbering formats for orders, jobs, parts, and more"
 msgstr "订单、工单、零件等的自动编号格式"
+
+msgid "Auto-poll"
+msgstr ""
 
 msgid "Auto-print {label}"
 msgstr "自动打印{label}"
@@ -7955,6 +7967,9 @@ msgstr "CLIN"
 msgid "CLIN / SLIN"
 msgstr "CLIN / SLIN"
 
+msgid "Clock enroll ID"
+msgstr ""
+
 msgid "Clock In"
 msgstr "开工"
 
@@ -7972,9 +7987,6 @@ msgstr "自 <0/> 打卡"
 
 msgid "Clocked on your timecard"
 msgstr "在你的时间卡上打卡"
-
-msgid "Clocked out"
-msgstr "已打卡下班"
 
 msgid "Close"
 msgstr "关闭"
@@ -8093,6 +8105,12 @@ msgstr "收起换型"
 
 msgid "Collapse subtree"
 msgstr "折叠子树"
+
+msgid "Collect all punches"
+msgstr ""
+
+msgid "Collect Now"
+msgstr ""
 
 msgid "Color"
 msgstr "颜色"
@@ -8600,6 +8618,9 @@ msgid "Confirm Inventory Count"
 msgstr ""
 
 msgid "Confirm Mapping"
+msgstr ""
+
+msgid "Confirm Password"
 msgstr ""
 
 msgid "Confirm Skip"
@@ -9701,6 +9722,10 @@ msgstr "改为创建新的Stripe客户"
 msgid "Create a new version"
 msgstr "创建新版本"
 
+#. placeholder {0}: company?.name ?? "Company"
+msgid "Create a password to join {0}. You will use it to sign in."
+msgstr ""
+
 msgid "Create a purchase order"
 msgstr "创建采购订单"
 
@@ -10031,6 +10056,9 @@ msgstr "{rfqCount, plural, one {将创建 # 份草稿询价单} other {将创建
 
 msgid "Creates a draft supplier credit memo for the shipped quantities that have not been credited yet"
 msgstr "为尚未贷项的已发货数量创建供应商贷项备忘录草稿"
+
+msgid "Creates an active employee for timecards and shop floor use. They cannot log into ERP until you invite them with an email."
+msgstr ""
 
 msgid "Creates the 12 monthly periods for a fiscal year. Periods that already exist are kept."
 msgstr "为会计年度创建12个每月期间。已有期间保留不变。"
@@ -10665,6 +10693,9 @@ msgstr "休息日"
 
 msgid "Day Rate"
 msgstr "日 费率"
+
+msgid "Day total"
+msgstr ""
 
 msgid "Day-to-day questions and hypercare after launch"
 msgstr "日常问题和上线后的超级护理"
@@ -11836,7 +11867,10 @@ msgid "Directly Associated Unallowable"
 msgstr "直接关联不允许"
 
 msgid "Disable"
-msgstr "禁用"
+msgstr ""
+
+msgid "Disable auto-poll"
+msgstr ""
 
 msgid "Disabled"
 msgstr "已禁用"
@@ -13112,6 +13146,9 @@ msgstr "电子邮件域"
 msgid "Email isn't set up. Invoices are posted but not emailed, and each one shows as Not sent."
 msgstr "尚未设置 Email。发票已过账但未通过邮件发送，每张发票均显示“未发送”。"
 
+msgid "Email me a magic link"
+msgstr ""
+
 msgid "Email notifications are not included in your company's current plan; email preferences will apply if they are enabled."
 msgstr "电子邮件通知不包含在贵公司的当前计划中；如果启用电子邮件偏好设置，这些偏好将适用。"
 
@@ -13207,10 +13244,13 @@ msgid "Enable accounting"
 msgstr "启用会计"
 
 msgid "Enable Accounting"
-msgstr "启用会计"
+msgstr ""
 
 msgid "Enable audit logging in settings to start tracking changes to your data."
 msgstr "在设置中启用审计日志以开始跟踪数据的更改。"
+
+msgid "Enable auto-poll"
+msgstr ""
 
 msgid "Enable browser notifications"
 msgstr "启用浏览器通知"
@@ -13395,6 +13435,9 @@ msgstr "工程联系人"
 msgid "Enroll"
 msgstr ""
 
+msgid "Enroll ID"
+msgstr ""
+
 msgid "Enter a batch number before setting the expiration date"
 msgstr "在设置到期日期前输入生产批次号"
 
@@ -13532,20 +13575,11 @@ msgstr "实体类型无法更改"
 msgid "Entry"
 msgstr ""
 
-msgid "Entry added"
-msgstr "已添加条目"
-
 msgid "Entry Date"
 msgstr "条目日期"
 
-msgid "Entry deleted"
-msgstr "条目已删除"
-
 msgid "Entry Type"
 msgstr "条目类型"
-
-msgid "Entry updated"
-msgstr "已更新条目"
 
 msgid "Entry window (days)"
 msgstr "输入窗口（天）"
@@ -15950,7 +15984,7 @@ msgid "Hour"
 msgstr "小时"
 
 msgid "hours"
-msgstr "小时"
+msgstr ""
 
 msgid "Hours"
 msgstr "时数"
@@ -16749,6 +16783,9 @@ msgstr "输入"
 msgid "Insert field"
 msgstr "插入字段"
 
+msgid "Insert punch"
+msgstr ""
+
 msgid "Insert token"
 msgstr "插入令牌"
 
@@ -17071,8 +17108,16 @@ msgstr "库存，作为成品"
 msgid "Invite"
 msgstr "邀请"
 
+#. placeholder {0}: person.firstName
+#. placeholder {1}: person.lastName
+msgid "Invite <0>{0} {1}</0> with an email so they can log into ERP. Existing timeclock PIN (if any) is kept."
+msgstr ""
+
 msgid "Invite Expired"
 msgstr "邀请已过期"
+
+msgid "Invite to ERP"
+msgstr ""
 
 msgid "Invited"
 msgstr "已邀请"
@@ -18083,6 +18128,9 @@ msgstr "最后运行"
 
 msgid "Last scheduled push {when}:"
 msgstr "最后一次计划推送 {when}："
+
+msgid "Last seen"
+msgstr ""
 
 msgid "Last synced: <0/>"
 msgstr "上次同步: <0/>"
@@ -19842,6 +19890,9 @@ msgstr "缺少信息"
 msgid "Missing Operations"
 msgstr "缺失的工序"
 
+msgid "Missing punch"
+msgstr ""
+
 msgid "Missing Shipping Costs"
 msgstr "缺少运费"
 
@@ -20939,6 +20990,9 @@ msgstr "下一张发票总计"
 msgid "Next page"
 msgstr "下一页"
 
+msgid "Next pay period"
+msgstr ""
+
 msgid "Next Payment:"
 msgstr "下次付款:"
 
@@ -21368,6 +21422,9 @@ msgstr "此地点没有员工"
 msgid "No employees found"
 msgstr "未找到员工"
 
+msgid "No employees found."
+msgstr ""
+
 msgid "No end"
 msgstr "无结束"
 
@@ -21547,6 +21604,9 @@ msgstr "上游没有可用的列表变量。"
 
 msgid "No locations found."
 msgstr "未找到位置。"
+
+msgid "No login"
+msgstr ""
 
 msgid "No logo uploaded"
 msgstr "未上传徽标"
@@ -22043,9 +22103,6 @@ msgstr "无税码（免税或不征税）"
 
 msgid "No tax registration for {unregistered}"
 msgstr "没有{unregistered}的税务登记"
-
-msgid "No time entries for this week"
-msgstr "本周没有时间条目"
 
 msgid "No time logged"
 msgstr "未记录时间"
@@ -23172,6 +23229,9 @@ msgstr "按供应商和期限打开应付款项"
 msgid "Open Person"
 msgstr "打开个人"
 
+msgid "Open person page"
+msgstr ""
+
 #. placeholder {0}: file.label
 msgid "Open photo: {0}"
 msgstr "打开照片：{0}"
@@ -23434,6 +23494,9 @@ msgstr "在根据IAS 21转换所有者权益余额时使用的可选固定汇率
 
 msgid "Optional pages & sections"
 msgstr "可选页面和部分"
+
+msgid "Optional. Matches the enroll ID programmed on the timeclock."
+msgstr ""
 
 msgid "Optional. Stops new purchase suggestions after this date."
 msgstr "可选。在此日期之后停止新采购建议。"
@@ -24042,6 +24105,9 @@ msgstr "通行密钥"
 msgid "Passkeys are disabled"
 msgstr "通行密钥已禁用"
 
+msgid "Password"
+msgstr ""
+
 msgid "Past due"
 msgstr "逾期"
 
@@ -24086,6 +24152,12 @@ msgstr "偿还"
 
 msgid "Pay expense"
 msgstr "支付费用"
+
+msgid "Pay period"
+msgstr ""
+
+msgid "Pay period length"
+msgstr ""
 
 msgid "Payables"
 msgstr "应付款项"
@@ -24335,6 +24407,9 @@ msgstr "期间"
 
 msgid "Period {periodNumber}"
 msgstr "期间 {periodNumber}"
+
+msgid "Period anchor date"
+msgstr ""
 
 msgid "Period close"
 msgstr "期间关闭"
@@ -25110,6 +25185,9 @@ msgstr "前一天"
 msgid "Previous page"
 msgstr "上一页"
 
+msgid "Previous pay period"
+msgstr ""
+
 msgid "Previous step"
 msgstr "上一步骤"
 
@@ -25605,6 +25683,9 @@ msgstr "提议的匹配项，其中 Carbon 账户编号与提供商账户代码�
 msgid "Proposed matches where the Carbon dimension value's name equals a provider option name exactly."
 msgstr "建议的匹配，其中 Carbon 维度值的名称与提供商选项名称完全相同。"
 
+msgid "ProPunch / timeclock enroll id used on hardware punches"
+msgstr ""
+
 msgid "Protect the go-live date"
 msgstr "保护上线日期"
 
@@ -25701,6 +25782,9 @@ msgstr "从库存领用"
 
 msgid "Pull, map, and load your data"
 msgstr "拉取、映射和加载您的数据"
+
+msgid "Punch time"
+msgstr ""
 
 msgid "Purchase"
 msgstr "采购"
@@ -27607,6 +27691,9 @@ msgstr "重新打印"
 msgid "Reprint job created"
 msgstr "重印工单已创建"
 
+msgid "Reprocess"
+msgstr ""
+
 msgid "Request"
 msgstr "请求"
 
@@ -28971,6 +29058,12 @@ msgstr "保存草稿"
 msgid "Save Method"
 msgstr "保存方法"
 
+msgid "Save pay period"
+msgstr ""
+
+msgid "Save punch"
+msgstr ""
+
 msgid "Save Sample"
 msgstr ""
 
@@ -29323,7 +29416,7 @@ msgid "Search elements"
 msgstr "搜索元素"
 
 msgid "Search employees"
-msgstr "搜索员工"
+msgstr ""
 
 msgid "Search employees..."
 msgstr "搜索员工..."
@@ -29879,6 +29972,9 @@ msgstr "发送错误"
 
 msgid "Send Estimate {serviceJobId}"
 msgstr "发送估价 {serviceJobId}"
+
+msgid "Send invite"
+msgstr ""
 
 msgid "Send Invite"
 msgstr "发送邀请"
@@ -30857,6 +30953,9 @@ msgstr "随机"
 msgid "Sign here"
 msgstr "在此签名"
 
+msgid "Sign in"
+msgstr ""
+
 msgid "Sign in here instead"
 msgstr "请在此登录"
 
@@ -30877,6 +30976,9 @@ msgstr "使用 Outlook 登录"
 
 msgid "Sign in with Passkey"
 msgstr "使用通行密钥登录"
+
+msgid "Sign in with password"
+msgstr ""
 
 msgid "Sign out"
 msgstr "登出"
@@ -34013,6 +34115,9 @@ msgstr "提供商不提供维度目标。首先在提供商中启用该功能（
 msgid "The provider returned no tax rates — check the connection and reload."
 msgstr "提供商未返回税率 — 请检查连接并重新加载。"
 
+msgid "The punch grid groups clocks into this period. Turn timecards on at Settings → Time. Clocks themselves are under People → Timeclocks."
+msgstr ""
+
 #. placeholder {0}: formatter.format(invoicedOption)
 msgid "The purchase option is already invoiced at {0}. Exercise it at that price, or delete the invoice first."
 msgstr "购买选项已按 {0} 开票。按该价格行使它，或先删除发票。"
@@ -35293,6 +35398,9 @@ msgstr "工时卡设置已更新"
 msgid "Timecards"
 msgstr "工时记录"
 
+msgid "Timeclocks"
+msgstr ""
+
 msgid "Timekeeping"
 msgstr "工时记录"
 
@@ -36309,6 +36417,9 @@ msgid "Unmapped dimension values"
 msgstr "未映射的维度值"
 
 msgid "Unmapped Extracted Lines"
+msgstr ""
+
+msgid "Unmapped punches"
 msgstr ""
 
 msgid "Unmapped tax codes"

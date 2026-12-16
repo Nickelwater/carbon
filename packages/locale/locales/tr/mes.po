@@ -1340,6 +1340,9 @@ msgstr "E-posta"
 msgid "Email Address"
 msgstr "E-posta Adresi"
 
+msgid "Email me a magic link"
+msgstr ""
+
 msgid "Email notifications are not included in your company's current plan; email preferences will apply if they are enabled."
 msgstr "E-posta bildirimleri şirketinizin mevcut planına dahil değildir; e-posta tercihleri etkinleştirilirse uygulanacaktır."
 
@@ -2021,7 +2024,7 @@ msgid "Low"
 msgstr "Düşük"
 
 msgid "Low · {kitsReady} ready"
-msgstr "Düşük · {kitsReady} hazır"
+msgstr ""
 
 msgid "Machine"
 msgstr "Makine"
@@ -2782,6 +2785,9 @@ msgstr "Geçiş anahtarları"
 
 msgid "Passkeys are disabled"
 msgstr "Geçiş anahtarları devre dışı"
+
+msgid "Password"
+msgstr ""
 
 msgid "Pause"
 msgstr "Duraklat"
@@ -3714,6 +3720,9 @@ msgstr "Karıştır"
 msgid "Sign here"
 msgstr "Buraya imza at"
 
+msgid "Sign in"
+msgstr ""
+
 msgid "Sign in with biometrics instead of a magic link. Passkeys are secured by Face ID, Touch ID, or your device PIN."
 msgstr "Sihirli bir bağlantı yerine biyometrik veriler ile oturum açın. Geçiş anahtarları Face ID, Touch ID veya cihaz PIN'iniz tarafından korunur."
 
@@ -3728,6 +3737,9 @@ msgstr "Outlook ile giriş yap"
 
 msgid "Sign in with Passkey"
 msgstr "Geçiş anahtarı ile oturum aç"
+
+msgid "Sign in with password"
+msgstr ""
 
 msgid "Sign out"
 msgstr "Oturumu kapat"

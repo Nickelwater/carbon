@@ -28,18 +28,19 @@ cd apps/erp && pnpm exec vitest list app/modules/people
 
 - A person's job and the reschedule it triggers: `updatePersonJob` (`people.server.ts`).
 - Shifts and the scheduler: `updateShift` (`people.server.ts`).
-- Clocking in and out: `clockIn`, `clockOut`, and how a refusal is told from a database error, `timeCardError` (`people.service.ts`).
+- Clocking in and out: `clockIn`, `clockOut`, and how a refusal is told from a database error, `timeCardError` (`people.service.ts`). Both write a `timeCardPunch`, then `rebuildTimeCardEntries` pairs punches into `timeCardEntry` by the company business day.
+- A ProPunch clock: `getTimeClockDevices` / `updateTimeClockDevice`. Hardware punches that do not match `employeeJob.enrollId` stay unmapped (`getTimeClockPunches`, `applyTimeClockPunchToggle`).
 - Weekly hours: `getWeeklyHoursForEmployees` (`people.service.ts`).
 - The people directory with its attributes: `getPeople` (`people.server.ts`).
 
 ## Domain terms
 
-- User, employee, employee job — `user` is the global identity. `employee` is that user in one company. `employeeJob` is the person's placement: title, location, department, shift, manager. See `.claude/rules/user-employee-job-relationships.md`.
+- User, employee, employee job — `user` is the global identity. `employee` is that user in one company. `employeeJob` is the person's placement: title, location, department, shift, manager, and `enrollId` (the ProPunch id `insertEmployeeJob` / `updateEmployeeJob` store). See `.claude/rules/user-employee-job-relationships.md`.
 - Job — in `employeeJob` it is a role in the company. It is not a production `job`.
 - Title and role — `employeeJob.title` is free text. `userToCompany.role` says whether the user is an employee, customer or supplier.
 - Shift — a schedule at one location: start and end times and a flag per weekday. `employeeShift` is each person's standing shift.
 - Holiday — a day the company does not work. The scheduler closes every work center that is not `alwaysOn` and treats every person as absent.
-- Timecard — attendance: `timeCardEntry` rows from clocking in and out. A timesheet is hours charged to a project or job, and belongs to projects.
+- Timecard — attendance. `timeCardPunch` is the ledger (`createTimeCardPunch`, `updateTimeCardPunch`, `deleteTimeCardPunch`, `getTimeCardPunches`). `rebuildTimeCardEntries` pairs those punches into `timeCardEntry` rows, one segment per company business day, so an open In does not cross midnight. A timesheet is hours charged to a project or job, and belongs to projects. The people list shows a person with a synthetic `@console.internal` email as no login; that account is created in the users module, not here.
 - Attribute — a custom field on an employee: category, attribute, then a value per user in `userAttributeValue`.
 - Contact — a person at a customer or supplier. Not an employee.
 
