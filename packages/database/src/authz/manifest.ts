@@ -768,6 +768,7 @@ export const manifest = {
   inspection: company("quality", { read: "quality_view" }),
   inspectionDependency: company("quality", { read: "quality_view" }),
   inspectionDocument: company("quality"),
+  inspectionDocumentParameter: company("quality"),
   inspectionFeature: company("quality"),
   inspectionHistory: company("quality", {
     read: "quality_view",

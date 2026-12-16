@@ -44,7 +44,10 @@ describe("rewireSamplingPlansToActiveInspectionDocument", () => {
             })
           };
         }
-        if (table === "itemSamplingPlan") {
+        if (
+          table === "itemInspectionPolicy" ||
+          table === "itemInspectionDocumentAssignment"
+        ) {
           return {
             update: (payload: unknown) => {
               updatePayloads.push(payload);
@@ -76,9 +79,15 @@ describe("rewireSamplingPlansToActiveInspectionDocument", () => {
     );
 
     expect(result.error).toBeNull();
-    expect(result.data?.updated).toBe(2);
-    expect(updatePayloads).toEqual([{ inspectionDocumentId: "new-active-id" }]);
-    expect(inFilters).toEqual([["old-active-id", "archived-id"]]);
+    expect(result.data?.updated).toBe(4);
+    expect(updatePayloads).toEqual([
+      { inspectionDocumentId: "new-active-id" },
+      { inspectionDocumentId: "new-active-id" }
+    ]);
+    expect(inFilters).toEqual([
+      ["old-active-id", "archived-id"],
+      ["old-active-id", "archived-id"]
+    ]);
   });
 
   it("returns zero updates when there are no sibling versions", async () => {

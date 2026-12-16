@@ -6,18 +6,14 @@ import type { Database } from "@carbon/database";
 import type { ChangeNoticeStatus } from "~/modules/items/types";
 import type { nonConformanceAssociationType } from "./quality.models";
 import type {
-  getBalloons,
   getGaugeCalibrationRecords,
   getGauges,
   getGaugeTypes,
   getInspection,
-  getInspectionDocument,
-  getInspectionDocuments,
-  getInspectionFeatures,
   getInspectionGauges,
   getInspectionIssues,
   getInspectionMeasurements,
-  getInspectionPlan,
+  getInspectionPlanParts,
   getInspectionSamplingPlans,
   getInspections,
   getIssueActionTasks,
@@ -37,42 +33,6 @@ import type {
   getRequiredActions,
   getRisks
 } from "./quality.service";
-
-export type InspectionDocument = NonNullable<
-  Awaited<ReturnType<typeof getInspectionDocuments>>["data"]
->[number];
-
-export type InspectionDocumentDetail = NonNullable<
-  Awaited<ReturnType<typeof getInspectionDocument>>["data"]
->;
-
-export type Balloon = NonNullable<
-  Awaited<ReturnType<typeof getBalloons>>["data"]
->[number];
-
-export type InspectionFeature = NonNullable<
-  Awaited<ReturnType<typeof getInspectionFeatures>>["data"]
->[number];
-
-export type InspectionPlanRow = NonNullable<
-  Awaited<ReturnType<typeof getInspectionPlan>>["data"]
->[number];
-
-export type BalloonFeature = {
-  id: string;
-  balloonNumber: number;
-  description: string;
-  nominalValue: number | null;
-  tolerancePlus: number | null;
-  toleranceMinus: number | null;
-  unitOfMeasureCode: string | null;
-};
-
-export type InspectionDocumentContent = {
-  pdfUrl: string | null;
-  drawingNumber: string | null;
-  features: BalloonFeature[];
-};
 
 export type Gauge = NonNullable<
   Awaited<ReturnType<typeof getGauges>>["data"]
@@ -215,43 +175,14 @@ export type InspectionRow = Database["public"]["Tables"]["inspection"]["Row"];
 export type InspectionSampleRow =
   Database["public"]["Tables"]["inspectionSample"]["Row"];
 
-// getInboundInspection/getInboundInspections (quality.service.ts) now read
-// the generic `inspection` table and normalize the row into this legacy
-// shape: `sourceType`/`receiptId`/`receiptLineId`/`jobId`/`jobOperationId`
-// are attached from the `inspectionReceipt`/`inspectionLot` subtype tables,
-// and `inboundInspectionId` mirrors `inspection.inspectionId`.
-export type InboundInspectionRow = InspectionRow & {
-  inboundInspectionId: string;
-  sourceType: "Receipt" | "Job";
-  receiptId: string | null;
-  receiptLineId: string | null;
-  jobId: string | null;
-  jobOperationId: string | null;
-};
-
-export type InboundInspectionSampleRow = InspectionSampleRow & {
-  inboundInspectionId: string;
-};
-
-export type InboundInspection = InboundInspectionRow;
-export type InboundInspectionSample = InboundInspectionSampleRow;
-
 export type InspectionTrackedEntity = Pick<
   Database["public"]["Tables"]["trackedEntity"]["Row"],
-  | "id"
-  | "readableId"
-  | "attributes"
-  | "status"
-  | "sourceDocumentReadableId"
-  | "quantity"
+  "id" | "readableId" | "attributes" | "status" | "sourceDocumentReadableId"
 >;
 
 export type InspectionSample = InspectionSampleRow & {
   trackedEntity: InspectionTrackedEntity | null;
 };
-
-export type InboundInspectionSampleMeasurementRow =
-  Database["public"]["Tables"]["inspectionSampleMeasurement"]["Row"];
 
 export type ItemInspectionDocumentAssignment =
   Database["public"]["Tables"]["itemInspectionDocumentAssignment"]["Row"];
@@ -280,3 +211,25 @@ export type InspectionMeasurement = NonNullable<
 export type IssueTypeListItem = NonNullable<
   Awaited<ReturnType<typeof getIssueTypesList>>["data"]
 >[number];
+
+// --- Inspection Documents -----------------------------------------------
+
+export type InspectionPlanPart = NonNullable<
+  Awaited<ReturnType<typeof getInspectionPlanParts>>["data"]
+>[number];
+
+export type BalloonFeature = {
+  id: string;
+  balloonNumber: number;
+  description: string;
+  nominalValue: number | null;
+  tolerancePlus: number | null;
+  toleranceMinus: number | null;
+  unitOfMeasureCode: string | null;
+};
+
+export type InspectionDocumentContent = {
+  pdfUrl: string | null;
+  name: string | null;
+  features: BalloonFeature[];
+};

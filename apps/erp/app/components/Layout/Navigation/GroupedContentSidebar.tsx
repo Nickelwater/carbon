@@ -32,8 +32,10 @@ import {
 import { useSubmit } from "react-router";
 import { ConfirmDelete } from "~/components/Modals";
 import { useDrawerItem } from "~/hooks";
+import { useSubmoduleLayout } from "~/hooks/useModules";
 import type { RouteGroup } from "~/types";
 import { path } from "~/utils/path";
+import { arrangedGroups } from "~/utils/submodule-visibility";
 import { SidebarLinks, useSidebarLocation } from "./CollapsibleSidebar";
 import {
   SheetNavGroup,
@@ -43,16 +45,28 @@ import {
 
 type GroupedRoute = RouteGroup["routes"][number];
 
+const matchesFilteredRoute = (to: string, pathname: string, search: string) => {
+  const [toPath, toSearch] = to.split("?");
+  if (pathname !== toPath) return false;
+  const current = new URLSearchParams(search);
+  return [...new URLSearchParams(toSearch)].every(([key, value]) =>
+    current.getAll(key).includes(value)
+  );
+};
+
 const matchesRoute = (
   route: GroupedRoute,
   pathname: string,
-  exactMatch: boolean
+  exactMatch: boolean,
+  search = ""
 ) =>
   route.isActive
     ? route.isActive(pathname)
-    : exactMatch
-      ? pathname === route.to
-      : pathname.includes(route.to);
+    : route.to.includes("?")
+      ? matchesFilteredRoute(route.to, pathname, search)
+      : exactMatch
+        ? pathname === route.to
+        : pathname.includes(route.to);
 
 const GroupedContentSidebar = ({
   groups,
@@ -68,6 +82,9 @@ const GroupedContentSidebar = ({
     )
   );
   const submit = useSubmit();
+  const submoduleLayout = useSubmoduleLayout();
+  // The compact title reads `groups`, so it still names a hidden page.
+  const shownGroups = arrangedGroups(groups, submoduleLayout);
 
   const [expandedViews, setExpandedViews] = useState<Record<string, boolean>>(
     () =>
@@ -104,14 +121,25 @@ const GroupedContentSidebar = ({
   const isViewActive = (view: { id: string }) =>
     search.includes(`view=${view.id}`);
   // While a saved view is open (view= in the URL), it holds the highlight.
+  const filteredSiblingActive = groups.some((group) =>
+    group.routes.some(
+      (route) =>
+        route.to.includes("?") &&
+        !route.isActive &&
+        matchesRoute(route, location.pathname, exactMatch, location.search)
+    )
+  );
   const isActive = (route: GroupedRoute) =>
-    matchesRoute(route, location.pathname, exactMatch) &&
+    matchesRoute(route, location.pathname, exactMatch, location.search) &&
+    (route.to.includes("?") ||
+      !(filteredSiblingActive && route.to === location.pathname)) &&
     (Boolean(route.isActive) || exactMatch || !search.includes("view="));
 
   if (presentation === "title") {
     // Compact app bar title: the item the switcher sheet below ticks.
     for (const route of groups.flatMap((group) => group.routes)) {
-      if (!matchesRoute(route, location.pathname, exactMatch)) continue;
+      if (!matchesRoute(route, location.pathname, exactMatch, location.search))
+        continue;
       const view = route.views?.find(isViewActive);
       if (view) return <>{view.name}</>;
       if (isActive(route)) return <>{route.name}</>;
@@ -124,7 +152,7 @@ const GroupedContentSidebar = ({
     // them stays on desktop.
     return (
       <div className="flex flex-col">
-        {groups.map((group) => (
+        {shownGroups.map((group) => (
           <SheetNavGroup key={group.name} title={group.name}>
             {group.routes.map((route) => {
               const views = [...(route.views ?? [])].sort(
@@ -236,7 +264,7 @@ const GroupedContentSidebar = ({
     <>
       <SidebarLinks>
         <VStack>
-          {groups.map((group) => (
+          {shownGroups.map((group) => (
             <VStack
               key={group.name}
               className="border-b border-border p-2 pb-4 space-y-0.5"

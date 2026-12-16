@@ -400,7 +400,7 @@ export const Constants = {
       inspectionLevel: ["I", "II", "III", "S1", "S2", "S3", "S4"],
       inspectionSampleStatusType: ["Pending", "Passed", "Failed"],
       inspectionSeverity: ["Normal", "Tightened", "Reduced"],
-      inspectionSourceDocument: ["Receipt", "Job Operation"],
+      inspectionSourceDocument: ["Receipt", "Job Operation", "Lot", "Manual"],
       inspectionSourceType: ["Receipt", "Job"],
       inspectionStatus: ["Pass", "Fail"],
       inspectionStatusType: [
@@ -409,6 +409,7 @@ export const Constants = {
         "Passed",
         "Failed",
         "Partial",
+        "Cancelled",
       ],
       inspectionType: ["Inbound", "Lot", "InProcess"],
       intercompanyEliminationRole: [
@@ -933,6 +934,15 @@ export const Constants = {
         "Direct Supervision",
         "Direct Support",
         "Not Qualified",
+      ],
+      receiptInspectionStatus: [
+        "Not Required",
+        "Pending Inspection",
+        "Inspection In Progress",
+        "Inspection Passed",
+        "Inspection Failed",
+        "Partially Passed",
+        "Put Away",
       ],
       receiptSourceDocument: [
         "Sales Order",

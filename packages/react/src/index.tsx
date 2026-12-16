@@ -211,6 +211,16 @@ import {
   InputOTPSeparator,
   InputOTPSlot
 } from "./InputOTP";
+import type {
+  InspectionParameter,
+  InspectionPlanTab
+} from "./InspectionPlanPanes";
+import {
+  hasWorkInstruction,
+  InspectionPlanInstructions,
+  InspectionPlanParameters,
+  InspectionPlanTabs
+} from "./InspectionPlanPanes";
 import { KanbanOperationQuantity } from "./KanbanOperationQuantity";
 import { Kbd } from "./Kbd";
 import { Label } from "./Label";
@@ -284,6 +294,7 @@ import {
   pulseNavIcon
 } from "./NavRail";
 import { NavSheet } from "./NavSheet";
+import { NonNettableBadge } from "./NonNettableBadge";
 import type { NumberFieldProps } from "./Number";
 import {
   NumberDecrementStepper,
@@ -442,6 +453,8 @@ export type {
   DateTimeProps,
   ExpiredEntityPolicy,
   InputProps,
+  InspectionParameter,
+  InspectionPlanTab,
   JSONContent,
   MenuItemShortcut,
   Modifier,
@@ -614,6 +627,7 @@ export {
   HStack,
   HTML,
   hasOpenDialog,
+  hasWorkInstruction,
   IconButton,
   Input,
   InputGroup,
@@ -625,6 +639,9 @@ export {
   InputOTPSlot,
   InputRightAddon,
   InputRightElement,
+  InspectionPlanInstructions,
+  InspectionPlanParameters,
+  InspectionPlanTabs,
   isBareKeyForAnotherControl,
   isEditableTarget,
   isInsideTopmostDialog,
@@ -691,6 +708,7 @@ export {
   NavRailLink,
   NavRailSwitcher,
   NavSheet,
+  NonNettableBadge,
   NumberDecrementStepper,
   NumberField,
   NumberIncrementStepper,

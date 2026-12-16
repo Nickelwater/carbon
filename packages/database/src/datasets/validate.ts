@@ -57,6 +57,7 @@ import type {
   BopOperationSpec,
   Dataset,
   EnforcementRuleSpec,
+  FoundationData,
   InspectionFeatureSpec,
   InspectionPlanSpec,
   InstantSpec,
@@ -387,12 +388,19 @@ export const COVERAGE = {
   inspectionStatus: {
     values: enumValues("inspectionStatusType", {
       "In Progress": OPTIONAL,
-      Failed: NOT_AUTHORABLE
+      Failed: NOT_AUTHORABLE,
+      // A lot is Cancelled only when its receipt is voided, and the dataset
+      // voids no receipt that carries an inspection lot.
+      Cancelled: NOT_AUTHORABLE
     }),
     missing: matrix("quality status matrix", "inspection lot with status")
   },
   inspectionSource: {
-    values: enumValues("inspectionSourceDocument"),
+    values: enumValues("inspectionSourceDocument", {
+      // Production-lot inspections are a fork source. The upstream demo
+      // sets cover Receipt, Job Operation, and Manual.
+      Lot: "fork production-lot source; the demo sets have none"
+    }),
     missing: matrix("quality status matrix", "inspection lot with source")
   },
 
@@ -1555,6 +1563,19 @@ export function foundation(ctx: ValidationCtx): void {
     }
     seenShelves.add(shelf.name);
   }
+  // Tier 01 writes these onto the plant's location. A goods-in hold must keep
+  // its stock out of MRP and picking, so each must be a non-nettable shelf.
+  const isNonNettableShelf = nonNettableShelfTest(f);
+  for (const [field, shelf] of [
+    ["inspectionShelf", f.inspectionShelf],
+    ["rejectedShelf", f.rejectedShelf]
+  ] as const) {
+    if (!seenShelves.has(shelf)) {
+      need("shelf", `foundation.${field}`, shelf);
+    } else if (!isNonNettableShelf(shelf)) {
+      fail(`foundation.${field}: shelf "${shelf}" is nettable`);
+    }
+  }
   const seenProcedureStatuses = new Set<string>();
   for (const proc of f.procedures) {
     need("process", `foundation.procedures "${proc.name}"`, proc.process);
@@ -1981,6 +2002,27 @@ export function openingStock(ctx: ValidationCtx): void {
 }
 
 /**
+ * A shelf is non-nettable when its own storage type or a parent shelf's is in
+ * nonNettableStorageTypes. An unknown name answers false.
+ */
+function nonNettableShelfTest(f: FoundationData): (name: string) => boolean {
+  const shelvesByName = new Map(f.shelves.map((shelf) => [shelf.name, shelf]));
+  const nonNettableTypes = new Set(f.nonNettableStorageTypes);
+  return (name) => {
+    const seen = new Set<string>();
+    for (
+      let shelf = shelvesByName.get(name);
+      shelf && !seen.has(shelf.name);
+      shelf = shelf.parent ? shelvesByName.get(shelf.parent) : undefined
+    ) {
+      seen.add(shelf.name);
+      if (nonNettableTypes.has(shelf.storageType)) return true;
+    }
+    return false;
+  };
+}
+
+/**
  * Project stock (Projects Phase 2a): the items and shelves resolve, the
  * items are untracked (the tier writes untracked rows), the quantities and
  * costs are positive, and the dates fall in an Open period.
@@ -2252,24 +2294,8 @@ export function trackedStockAndMovements(ctx: ValidationCtx): void {
 
   checkCoverage(fail, { trackedEntityStatus: trackedStatuses });
 
-  // A kanban may not name a non-nettable shelf, as createKanban refuses: its
-  // own storage type or a parent shelf's makes it non-nettable.
-  const shelvesByName = new Map(
-    dataset.foundation.shelves.map((shelf) => [shelf.name, shelf])
-  );
-  const nonNettableTypes = new Set(dataset.foundation.nonNettableStorageTypes);
-  const isNonNettableShelf = (name: string): boolean => {
-    const seen = new Set<string>();
-    for (
-      let shelf = shelvesByName.get(name);
-      shelf && !seen.has(shelf.name);
-      shelf = shelf.parent ? shelvesByName.get(shelf.parent) : undefined
-    ) {
-      seen.add(shelf.name);
-      if (nonNettableTypes.has(shelf.storageType)) return true;
-    }
-    return false;
-  };
+  // A kanban may not name a non-nettable shelf, as createKanban refuses.
+  const isNonNettableShelf = nonNettableShelfTest(dataset.foundation);
 
   for (const kanban of dataset.inventory.kanbanItems) {
     const where = `inventory.kanbanItems "${kanban.item}"`;
@@ -4903,10 +4929,22 @@ export function inspections(ctx: ValidationCtx): void {
   const receiptPlanByItem = new Map<string, string>();
   const receiptLines = new Set<string>();
   const inspectedJobs = new Set<string>();
+  const manualEntities = new Set<string>();
+  const onHandEntity = new Map(
+    dataset.inventory.onHandTracked.flatMap((stock) =>
+      stock.entities.map(
+        (entity) =>
+          [entity.readableId, { ...entity, item: stock.item }] as const
+      )
+    )
+  );
   for (const insp of q.inspections) {
     const where = `quality.inspections "${insp.ref}"`;
     seenInspection.status.add(insp.status);
     seenInspection.source.add(insp.source);
+    if (insp.status === "Cancelled" && insp.source !== "Manual") {
+      fail(`${where}: only a manual lot can be Cancelled`);
+    }
 
     let features: InspectionFeatureSpec[] = [];
     let lotSize: number | undefined;
@@ -4921,11 +4959,7 @@ export function inspections(ctx: ValidationCtx): void {
         fail(`${where}: a second lot on the same receipt line`);
       }
       receiptLines.add(lineKey);
-      const plan = JSON.stringify([
-        insp.drawingNumber,
-        insp.aql,
-        insp.features
-      ]);
+      const plan = JSON.stringify([insp.name, insp.aql, insp.features]);
       const other = receiptPlanByItem.get(insp.item);
       if (other !== undefined && other !== plan) {
         fail(
@@ -4963,6 +4997,47 @@ export function inspections(ctx: ValidationCtx): void {
       }
       if (insp.features.length < 2) {
         fail(`${where}: needs at least 2 features`);
+      }
+    } else if (insp.source === "Manual") {
+      // Mirrors createManualInspection: entities of one item, none in another
+      // open lot. Seeded open, over entities already On Hold, so no other
+      // tier's view of their status changes.
+      if (insp.trackedEntities.length === 0) {
+        fail(`${where}: names no tracked entities`);
+      }
+      if (insp.samples.length > 0) {
+        fail(`${where}: a Pending lot has no recorded samples`);
+      }
+      const lotItems = new Set<string>();
+      for (const readableId of insp.trackedEntities) {
+        const entity = onHandEntity.get(readableId);
+        if (!entity) {
+          fail(`${where}: unknown onHandTracked entity "${readableId}"`);
+          continue;
+        }
+        lotItems.add(entity.item);
+        if ((entity.status ?? "Available") !== "On Hold") {
+          fail(
+            `${where}: "${readableId}" is ${entity.status ?? "Available"}, not On Hold`
+          );
+        }
+        // A cancelled lot no longer holds its entities.
+        if (insp.status === "Cancelled") continue;
+        if (manualEntities.has(readableId)) {
+          fail(`${where}: "${readableId}" is in a second open manual lot`);
+        }
+        manualEntities.add(readableId);
+      }
+      if (lotItems.size > 1) {
+        fail(`${where}: tracked entities of more than one item`);
+      }
+      if (
+        insp.workCenter !== undefined &&
+        !dataset.foundation.workCenters.some(
+          (wc) => wc.name === insp.workCenter
+        )
+      ) {
+        fail(`${where}: unknown work center "${insp.workCenter}"`);
       }
     } else {
       if (inspectedJobs.has(insp.job)) {

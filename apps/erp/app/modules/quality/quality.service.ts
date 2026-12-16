@@ -2,35 +2,10 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { openai } from "@ai-sdk/openai";
-import { NotFoundError } from "@carbon/api/errors";
-import type { PermissionRule } from "@carbon/api/permissions";
-import type { ServiceContext } from "@carbon/api/service-fn.server";
-import {
-  loadTrackedEntityStripes,
-  trackedEntityStripe
-} from "@carbon/api/stock-stripes";
-import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import type { Database, Json } from "@carbon/database";
 import { fetchAllFromTable, getCompanyTimeZone } from "@carbon/database";
-import type { Kysely, KyselyDatabase, KyselyTx } from "@carbon/database/client";
-import {
-  assertPostingStatusUnchanged,
-  journalPostingStatus,
-  resolveDefaultAccount
-} from "@carbon/database/journal-posting-status";
-import * as engine from "@carbon/database/quality";
-import {
-  errResult,
-  lockIssueDispositions,
-  type Result
-} from "@carbon/database/quality";
-import { inOrder, many, single } from "@carbon/database/rows";
-import { openApprovalRequests } from "@carbon/ee/approvals/document.server";
 import { storage } from "@carbon/files";
-import { trigger } from "@carbon/jobs";
 import { getLogger } from "@carbon/logger";
-import { NotificationEvent } from "@carbon/notifications";
 import type { JSONContent } from "@carbon/react";
 import {
   buildBatchSplitRecords,
@@ -44,16 +19,50 @@ import {
 } from "@carbon/utils";
 import { parseDate } from "@internationalized/date";
 import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
+import type { Filter, GenericQueryFilters, Paging, Sort } from "~/utils/query";
+import { listCount, setGenericQueryFilters } from "~/utils/query";
+import { sanitize } from "~/utils/supabase";
+import { receiptLotIssueType } from "./quality.utils";
+
+const logger = getLogger("erp", "quality");
+
+import { openai } from "@ai-sdk/openai";
+import { NotFoundError, raisedMessage } from "@carbon/api/errors";
+import type { PermissionRule } from "@carbon/api/permissions";
+import type {
+  CarbonError,
+  ServiceContext
+} from "@carbon/api/service-fn.server";
+import {
+  loadTrackedEntityStripes,
+  trackedEntityStripe
+} from "@carbon/api/stock-stripes";
+import { getCarbonServiceRole } from "@carbon/auth/client.server";
+import type { Kysely, KyselyDatabase, KyselyTx } from "@carbon/database/client";
+import { withTransaction } from "@carbon/database/client";
+import {
+  assertPostingStatusUnchanged,
+  journalPostingStatus,
+  resolveDefaultAccount
+} from "@carbon/database/journal-posting-status";
+import * as engine from "@carbon/database/quality";
+import {
+  errResult,
+  lockIssueDispositions,
+  type Result,
+  setInspectionRelease,
+  withInspectionRelease
+} from "@carbon/database/quality";
+import { inOrder, many, newIds, single } from "@carbon/database/rows";
+import { openApprovalRequests } from "@carbon/ee/approvals/document.server";
+import { notifyIssueCreated } from "@carbon/ee/notifications";
+import { trigger } from "@carbon/jobs";
+import { NotificationEvent } from "@carbon/notifications";
 import { generateText, Output } from "ai";
+import { sql } from "kysely";
 import template from "lodash.template";
 import { nanoid } from "nanoid";
-import { z } from "zod";
-import { getItemFiles } from "~/modules/items/items.service";
-import {
-  listBalloons,
-  listInspectionFeatures,
-  mapBalloonIdsToFeatureIdsForDocument as mapPersistedBalloonIdsToFeatureIds
-} from "~/modules/production/inspectionDocumentDb";
 import { systemContext } from "~/modules/service-context.server";
 import { getCachedCompanyIntegrations } from "~/modules/settings/settings.service";
 import {
@@ -64,25 +73,19 @@ import {
   getCurrentAccountingPeriod,
   getDefaultPostingGroup,
   getExternalLink,
+  getLocationTimeZone,
   invokeCreate,
   invokePosting
 } from "~/modules/shared/shared.service";
-import type { Filter, GenericQueryFilters, Paging, Sort } from "~/utils/query";
-import { LIST_COUNT, listCount, setGenericQueryFilters } from "~/utils/query";
-import { sanitize } from "~/utils/supabase";
+import { getUserDefaults } from "~/modules/users/users.service";
+import { ERP_URL, path } from "~/utils/path";
 import type { inspectionStatus } from "../shared/shared.models";
-import { rewireSamplingPlansToActiveInspectionDocument } from "./inspectionDocumentVersioning";
-
-export {
-  mapPersistedBalloonIdsToFeatureIds as mapBalloonIdsToFeatureIdsForDocument,
-  rewireSamplingPlansToActiveInspectionDocument
-};
-
 import type {
   gaugeCalibrationRecordValidator,
   gaugeCalibrationStatus,
   gaugeRole,
   gaugeTypeValidator,
+  InspectionDocumentStatus,
   inspectionDocumentSamplingValidator,
   inspectionDocumentValidator,
   inspectionTypes,
@@ -90,7 +93,6 @@ import type {
   issueWorkflowValidator,
   itemInspectionDocumentAssignmentValidator,
   itemInspectionPolicyValidator,
-  itemSamplingPlanValidator,
   nonConformanceApprovalRequirement,
   nonConformanceReviewerValidator,
   nonConformanceStatus,
@@ -111,8 +113,6 @@ import {
   type inspectionSaveFeaturesPayloadValidator,
   isIssueLocked
 } from "./quality.models";
-
-const logger = getLogger("erp", "quality");
 
 export async function activateGauge(
   client: SupabaseClient<Database>,
@@ -909,7 +909,7 @@ export async function getIssueAssociations(
       .eq("nonConformanceId", nonConformanceId)
       .eq("companyId", companyId),
 
-    // Inbound Inspections (nonConformanceInspection → generic inspection header)
+    // Inbound Inspections
     (client as any)
       .from("nonConformanceInspection")
       .select(
@@ -923,8 +923,7 @@ export async function getIssueAssociations(
           lotSize,
           status,
           sampleSize,
-          acceptanceNumber,
-          type
+          acceptanceNumber
         )
       `
       )
@@ -1047,8 +1046,7 @@ export async function getIssueAssociations(
       documentLineId: "",
       documentReadableId: link.inspection?.inspectionId ?? "",
       quantity: link.inspection?.lotSize ?? 0,
-      status: link.inspection?.status ?? null,
-      sourceType: link.inspection?.type === "Lot" ? "Job" : "Receipt"
+      status: link.inspection?.status ?? null
     }))
   };
 }
@@ -2288,921 +2286,206 @@ export async function upsertRisk(
   }
 }
 
-// ─── Inspection Documents ─────────────────────────────────────────────────────
-
-function toStoragePath(pdfUrl?: string | null) {
-  if (!pdfUrl) return null;
-  const previewPrefix = "/file/preview/private/";
-  if (pdfUrl.startsWith(previewPrefix)) {
-    return pdfUrl.slice(previewPrefix.length);
-  }
-  return pdfUrl;
-}
-
-function toPreviewUrl(storagePath?: string | null) {
-  if (!storagePath) return null;
-  return storagePath.startsWith("/file/preview/private/")
-    ? storagePath
-    : `/file/preview/private/${storagePath}`;
-}
-
-function fileNameFromPath(storagePath?: string | null) {
-  if (!storagePath) return "drawing.pdf";
-  return storagePath.split("/").at(-1) ?? "drawing.pdf";
-}
-
-function mapInspectionDocument(row: Record<string, unknown>) {
-  const drawingNumber = (row.drawingNumber as string | null) ?? null;
-  const versions = row.versions as
-    | Array<{ id: string; version: number; status: string }>
-    | null
-    | undefined;
-  return {
-    id: String(row.id),
-    name: String(drawingNumber ?? row.fileName ?? "Untitled Diagram"),
-    companyId: String(row.companyId),
-    partId: (row.partId as string | null) ?? null,
-    documentFamilyId: (row.documentFamilyId as string | null) ?? String(row.id),
-    status:
-      (row.status as Database["public"]["Enums"]["inspectionDocumentStatus"]) ??
-      "Draft",
-    version: Number(row.version ?? 1),
-    versions: versions ?? [],
-    createdBy: String(row.createdBy),
-    updatedBy: (row.updatedBy as string | null) ?? null,
-    createdAt: String(row.createdAt),
-    updatedAt: (row.updatedAt as string | null) ?? null,
-    sampling: (row.sampling as Record<string, unknown> | null) ?? null,
-    content: {
-      drawingNumber,
-      pdfUrl: toPreviewUrl((row.storagePath as string | null) ?? null),
-      annotations: [],
-      features: []
-    }
-  };
-}
-
-async function copyInspectionDocumentStorage(
-  client: SupabaseClient<Database>,
-  companyId: string,
-  sourcePath: string,
-  newDocumentId: string
-): Promise<string | null> {
-  const { data, error } = await client.storage
-    .from("private")
-    .download(sourcePath);
-  if (error || !data) return null;
-
-  const newPath = `${companyId}/inspectionDocument/${newDocumentId}/${nanoid()}.pdf`;
-  const { error: uploadError } = await client.storage
-    .from("private")
-    .upload(newPath, data);
-  if (uploadError) return null;
-  return newPath;
-}
-
-async function copyPartFileToInspectionDocumentStorage(
-  client: SupabaseClient<Database>,
-  companyId: string,
-  partId: string,
-  partFileName: string,
-  newDocumentId: string
-): Promise<string | null> {
-  const sourcePath = `${companyId}/parts/${partId}/${partFileName}`;
-  return copyInspectionDocumentStorage(
-    client,
-    companyId,
-    sourcePath,
-    newDocumentId
-  );
-}
-
-export async function getInspectionDocumentVersions(
-  client: SupabaseClient<Database>,
-  documentFamilyId: string,
-  companyId: string
-) {
-  const result = await client
-    .from("inspectionDocument")
-    .select("*")
-    .eq("documentFamilyId", documentFamilyId)
-    .eq("companyId", companyId)
-    .order("version", { ascending: false });
-
-  return {
-    ...result,
-    data: (result.data ?? []).map((row) =>
-      mapInspectionDocument(row as Record<string, unknown>)
-    )
-  };
-}
-
-export async function getInspectionDocuments(
-  client: SupabaseClient<Database>,
-  companyId: string,
-  args?: { search: string | null } & GenericQueryFilters
-): Promise<{
-  data: Record<string, unknown>[] | null;
-  error: { message: string } | null;
-  count: number | null;
-}> {
-  const documentClient = client as unknown as {
-    from: (table: string) => {
-      select: (
-        columns: string,
-        options?: { count?: "exact" | "planned" | "estimated"; head?: boolean }
-      ) => any;
-    };
-  };
-
-  let query = documentClient
-    .from("inspectionDocuments")
-    .select("*", { count: "exact" })
-    .eq("companyId", companyId);
-
-  if (args?.search) {
-    query = query.or(
-      `drawingNumber.ilike.%${args.search}%,fileName.ilike.%${args.search}%,partReadableId.ilike.%${args.search}%`
-    );
-  }
-
-  if (args) {
-    query = setGenericQueryFilters(query, args, [
-      { column: "drawingNumber", ascending: true }
-    ]);
-  }
-
-  const result = await query;
-
-  return {
-    data: (result.data ?? []).map((row: Record<string, unknown>) =>
-      mapInspectionDocument(row)
-    ),
-    count: result.count ?? 0,
-    error: result.error
-  };
-}
-
-export async function getInspectionDocument(
-  client: SupabaseClient<Database>,
-  id: string
-) {
-  const documentClient = client as unknown as {
-    from: (table: string) => {
-      select: (columns: string) => {
-        eq: (
-          column: string,
-          value: unknown
-        ) => {
-          single: () => Promise<{
-            data: Record<string, unknown> | null;
-            error: unknown;
-          }>;
-        };
-      };
-    };
-  };
-
-  const result = await documentClient
-    .from("inspectionDocument")
-    .select("*")
-    .eq("id", id)
-    .single();
-
-  return {
-    data: result.data ? mapInspectionDocument(result.data) : null,
-    error: result.error
-  };
-}
-
-export async function upsertInspectionDocument(
-  client: SupabaseClient<Database>,
-  diagram:
-    | (Omit<z.infer<typeof inspectionDocumentValidator>, "id"> & {
-        id?: undefined;
-        companyId: string;
-        createdBy: string;
-        updatedBy?: string;
-        pageCount?: number;
-        defaultPageWidth?: number;
-        defaultPageHeight?: number;
-      })
-    | (Omit<z.infer<typeof inspectionDocumentValidator>, "id"> & {
-        id: string;
-        companyId: string;
-        createdBy: string;
-        updatedBy?: string;
-        pageCount?: number;
-        defaultPageWidth?: number;
-        defaultPageHeight?: number;
-      })
-) {
-  const {
-    id,
-    partId,
-    drawingNumber,
-    pdfUrl,
-    pageCount,
-    defaultPageWidth,
-    defaultPageHeight,
-    companyId,
-    createdBy,
-    updatedBy,
-    copyFromId,
-    partFileName,
-    version: requestedVersion
-  } = diagram;
-
-  const documentClient = client as unknown as {
-    from: (table: string) => {
-      select: (columns: string) => {
-        eq: (
-          column: string,
-          value: unknown
-        ) => {
-          single: () => Promise<{
-            data: Record<string, unknown> | null;
-            error: unknown;
-          }>;
-          order?: (
-            column: string,
-            options: { ascending: boolean }
-          ) => {
-            limit: (count: number) => Promise<{
-              data: Record<string, unknown>[] | null;
-              error: unknown;
-            }>;
-          };
-        };
-      };
-      update: (payload: Record<string, unknown>) => {
-        eq: (
-          column: string,
-          value: unknown
-        ) => {
-          eq?: (
-            column: string,
-            value: unknown
-          ) => {
-            select: (columns: string) => {
-              single: () => Promise<{
-                data: { id: string } | null;
-                error: unknown;
-              }>;
-            };
-          };
-          select?: (columns: string) => {
-            single: () => Promise<{
-              data: { id: string } | null;
-              error: unknown;
-            }>;
-          };
-        };
-      };
-      insert: (payload: Record<string, unknown>) => {
-        select: (columns: string) => {
-          single: () => Promise<{
-            data: { id: string } | null;
-            error: unknown;
-          }>;
-        };
-      };
-    };
-  };
-
-  const storagePath = toStoragePath(pdfUrl);
-
-  if (id) {
-    if (!companyId) {
-      return {
-        data: null,
-        error: {
-          message: "companyId is required to update inspection document"
-        }
-      };
-    }
-
-    const existingResult = await documentClient
-      .from("inspectionDocument")
-      .select("*")
-      .eq("id", id)
-      .single();
-
-    const existing = existingResult.data;
-    if (!existing) {
-      return {
-        data: null,
-        error: {
-          message: "Inspection document not found"
-        }
-      };
-    }
-    if (String(existing.companyId ?? "") !== companyId) {
-      return {
-        data: null,
-        error: {
-          message: "Inspection document does not belong to this company"
-        }
-      };
-    }
-    if (existing.status !== "Draft") {
-      return {
-        data: null,
-        error: { message: "Only draft inspection documents can be edited" }
-      };
-    }
-
-    const updatePayload: Record<string, unknown> = {
-      updatedBy: updatedBy ?? createdBy,
-      updatedAt: new Date().toISOString()
-    };
-    if (drawingNumber !== undefined) {
-      updatePayload.drawingNumber = drawingNumber ?? null;
-    }
-    if (partId !== undefined) {
-      updatePayload.partId = partId;
-    }
-
-    if (storagePath) {
-      updatePayload.storagePath = storagePath;
-      updatePayload.fileName = fileNameFromPath(storagePath);
-    }
-    if (pageCount && pageCount > 0) {
-      updatePayload.pageCount = pageCount;
-    }
-    if (defaultPageWidth && defaultPageWidth > 0) {
-      updatePayload.defaultPageWidth = defaultPageWidth;
-    }
-    if (defaultPageHeight && defaultPageHeight > 0) {
-      updatePayload.defaultPageHeight = defaultPageHeight;
-    }
-
-    return (documentClient as any)
-      .from("inspectionDocument")
-      .update(updatePayload)
-      .eq("id", id)
-      .eq("companyId", companyId)
-      .select("id")
-      .single();
-  }
-
-  if (!companyId) {
-    return {
-      data: null,
-      error: { message: "companyId is required to create inspection document" }
-    };
-  }
-
-  if (partFileName && copyFromId) {
-    return {
-      data: null,
-      error: {
-        message: "Cannot attach a part file when copying from another document"
-      }
-    };
-  }
-
-  if (partFileName) {
-    if (!partId) {
-      return {
-        data: null,
-        error: { message: "Part is required when attaching a part file" }
-      };
-    }
-
-    const partFiles = await getItemFiles(client, partId, companyId);
-    const matchingFile = partFiles.find((file) => file.name === partFileName);
-    if (!matchingFile?.name?.toLowerCase().endsWith(".pdf")) {
-      return {
-        data: null,
-        error: {
-          message:
-            "The selected file was not found on this part or is not a PDF"
-        }
-      };
-    }
-  }
-
-  let documentFamilyId: string | undefined;
-  let version = requestedVersion ?? 1;
-  let sourceDocument: Record<string, unknown> | null = null;
-
-  if (copyFromId) {
-    const sourceResult = await documentClient
-      .from("inspectionDocument")
-      .select("*")
-      .eq("id", copyFromId)
-      .single();
-
-    if (sourceResult.error || !sourceResult.data) {
-      return {
-        data: null,
-        error: sourceResult.error ?? { message: "Source document not found" }
-      };
-    }
-
-    sourceDocument = sourceResult.data;
-    if (String(sourceDocument.companyId ?? "") !== companyId) {
-      return {
-        data: null,
-        error: {
-          message: "Source document does not belong to this company"
-        }
-      };
-    }
-    if (partId && String(sourceDocument.partId ?? "") !== String(partId)) {
-      return {
-        data: null,
-        error: {
-          message: "The selected document does not belong to the chosen part"
-        }
-      };
-    }
-
-    documentFamilyId = String(sourceDocument.documentFamilyId ?? copyFromId);
-
-    const maxVersionResult = await (client as any)
-      .from("inspectionDocument")
-      .select("version")
-      .eq("documentFamilyId", documentFamilyId)
-      .eq("companyId", companyId)
-      .order("version", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    const maxVersion = Number(maxVersionResult.data?.version ?? 0);
-    version = requestedVersion ?? maxVersion + 1;
-  }
-
-  const insertPayload: Record<string, unknown> = {
-    companyId,
-    partId: copyFromId ? sourceDocument?.partId : partId,
-    drawingNumber: copyFromId
-      ? (sourceDocument?.drawingNumber ?? null)
-      : (drawingNumber ?? null),
-    version,
-    status: "Draft",
-    ...(documentFamilyId ? { documentFamilyId } : {}),
-    ...(storagePath
-      ? {
-          storagePath,
-          fileName: fileNameFromPath(storagePath),
-          uploadedBy: createdBy
-        }
-      : {}),
-    ...(pageCount && pageCount > 0 ? { pageCount } : {}),
-    ...(defaultPageWidth && defaultPageWidth > 0 ? { defaultPageWidth } : {}),
-    ...(defaultPageHeight && defaultPageHeight > 0
-      ? { defaultPageHeight }
-      : {}),
-    createdBy
-  };
-
-  const insert = await documentClient
-    .from("inspectionDocument")
-    .insert(insertPayload)
-    .select("id")
-    .single();
-
-  if (insert.error || !insert.data?.id) {
-    return insert;
-  }
-
-  const newId = insert.data.id;
-
-  if (copyFromId && sourceDocument) {
-    const [featuresResult, balloonsResult] = await Promise.all([
-      listInspectionFeatures(client, copyFromId),
-      listBalloons(client, copyFromId)
-    ]);
-
-    const sourceStoragePath =
-      (sourceDocument.storagePath as string | null) ?? null;
-    let copiedStoragePath: string | null = null;
-    if (sourceStoragePath) {
-      copiedStoragePath = await copyInspectionDocumentStorage(
-        client,
-        companyId,
-        sourceStoragePath,
-        newId
-      );
-    }
-
-    const updateFields: Record<string, unknown> = {
-      updatedBy: createdBy,
-      updatedAt: new Date().toISOString()
-    };
-    if (copiedStoragePath) {
-      updateFields.storagePath = copiedStoragePath;
-      updateFields.fileName = fileNameFromPath(copiedStoragePath);
-      updateFields.uploadedBy = createdBy;
-    }
-    if (sourceDocument.pageCount) {
-      updateFields.pageCount = sourceDocument.pageCount;
-    }
-    if (sourceDocument.defaultPageWidth) {
-      updateFields.defaultPageWidth = sourceDocument.defaultPageWidth;
-    }
-    if (sourceDocument.defaultPageHeight) {
-      updateFields.defaultPageHeight = sourceDocument.defaultPageHeight;
-    }
-
-    await (documentClient as any)
-      .from("inspectionDocument")
-      .update(updateFields)
-      .eq("id", newId)
-      .eq("companyId", companyId);
-
-    const features = featuresResult.data ?? [];
-    const balloons = balloonsResult.data ?? [];
-    const featureIdMap = new Map<string, string>();
-
-    for (const feature of features) {
-      const { data: newFeature, error: featureError } = await (client as any)
-        .from("inspectionFeature")
-        .insert({
-          inspectionDocumentId: newId,
-          companyId,
-          pageNumber: feature.pageNumber,
-          label: feature.label,
-          description: feature.description,
-          nominalValue: feature.nominalValue,
-          tolerancePlus: feature.tolerancePlus,
-          toleranceMinus: feature.toleranceMinus,
-          unit: feature.unit,
-          type: feature.type,
-          createdBy,
-          updatedBy: createdBy
-        })
-        .select("id")
-        .single();
-
-      if (featureError || !newFeature?.id) {
-        return { data: null, error: featureError };
-      }
-      featureIdMap.set(String(feature.id), String(newFeature.id));
-    }
-
-    if (balloons.length > 0) {
-      const balloonRows = balloons
-        .map((balloon) => {
-          const newFeatureId = featureIdMap.get(
-            String(balloon.inspectionFeatureId)
-          );
-          if (!newFeatureId) return null;
-          return {
-            inspectionDocumentId: newId,
-            companyId,
-            inspectionFeatureId: newFeatureId,
-            pageNumber: balloon.pageNumber,
-            regionX: balloon.regionX,
-            regionY: balloon.regionY,
-            regionWidth: balloon.regionWidth,
-            regionHeight: balloon.regionHeight,
-            xCoordinate: balloon.xCoordinate,
-            yCoordinate: balloon.yCoordinate,
-            createdBy,
-            updatedBy: createdBy
-          };
-        })
-        .filter(Boolean);
-
-      if (balloonRows.length > 0) {
-        const balloonInsert = await (client as any)
-          .from("balloon")
-          .insert(balloonRows);
-        if (balloonInsert.error) {
-          return { data: null, error: balloonInsert.error };
-        }
-      }
-    }
-  }
-
-  if (partFileName && partId) {
-    const copiedStoragePath = await copyPartFileToInspectionDocumentStorage(
-      client,
-      companyId,
-      partId,
-      partFileName,
-      newId
-    );
-
-    if (!copiedStoragePath) {
-      await (client as any)
-        .from("inspectionDocument")
-        .delete()
-        .eq("id", newId)
-        .eq("companyId", companyId);
-      return {
-        data: null,
-        error: { message: "Failed to attach the selected part file" }
-      };
-    }
-
-    const partFileUpdate = await (documentClient as any)
-      .from("inspectionDocument")
-      .update({
-        storagePath: copiedStoragePath,
-        fileName: partFileName,
-        uploadedBy: createdBy,
-        updatedBy: createdBy,
-        updatedAt: new Date().toISOString()
-      })
-      .eq("id", newId)
-      .eq("companyId", companyId)
-      .select("id")
-      .single();
-
-    if (partFileUpdate.error) {
-      return { data: null, error: partFileUpdate.error };
-    }
-  }
-
-  return insert;
-}
-
-export async function deleteInspectionDocument(
-  client: SupabaseClient<Database>,
-  id: string
-) {
-  const documentClient = client as unknown as {
-    from: (table: string) => {
-      select: (columns: string) => {
-        eq: (
-          column: string,
-          value: unknown
-        ) => {
-          single: () => Promise<{
-            data: Record<string, unknown> | null;
-            error: unknown;
-          }>;
-        };
-      };
-      delete: () => {
-        eq: (
-          column: string,
-          value: unknown
-        ) => Promise<{
-          error: unknown;
-        }>;
-      };
-    };
-  };
-
-  const existingResult = await documentClient
-    .from("inspectionDocument")
-    .select("*")
-    .eq("id", id)
-    .single();
-
-  if (!existingResult.data) {
-    return {
-      data: null,
-      error: { message: "Inspection document not found" }
-    };
-  }
-
-  if (existingResult.data.status !== "Draft") {
-    return {
-      data: null,
-      error: { message: "Only draft inspection documents can be deleted" }
-    };
-  }
-
-  const storagePath =
-    (existingResult.data.storagePath as string | null) ?? null;
-
-  const deleteResult = await documentClient
-    .from("inspectionDocument")
-    .delete()
-    .eq("id", id);
-
-  if (deleteResult.error) {
-    return { data: null, error: deleteResult.error };
-  }
-
-  return {
-    data: { storagePath },
-    error: null
-  };
-}
-
-function mapInspectionFeature(row: Record<string, unknown>) {
-  const balloonIdRaw = row.balloonId ?? row.balloon_id;
-  return {
-    id: String(row.id),
-    inspectionDocumentId: String(row.inspectionDocumentId),
-    companyId: String(row.companyId),
-    pageNumber: Number(row.pageNumber),
-    label: String(row.label),
-    description: (row.description as string | null) ?? null,
-    nominalValue: (row.nominalValue as string | null) ?? null,
-    tolerancePlus: (row.tolerancePlus as string | null) ?? null,
-    toleranceMinus: (row.toleranceMinus as string | null) ?? null,
-    unit: (row.unit as string | null) ?? null,
-    type: (row.type as string) ?? "Measurement",
-    balloonId:
-      typeof balloonIdRaw === "string"
-        ? balloonIdRaw
-        : balloonIdRaw != null
-          ? String(balloonIdRaw)
-          : null,
-    createdBy: String(row.createdBy),
-    updatedBy: (row.updatedBy as string | null) ?? null,
-    createdAt: String(row.createdAt),
-    updatedAt: (row.updatedAt as string | null) ?? null
-  };
-}
-
-function mapBalloon(row: Record<string, unknown>) {
-  return {
-    id: String(row.id),
-    inspectionDocumentId: String(row.inspectionDocumentId),
-    companyId: String(row.companyId),
-    inspectionFeatureId: String(row.inspectionFeatureId),
-    pageNumber: Number(row.pageNumber),
-    regionX: Number(row.regionX),
-    regionY: Number(row.regionY),
-    regionWidth: Number(row.regionWidth),
-    regionHeight: Number(row.regionHeight),
-    xCoordinate: Number(row.xCoordinate),
-    yCoordinate: Number(row.yCoordinate),
-    createdBy: String(row.createdBy),
-    updatedBy: (row.updatedBy as string | null) ?? null,
-    createdAt: String(row.createdAt),
-    updatedAt: (row.updatedAt as string | null) ?? null,
-    balloonAnchorId: String(row.id)
-  };
-}
-
-export async function getInspectionFeatures(
-  client: SupabaseClient<Database>,
-  inspectionDocumentId: string
-) {
-  const [featuresResult, balloonsResult] = await Promise.all([
-    getInspectionFeaturesRaw(client, inspectionDocumentId),
-    getBalloons(client, inspectionDocumentId)
-  ]);
-
-  if (featuresResult.error) {
-    return { data: null, error: featuresResult.error };
-  }
-  if (balloonsResult.error) {
-    return { data: null, error: balloonsResult.error };
-  }
-
-  const balloonByFeatureId = new Map(
-    (balloonsResult.data ?? []).map((b) => [b.inspectionFeatureId, b.id])
-  );
-
-  return {
-    data: (featuresResult.data ?? []).map((row) =>
-      mapInspectionFeature({
-        ...row,
-        balloonId: balloonByFeatureId.get(String(row.id)) ?? null
-      })
-    ),
-    error: null
-  };
-}
-
-async function getInspectionFeaturesRaw(
-  client: SupabaseClient<Database>,
-  inspectionDocumentId: string
-) {
-  return listInspectionFeatures(client, inspectionDocumentId);
-}
-
-export async function getBalloons(
-  client: SupabaseClient<Database>,
-  inspectionDocumentId: string
-) {
-  const result = await listBalloons(client, inspectionDocumentId);
-
-  return {
-    data: (result.data ?? []).map((row) =>
-      mapBalloon(row as unknown as Record<string, unknown>)
-    ),
-    error: result.error
-  };
-}
-
-export async function getInspectionPlan(
-  client: SupabaseClient<Database>,
-  inspectionDocumentId: string
-) {
-  const [featuresResult, balloonsResult] = await Promise.all([
-    getInspectionFeaturesRaw(client, inspectionDocumentId),
-    getBalloons(client, inspectionDocumentId)
-  ]);
-
-  if (featuresResult.error) {
-    return { data: null, error: featuresResult.error };
-  }
-  if (balloonsResult.error) {
-    return { data: null, error: balloonsResult.error };
-  }
-
-  const balloonByFeatureId = new Map(
-    (balloonsResult.data ?? []).map((b) => [b.inspectionFeatureId, b])
-  );
-
-  return {
-    data: (featuresResult.data ?? []).map((row) => {
-      const b = balloonByFeatureId.get(row.id);
-      const featureId = row.id;
-      return {
-        /** Feature id (primary key for plan rows). */
-        id: featureId,
-        featureId,
-        /** Balloon id when placed; null for table-only characteristics. */
-        balloonId: b?.id ?? null,
-        inspectionDocumentId: row.inspectionDocumentId,
-        pageNumber: b?.pageNumber ?? row.pageNumber,
-        characteristic: row.label,
-        description: row.description,
-        nominalValue: row.nominalValue,
-        tolerancePlus: row.tolerancePlus,
-        toleranceMinus: row.toleranceMinus,
-        unit: row.unit,
-        type: (row.type as string) ?? "Measurement",
-        regionX: b ? b.regionX : null,
-        regionY: b ? b.regionY : null,
-        regionWidth: b ? b.regionWidth : null,
-        regionHeight: b ? b.regionHeight : null,
-        xCoordinate: b ? b.xCoordinate : null,
-        yCoordinate: b ? b.yCoordinate : null
-      };
-    }),
-    error: null
-  };
-}
-
-export async function saveInspectionDocumentAtomic(
-  client: SupabaseClient<Database>,
-  args: {
-    inspectionDocumentId: string;
-    companyId: string;
-    userId: string;
-    pdfUrl?: string | null;
-    pageCount?: number;
-    defaultPageWidth?: number;
-    defaultPageHeight?: number;
-    features: unknown;
-    balloons: unknown;
-  }
-) {
-  return (
-    client as unknown as {
-      rpc: (
-        fn: string,
-        args: Record<string, unknown>
-      ) => Promise<{
-        data: unknown;
-        error: unknown;
-      }>;
-    }
-  ).rpc("save_inspection_document_atomic", {
-    p_inspection_document_id: args.inspectionDocumentId,
-    p_company_id: args.companyId,
-    p_user_id: args.userId,
-    p_pdf_url: args.pdfUrl ?? null,
-    p_page_count: args.pageCount ?? null,
-    p_default_page_width: args.defaultPageWidth ?? null,
-    p_default_page_height: args.defaultPageHeight ?? null,
-    p_features: args.features,
-    p_balloons: args.balloons
-  });
-}
-
 // -------------------------------------------------------------
 // Inbound Inspections (lot-based)
 // -------------------------------------------------------------
 
-export async function getInspectionDocumentsForPart(
+export const INSPECTIONS_PAGING: Paging = {
+  defaultSorts: [{ column: "createdAt", ascending: false }]
+};
+
+export async function getInspections(
   client: SupabaseClient<Database>,
   companyId: string,
-  itemId: string
+  args?: GenericQueryFilters & {
+    search: string | null;
+    status: string | null;
+    source: string | null;
+  }
 ) {
-  const result = await (client as any)
-    .from("inspectionDocument")
-    .select("id, drawingNumber, fileName, version, updatedAt")
-    .eq("companyId", companyId)
-    .eq("partId", itemId)
-    .eq("status", "Active")
-    .order("updatedAt", { ascending: false });
+  // No receipt embed: the generic sourceDocumentId carries no FK, so the
+  // source document is denormalized onto the row (sourceDocumentReadableId).
+  let query = client
+    .from("inspection")
+    .select(
+      // The measurement count lets the row menu offer Delete only on a lot
+      // that recorded nothing, as the server requires.
+      "*, item(readableId, name), supplier(name), workCenter(name), inspectionSample(status), inspectionMeasurement(count)",
+      { count: listCount(args) }
+    )
+    .eq("companyId", companyId);
+
+  if (args?.search) {
+    query = query.or(
+      searchFilter(
+        ["itemReadableId", "sourceDocumentReadableId", "notes"],
+        args.search
+      )
+    );
+  }
+
+  if (args?.status) {
+    // @ts-expect-error - status is a valid enum value
+    query = query.eq("status", args.status);
+  }
+
+  if (args?.source) {
+    // @ts-expect-error - source is a valid enum value
+    query = query.eq("sourceDocument", args.source);
+  }
+
+  if (args) {
+    query = setGenericQueryFilters(query, args, INSPECTIONS_PAGING);
+  }
+
+  return query;
+}
+
+const INSPECTION_SELECT_LIST =
+  "*, item(readableId, name, type, itemTrackingType), inspectionReceipt(receiptId, receiptLineId, receipt(receiptId, supplierId)), inspectionLot(jobId, jobOperationId, job(jobId)), supplier(name), inspectionSample(status)";
+
+const INSPECTION_SELECT_DETAIL =
+  "*, item(readableId, name, type, itemTrackingType), inspectionReceipt(receiptId, receiptLineId, receipt(receiptId, supplierId, createdBy)), inspectionLot(jobId, jobOperationId, job(jobId, updatedBy)), supplier(name), inspectionSample(*, trackedEntity(id, readableId, attributes, status, sourceDocumentReadableId))";
+
+function firstOrSelf<T>(value: T | T[] | null | undefined): T | null {
+  if (Array.isArray(value)) return (value[0] as T) ?? null;
+  return (value as T) ?? null;
+}
+
+/** Legacy list shape. `sourceDocument` is the source of truth; `sourceType` is what the existing tables read. */
+function normalizeInspectionRow(row: any) {
+  if (!row) return row;
+
+  const receiptSub = firstOrSelf<any>(row.inspectionReceipt);
+  const lotSub = firstOrSelf<any>(row.inspectionLot);
+  const sourceType: "Receipt" | "Job" =
+    row.sourceDocument === "Lot" || row.type === "Lot" ? "Job" : "Receipt";
+  const samples = Array.isArray(row.inspectionSample)
+    ? row.inspectionSample.map(normalizeInspectionSampleRow)
+    : row.inspectionSample;
 
   return {
-    data: (result.data ?? []) as Array<{
-      id: string;
-      drawingNumber: string | null;
-      fileName: string | null;
-      version: number;
-      updatedAt: string;
-    }>,
-    error: result.error
+    ...row,
+    inboundInspectionId: row.inspectionId,
+    sourceType,
+    receiptId: receiptSub?.receiptId ?? null,
+    receiptLineId: receiptSub?.receiptLineId ?? null,
+    receipt: receiptSub?.receipt ? firstOrSelf<any>(receiptSub.receipt) : null,
+    jobId: lotSub?.jobId ?? null,
+    jobOperationId: lotSub?.jobOperationId ?? null,
+    job: lotSub?.job ? firstOrSelf<any>(lotSub.job) : null,
+    inboundInspectionSample: samples ?? []
   };
 }
+
+function normalizeInspectionSampleRow(sample: any) {
+  if (!sample) return sample;
+  return {
+    ...sample,
+    inboundInspectionId: sample.inspectionId,
+    trackedEntity:
+      "trackedEntity" in sample
+        ? firstOrSelf<any>(sample.trackedEntity)
+        : sample.trackedEntity
+  };
+}
+
+function remapInspectionColumn(column: string): string {
+  return column === "inboundInspectionId" ? "inspectionId" : column;
+}
+
+function remapInspectionFilters(filters?: Filter[]): Filter[] | undefined {
+  return filters?.map((filter) => ({
+    ...filter,
+    column: remapInspectionColumn(filter.column)
+  }));
+}
+
+function remapInspectionSorts(sorts?: Sort[]): Sort[] | undefined {
+  return sorts?.map((sort) => ({
+    ...sort,
+    sortBy: remapInspectionColumn(sort.sortBy)
+  }));
+}
+
+export async function getInboundInspections(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  args?: GenericQueryFilters & {
+    search: string | null;
+    status: string | null;
+    /** Receipt is an inbound inspection. Job is a lot inspection (`sourceDocument = Lot`). */
+    sourceType?: "Receipt" | "Job";
+  }
+) {
+  const sourceDocument = args?.sourceType === "Job" ? "Lot" : "Receipt";
+  const subtype =
+    sourceDocument === "Lot"
+      ? "inspectionLot!inner"
+      : "inspectionReceipt!inner";
+  const select = INSPECTION_SELECT_LIST.replace(
+    sourceDocument === "Lot" ? "inspectionLot(" : "inspectionReceipt(",
+    `${subtype}(`
+  );
+
+  let query = (client as any)
+    .from("inspection")
+    .select(select, { count: listCount(args) })
+    .eq("companyId", companyId)
+    .eq("sourceDocument", sourceDocument);
+
+  if (args?.search) {
+    query = query.or(
+      searchFilter(
+        ["itemReadableId", "sourceDocumentReadableId", "notes"],
+        args.search
+      )
+    );
+  }
+
+  if (args?.status) {
+    query = query.eq("status", args.status);
+  }
+
+  if (args) {
+    query = setGenericQueryFilters(
+      query,
+      {
+        limit: args.limit,
+        offset: args.offset,
+        filters: remapInspectionFilters(args.filters),
+        sorts: remapInspectionSorts(args.sorts)
+      },
+      INSPECTIONS_PAGING
+    );
+  }
+
+  const result = await query;
+  if (result.error || !result.data) return result;
+
+  return {
+    ...result,
+    data: (result.data as any[]).map(normalizeInspectionRow)
+  };
+}
+
+export async function getInboundInspection(
+  client: SupabaseClient<Database>,
+  id: string
+) {
+  const result = await (client as any)
+    .from("inspection")
+    .select(INSPECTION_SELECT_DETAIL)
+    .eq("id", id)
+    .single();
+
+  if (result.error || !result.data) return result;
+
+  return { ...result, data: normalizeInspectionRow(result.data) };
+}
+
+type InspectionSampleMeasurement =
+  Database["public"]["Tables"]["inspectionSampleMeasurement"]["Row"];
 
 export async function getInboundInspectionMeasurements(
   client: SupabaseClient<Database>,
@@ -3234,424 +2517,12 @@ export async function getInboundInspectionMeasurements(
   return { data: bySampleId, error: null };
 }
 
-type InspectionSampleMeasurement =
-  Database["public"]["Tables"]["inspectionSampleMeasurement"]["Row"];
-
-export async function getItemSamplingPlan(
-  client: SupabaseClient<Database>,
-  itemId: string,
-  companyId: string
-) {
-  return (client as any)
-    .from("itemSamplingPlan")
-    .select("*")
-    .eq("itemId", itemId)
-    .eq("companyId", companyId)
-    .maybeSingle();
-}
-
-export async function getItemInspectionPolicies(
-  client: SupabaseClient<Database>,
-  itemId: string,
-  companyId: string
-) {
-  return (client as any)
-    .from("itemInspectionPolicy")
-    .select("*")
-    .eq("itemId", itemId)
-    .eq("companyId", companyId);
-}
-
-export async function getItemInspectionPolicy(
-  client: SupabaseClient<Database>,
-  itemId: string,
-  companyId: string,
-  inspectionType: (typeof inspectionTypes)[number]
-) {
-  return (client as any)
-    .from("itemInspectionPolicy")
-    .select("*")
-    .eq("itemId", itemId)
-    .eq("companyId", companyId)
-    .eq("inspectionType", inspectionType)
-    .maybeSingle();
-}
-
-export async function upsertItemSamplingPlan(
-  client: SupabaseClient<Database>,
-  plan: z.infer<typeof itemSamplingPlanValidator> & {
-    companyId: string;
-    updatedBy: string;
-  }
-) {
-  const existing = await (client as any)
-    .from("itemSamplingPlan")
-    .select("itemId")
-    .eq("itemId", plan.itemId)
-    .eq("companyId", plan.companyId)
-    .maybeSingle();
-
-  const payload = {
-    itemId: plan.itemId,
-    type: plan.type,
-    sampleSize: plan.sampleSize ?? null,
-    percentage: plan.percentage ?? null,
-    aql: plan.aql ?? null,
-    inspectionLevel: plan.inspectionLevel,
-    severity: plan.severity,
-    inspectionDocumentId: plan.inspectionDocumentId?.trim()
-      ? plan.inspectionDocumentId.trim()
-      : null,
-    companyId: plan.companyId
-  };
-
-  if (existing.data) {
-    return (client as any)
-      .from("itemSamplingPlan")
-      .update({
-        ...payload,
-        updatedBy: plan.updatedBy,
-        updatedAt: new Date().toISOString()
-      })
-      .eq("itemId", plan.itemId)
-      .eq("companyId", plan.companyId);
-  }
-
-  return (client as any).from("itemSamplingPlan").insert({
-    ...payload,
-    createdBy: plan.updatedBy
-  });
-}
-
-export async function upsertItemInspectionPolicy(
-  client: SupabaseClient<Database>,
-  policy: z.infer<typeof itemInspectionPolicyValidator> & {
-    companyId: string;
-    updatedBy: string;
-  }
-) {
-  const existing = await (client as any)
-    .from("itemInspectionPolicy")
-    .select("id")
-    .eq("itemId", policy.itemId)
-    .eq("companyId", policy.companyId)
-    .eq("inspectionType", policy.inspectionType)
-    .maybeSingle();
-
-  const payload = {
-    itemId: policy.itemId,
-    companyId: policy.companyId,
-    inspectionType: policy.inspectionType,
-    required: policy.required ?? false,
-    type: policy.type,
-    sampleSize: policy.sampleSize ?? null,
-    percentage: policy.percentage ?? null,
-    aql: policy.aql ?? null,
-    inspectionLevel: policy.inspectionLevel,
-    severity: policy.severity,
-    inspectionDocumentId: policy.inspectionDocumentId?.trim()
-      ? policy.inspectionDocumentId.trim()
-      : null
-  };
-
-  let result;
-  if (existing.data) {
-    result = await (client as any)
-      .from("itemInspectionPolicy")
-      .update({
-        ...payload,
-        updatedBy: policy.updatedBy,
-        updatedAt: new Date().toISOString()
-      })
-      .eq("itemId", policy.itemId)
-      .eq("companyId", policy.companyId)
-      .eq("inspectionType", policy.inspectionType);
-  } else {
-    result = await (client as any).from("itemInspectionPolicy").insert({
-      ...payload,
-      createdBy: policy.updatedBy
-    });
-  }
-
-  if (result.error) return result;
-
-  if (policy.inspectionType === "Inbound") {
-    const samplingResult = await upsertItemSamplingPlan(client, {
-      itemId: policy.itemId,
-      type: policy.type,
-      sampleSize: policy.sampleSize,
-      percentage: policy.percentage,
-      aql: policy.aql,
-      inspectionLevel: policy.inspectionLevel,
-      severity: policy.severity,
-      inspectionDocumentId: policy.inspectionDocumentId,
-      companyId: policy.companyId,
-      updatedBy: policy.updatedBy
-    });
-    if (samplingResult.error) return samplingResult;
-  }
-
-  const siblingPolicies = await (client as any)
-    .from("itemInspectionPolicy")
-    .select("inspectionType, required")
-    .eq("itemId", policy.itemId)
-    .eq("companyId", policy.companyId)
-    .in("inspectionType", ["Inbound", "Lot"]);
-
-  const requiresInspection = (siblingPolicies.data ?? []).some(
-    (row: { required: boolean }) => row.required
-  );
-
-  const itemUpdate = await (client as any)
-    .from("item")
-    .update({
-      requiresInspection,
-      updatedBy: policy.updatedBy,
-      updatedAt: new Date().toISOString()
-    })
-    .eq("id", policy.itemId)
-    .eq("companyId", policy.companyId);
-
-  if (itemUpdate.error) return itemUpdate;
-
-  return result;
-}
-
-// -------------------------------------------------------------
-// Generic inspection reads (Phase 2.3 service cutover)
-// -------------------------------------------------------------
-// `inspection` + subtype tables (`inspectionReceipt`/`inspectionLot`) replace
-// `inboundInspection` as the source of truth; dual-write SQL triggers keep
-// the legacy tables mirrored for now. `getInboundInspection*` below stay as
-// the public/MCP-facing names but read the generic tables and normalize the
-// shape back to what the UI/routes already expect (sourceType,
-// receiptId/receiptLineId/jobId/jobOperationId, inboundInspectionSample,
-// inboundInspectionId). Direct `getInspection`/`getInspections` are exposed
-// too for callers that want the generic shape as-is.
-
-const INSPECTION_SELECT_LIST =
-  "*, item(readableId, name, type, itemTrackingType), inspectionReceipt(receiptId, receiptLineId, receipt(receiptId, supplierId)), inspectionLot(jobId, jobOperationId, job(jobId)), supplier(name), inspectionSample(status)";
-
-const INSPECTION_SELECT_DETAIL =
-  "*, item(readableId, name, type, itemTrackingType), inspectionReceipt(receiptId, receiptLineId, receipt(receiptId, supplierId, createdBy)), inspectionLot(jobId, jobOperationId, job(jobId, updatedBy)), supplier(name), inspectionSample(*, trackedEntity(id, readableId, attributes, status, sourceDocumentReadableId))";
-
-/** PostgREST may embed a to-one relationship as an object or a 1-element array depending on version/inference; normalize to a single value. */
-function firstOrSelf<T>(value: T | T[] | null | undefined): T | null {
-  if (Array.isArray(value)) return (value[0] as T) ?? null;
-  return (value as T) ?? null;
-}
-
-/**
- * Flattens a raw `inspection` row (with `inspectionReceipt`/`inspectionLot`
- * subtype embeds and `inspectionSample` rows) into the legacy
- * `inboundInspection` shape the UI/routes already know how to render.
- */
-function normalizeInspectionRow(row: any) {
-  if (!row) return row;
-
-  const receiptSub = firstOrSelf<any>(row.inspectionReceipt);
-  const lotSub = firstOrSelf<any>(row.inspectionLot);
-  const sourceType: "Receipt" | "Job" = row.type === "Lot" ? "Job" : "Receipt";
-  const samples = Array.isArray(row.inspectionSample)
-    ? row.inspectionSample.map(normalizeInspectionSampleRow)
-    : row.inspectionSample;
-
-  return {
-    ...row,
-    inboundInspectionId: row.inspectionId,
-    sourceType,
-    receiptId: receiptSub?.receiptId ?? null,
-    receiptLineId: receiptSub?.receiptLineId ?? null,
-    receipt: receiptSub?.receipt ? firstOrSelf<any>(receiptSub.receipt) : null,
-    jobId: lotSub?.jobId ?? null,
-    jobOperationId: lotSub?.jobOperationId ?? null,
-    job: lotSub?.job ? firstOrSelf<any>(lotSub.job) : null,
-    inboundInspectionSample: samples ?? []
-  };
-}
-
-function normalizeInspectionSampleRow(sample: any) {
-  if (!sample) return sample;
-  return {
-    ...sample,
-    inboundInspectionId: sample.inspectionId,
-    trackedEntity:
-      "trackedEntity" in sample
-        ? firstOrSelf<any>(sample.trackedEntity)
-        : sample.trackedEntity
-  };
-}
-
-/** The list view's saved-view filters/sorts still reference the legacy `inboundInspectionId` column name. */
-function remapInspectionColumn(column: string): string {
-  return column === "inboundInspectionId" ? "inspectionId" : column;
-}
-
-function remapInspectionFilters(filters?: Filter[]): Filter[] | undefined {
-  return filters?.map((filter) => ({
-    ...filter,
-    column: remapInspectionColumn(filter.column)
-  }));
-}
-
-function remapInspectionSorts(sorts?: Sort[]): Sort[] | undefined {
-  return sorts?.map((sort) => ({
-    ...sort,
-    sortBy: remapInspectionColumn(sort.sortBy)
-  }));
-}
-
-export const INSPECTIONS_PAGING: Paging = {
-  defaultSorts: [{ column: "createdAt", ascending: false }]
-};
-
-/** @mcp read */
-export async function getInspections(
-  client: SupabaseClient<Database>,
-  companyId: string,
-  args?: GenericQueryFilters & {
-    search?: string | null;
-    status?: string | null;
-    type?: (typeof inspectionTypes)[number];
-    source?: string | null;
-  }
-): Promise<{
-  data: Record<string, unknown>[] | null;
-  error: { message: string } | null;
-  count: number | null;
-}> {
-  // No receipt embed: the generic sourceDocumentId carries no FK, so the
-  // source document is denormalized onto the row (sourceDocumentReadableId).
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- PostgREST select depth (TS2589)
-  let query = (client as any)
-    .from("inspection")
-    .select(INSPECTION_SELECT_LIST, { count: listCount(args) })
-    .eq("companyId", companyId);
-
-  if (args?.type) {
-    query = query.eq("type", args.type);
-  }
-
-  if (args?.search) {
-    query = query.or(
-      searchFilter(
-        ["itemReadableId", "sourceDocumentReadableId", "notes"],
-        args.search
-      )
-    );
-  }
-
-  if (args?.status) {
-    query = query.eq("status", args.status);
-  }
-
-  if (args?.source) {
-    query = query.eq("sourceDocument", args.source);
-  }
-
-  if (args) {
-    query = setGenericQueryFilters(query, args, INSPECTIONS_PAGING);
-  }
-
-  return query;
-}
-
-export async function getInspection(
-  client: SupabaseClient<Database>,
-  id: string,
-  companyId: string
-) {
-  return (client as any)
-    .from("inspection")
-    .select(INSPECTION_SELECT_DETAIL)
-    .eq("id", id)
-    .eq("companyId", companyId)
-    .single();
-}
-
-export async function getInboundInspections(
-  client: SupabaseClient<Database>,
-  companyId: string,
-  args?: GenericQueryFilters & {
-    search: string | null;
-    status: string | null;
-    /** When set, restrict to Receipt (inbound) or Job (lot) inspections. */
-    sourceType?: "Receipt" | "Job";
-  }
-) {
-  // Require the matching subtype with !inner so In-Process (and other)
-  // rows cannot appear on inbound/lot lists even if `type` were wrong.
-  const type = args?.sourceType === "Job" ? "Lot" : "Inbound";
-  const subtype =
-    type === "Lot" ? "inspectionLot!inner" : "inspectionReceipt!inner";
-  const select = INSPECTION_SELECT_LIST.replace(
-    type === "Lot" ? "inspectionLot(" : "inspectionReceipt(",
-    `${subtype}(`
-  );
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- PostgREST select depth (TS2589)
-  let query = (client as any)
-    .from("inspection")
-    .select(select, { count: LIST_COUNT })
-    .eq("companyId", companyId)
-    .eq("type", type);
-
-  if (args?.search) {
-    query = query.or(
-      `itemReadableId.ilike.%${args.search}%,sourceDocumentReadableId.ilike.%${args.search}%,notes.ilike.%${args.search}%`
-    );
-  }
-
-  if (args?.status) {
-    query = query.eq("status", args.status);
-  }
-
-  if (args) {
-    query = setGenericQueryFilters(
-      query,
-      {
-        limit: args.limit,
-        offset: args.offset,
-        filters: remapInspectionFilters(args.filters),
-        sorts: remapInspectionSorts(args.sorts)
-      },
-      [{ column: "createdAt", ascending: false }]
-    );
-  }
-
-  const result = await query;
-  if (result.error || !result.data) return result;
-
-  return {
-    ...result,
-    data: (result.data as any[]).map(normalizeInspectionRow)
-  };
-}
-
-export async function getInboundInspection(
-  client: SupabaseClient<Database>,
-  id: string
-) {
-  // Preserves the original signature (no companyId) — this relies on RLS to
-  // scope the row, matching the pre-cutover behavior.
-  const result = await (client as any)
-    .from("inspection")
-    .select(INSPECTION_SELECT_DETAIL)
-    .eq("id", id)
-    .single();
-
-  if (result.error || !result.data) return result;
-
-  return { ...result, data: normalizeInspectionRow(result.data) };
-}
-
 const IN_PROCESS_INSPECTION_SELECT_LIST =
   "*, item(readableId, name, type), inspectionInProcess(jobOperationId, triggerType, triggerOrdinal, triggerThreshold, samplesPerRun, requiredForLotAcceptance, reaction, jobOperation(jobId, description)), inspectionSample(status)";
 
 const IN_PROCESS_INSPECTION_SELECT_DETAIL =
   "*, item(readableId, name, type), inspectionInProcess(jobOperationId, triggerType, triggerOrdinal, triggerThreshold, samplesPerRun, requiredForLotAcceptance, reaction, jobOperation(jobId, description)), inspectionSample(*, inspectionSampleMeasurement(*, inspectionFeature(name, nominalValue, tolerancePlus, toleranceMinus, unit)))";
 
-/** Flattens an In-Process `inspection` row's `inspectionInProcess` subtype embed onto the row. */
 function normalizeInProcessInspectionRow(row: any) {
   if (!row) return row;
   const sub = firstOrSelf<any>(row.inspectionInProcess);
@@ -3684,22 +2555,18 @@ export async function getInProcessInspections(
     .from("inspection")
     .select(IN_PROCESS_INSPECTION_SELECT_LIST, { count: "exact" })
     .eq("companyId", companyId)
-    .eq("type", "InProcess");
+    .eq("sourceDocument", "Job Operation");
 
   if (args?.status) {
     query = query.eq("status", args.status);
   }
 
   if (args?.search) {
-    query = query.or(
-      `itemReadableId.ilike.%${args.search}%,notes.ilike.%${args.search}%`
-    );
+    query = query.or(searchFilter(["itemReadableId", "notes"], args.search));
   }
 
   if (args) {
-    query = setGenericQueryFilters(query, args, [
-      { column: "createdAt", ascending: false }
-    ]);
+    query = setGenericQueryFilters(query, args, INSPECTIONS_PAGING);
   }
 
   const result = await query;
@@ -3721,7 +2588,7 @@ export async function getInProcessInspection(
     .select(IN_PROCESS_INSPECTION_SELECT_DETAIL)
     .eq("id", id)
     .eq("companyId", companyId)
-    .eq("type", "InProcess")
+    .eq("sourceDocument", "Job Operation")
     .single();
 
   if (result.error || !result.data) return result;
@@ -3729,10 +2596,6 @@ export async function getInProcessInspection(
   return { ...result, data: normalizeInProcessInspectionRow(result.data) };
 }
 
-/**
- * Returns the `inspectionDependency` rows gating a Lot inspection's Accept,
- * each enriched with its prerequisite inspection's readable id + status.
- */
 export async function getInProcessInspectionDependencies(
   client: SupabaseClient<Database>,
   dependentInspectionId: string,
@@ -3751,7 +2614,7 @@ export async function getInProcessInspectionDependencies(
   );
   const prerequisites = await (client as any)
     .from("inspection")
-    .select("id, inspectionId, status, type")
+    .select("id, inspectionId, status, sourceDocument")
     .in("id", prerequisiteIds)
     .eq("companyId", companyId);
 
@@ -3766,6 +2629,127 @@ export async function getInProcessInspectionDependencies(
       prerequisite: prerequisiteById.get(row.prerequisiteInspectionId) ?? null
     }))
   };
+}
+
+export async function getInspectionDocumentsForPart(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  itemId: string
+) {
+  const result = await client
+    .from("inspectionDocument")
+    .select("id, name, fileName, version, updatedAt")
+    .eq("companyId", companyId)
+    .eq("partId", itemId)
+    .eq("status", "Active")
+    .order("updatedAt", { ascending: false });
+
+  return {
+    data: (result.data ?? []).map((row) => ({
+      id: row.id,
+      drawingNumber: row.name,
+      fileName: row.fileName,
+      version: row.version,
+      updatedAt: row.updatedAt
+    })),
+    error: result.error
+  };
+}
+
+export async function getItemInspectionPolicies(
+  client: SupabaseClient<Database>,
+  itemId: string,
+  companyId: string
+) {
+  return client
+    .from("itemInspectionPolicy")
+    .select("*")
+    .eq("itemId", itemId)
+    .eq("companyId", companyId);
+}
+
+export async function getItemInspectionPolicy(
+  client: SupabaseClient<Database>,
+  itemId: string,
+  companyId: string,
+  inspectionType: (typeof inspectionTypes)[number]
+) {
+  return client
+    .from("itemInspectionPolicy")
+    .select("*")
+    .eq("itemId", itemId)
+    .eq("companyId", companyId)
+    .eq("inspectionType", inspectionType)
+    .maybeSingle();
+}
+
+export async function upsertItemInspectionPolicy(
+  client: SupabaseClient<Database>,
+  policy: z.infer<typeof itemInspectionPolicyValidator> & {
+    companyId: string;
+    updatedBy: string;
+  }
+) {
+  const existing = await client
+    .from("itemInspectionPolicy")
+    .select("id")
+    .eq("itemId", policy.itemId)
+    .eq("companyId", policy.companyId)
+    .eq("inspectionType", policy.inspectionType)
+    .maybeSingle();
+
+  const payload = {
+    itemId: policy.itemId,
+    companyId: policy.companyId,
+    inspectionType: policy.inspectionType,
+    required: policy.required ?? false,
+    type: policy.type,
+    sampleSize: policy.sampleSize ?? null,
+    percentage: policy.percentage ?? null,
+    aql: policy.aql ?? null,
+    inspectionLevel: policy.inspectionLevel,
+    severity: policy.severity,
+    inspectionDocumentId: policy.inspectionDocumentId?.trim()
+      ? policy.inspectionDocumentId.trim()
+      : null
+  };
+
+  if (existing.data) {
+    return client
+      .from("itemInspectionPolicy")
+      .update({
+        ...payload,
+        updatedBy: policy.updatedBy,
+        updatedAt: new Date().toISOString()
+      })
+      .eq("itemId", policy.itemId)
+      .eq("companyId", policy.companyId)
+      .eq("inspectionType", policy.inspectionType);
+  }
+
+  return client.from("itemInspectionPolicy").insert({
+    ...payload,
+    createdBy: policy.updatedBy
+  });
+}
+
+export async function getInspection(
+  client: SupabaseClient<Database>,
+  id: string
+) {
+  return (
+    (client as any)
+      .from("inspection")
+      .select(
+        "*, item(readableId, name, type, itemTrackingType), supplier(name), inspectionSample(*, trackedEntity(id, readableId, attributes, status, sourceDocumentReadableId))"
+      )
+      .eq("id", id)
+      // Samples in the order they were made: an embed has no order of its own,
+      // and an UPDATE moves a row, so the grids' positions would shift.
+      .order("createdAt", { referencedTable: "inspectionSample" })
+      .order("id", { referencedTable: "inspectionSample" })
+      .single()
+  );
 }
 
 // All inspection lots created for a receipt (one per inspected receipt line),
@@ -3787,67 +2771,57 @@ export async function getReceiptInspections(
     .order("createdAt", { ascending: true });
 }
 
-/**
- * The items, of those given, that are inspected at receipt: each has a
- * Receipt-usage inspection document assigned, which is what makes posting a
- * purchase receipt open an inspection lot for the line.
- */
-export async function getReceiptInspectedItemIds(
-  client: SupabaseClient<Database>,
-  companyId: string,
-  itemIds: string[]
-) {
-  if (itemIds.length === 0) return { data: [] as string[], error: null };
-  const assignments = await client
-    .from("itemInspectionDocumentAssignment")
-    .select("itemId")
-    .eq("usage", "Receipt")
-    .eq("companyId", companyId)
-    .in("itemId", itemIds);
-  if (assignments.error) return { data: null, error: assignments.error };
-  return {
-    data: [...new Set(assignments.data.map((a) => a.itemId))],
-    error: null
-  };
-}
-
 // Receipt-sourced lots only: the received tracked entities are linked to the
 // receipt line through their attributes.
 export async function getInspectionTrackedEntities(
   client: SupabaseClient<Database>,
-  inspectionId: string,
-  companyId: string,
-  receiptLineId?: string | null
+  receiptLineId: string,
+  companyId: string
 ) {
-  const linked = await (client as any)
-    .from("inspectionTrackedEntity")
-    .select("trackedEntity(*)")
-    .eq("inspectionId", inspectionId)
-    .eq("companyId", companyId);
-
-  if (!linked.error && (linked.data?.length ?? 0) > 0) {
-    return {
-      data: (linked.data as any[])
-        .map((row) => firstOrSelf<any>(row.trackedEntity))
-        .filter((entity): entity is NonNullable<typeof entity> => !!entity),
-      error: null
-    };
-  }
-
-  const byLot = await client
-    .from("trackedEntity")
-    .select("*")
-    .eq("attributes ->> Inspection Lot", inspectionId)
-    .eq("companyId", companyId);
-
-  if ((byLot.data?.length ?? 0) > 0 || !receiptLineId) {
-    return byLot;
-  }
-
   return client
     .from("trackedEntity")
     .select("*")
     .eq("attributes ->> Receipt Line", receiptLineId)
+    .eq("companyId", companyId);
+}
+
+// The tracked entities of an item a manual inspection may take: Available or
+// On Hold (a manual inspection holds what it inspects, and releases or rejects
+// it at the verdict).
+// Every unit, not the first 1,000: the New Inspection drawer searches them in
+// the browser, so a cut list would hide units with no sign of it. Paged in
+// `readableId, id` order so the pages neither overlap nor skip a row.
+export async function getInspectableTrackedEntities(
+  client: SupabaseClient<Database>,
+  itemId: string,
+  companyId: string
+) {
+  return fetchAllFromTable<{
+    id: string;
+    readableId: string | null;
+    quantity: number;
+    status: Database["public"]["Enums"]["trackedEntityStatus"];
+  }>(client, "trackedEntity", "id, readableId, quantity, status", (query) =>
+    query
+      .eq("itemId", itemId)
+      .eq("companyId", companyId)
+      .in("status", ["Available", "On Hold"])
+      .order("readableId", { ascending: true })
+      .order("id", { ascending: true })
+  );
+}
+
+// The tracked entities a manual inspection covers (Receipt lots find theirs
+// through the receipt line: getInspectionTrackedEntities).
+export async function getManualInspectionTrackedEntities(
+  client: SupabaseClient<Database>,
+  inspectionId: string,
+  companyId: string
+) {
+  return client
+    .from("inspectionTrackedEntity")
+    .select("trackedEntity(*)")
+    .eq("inspectionId", inspectionId)
     .eq("companyId", companyId);
 }
 
@@ -3986,15 +2960,133 @@ export async function upsertItemInspectionDocumentAssignment(
   });
 }
 
+// ─── Inspection Documents ─────────────────────────────────────────────────────
+
+function toStoragePath(pdfUrl?: string | null) {
+  if (!pdfUrl) return null;
+  const previewPrefix = "/file/preview/private/";
+  if (pdfUrl.startsWith(previewPrefix)) {
+    return pdfUrl.slice(previewPrefix.length);
+  }
+  return pdfUrl;
+}
+
+function toPreviewUrl(storagePath?: string | null) {
+  if (!storagePath) return null;
+  return storagePath.startsWith("/file/preview/private/")
+    ? storagePath
+    : `/file/preview/private/${storagePath}`;
+}
+
+function fileNameFromPath(storagePath?: string | null) {
+  if (!storagePath) return "drawing.pdf";
+  return storagePath.split("/").at(-1) ?? "drawing.pdf";
+}
+
+function mapInspectionDocument(row: Record<string, unknown>) {
+  const planName = (row.name as string | null) ?? null;
+  return {
+    id: String(row.id),
+    name: String(planName ?? row.fileName ?? "Untitled Diagram"),
+    companyId: String(row.companyId),
+    partId: (row.partId as string | null) ?? null,
+    version: Number(row.version ?? 0),
+    status: (row.status as InspectionDocumentStatus | null) ?? "Draft",
+    rootInspectionDocumentId:
+      (row.rootInspectionDocumentId as string | null) ?? null,
+    createdBy: String(row.createdBy),
+    updatedBy: (row.updatedBy as string | null) ?? null,
+    createdAt: String(row.createdAt),
+    updatedAt: (row.updatedAt as string | null) ?? null,
+    content: {
+      name: planName,
+      pdfUrl: toPreviewUrl((row.storagePath as string | null) ?? null),
+      annotations: [],
+      features: []
+    },
+    // A plan made from a model's PMI holds the model instead of a PDF.
+    // `modelPath` comes from the `modelUpload(modelPath)` embed when the read
+    // asked for it.
+    model: row.modelUploadId
+      ? {
+          modelUploadId: String(row.modelUploadId),
+          modelPath:
+            ((row.modelUpload as { modelPath?: string | null } | null)
+              ?.modelPath as string | null) ?? null
+        }
+      : null,
+    // The document's default sampling rule (feature rule -> document default
+    // -> All). NUMERIC columns arrive as strings from PostgREST — coerce.
+    sampling: {
+      samplingPlanType: (row.samplingPlanType as string | null) ?? null,
+      samplingSampleSize: (row.samplingSampleSize as number | null) ?? null,
+      samplingPercentage:
+        row.samplingPercentage == null ? null : Number(row.samplingPercentage),
+      samplingAql: row.samplingAql == null ? null : Number(row.samplingAql),
+      samplingInspectionLevel:
+        (row.samplingInspectionLevel as string | null) ?? null,
+      samplingSeverity: (row.samplingSeverity as string | null) ?? null
+    },
+    // Rich text (Tiptap JSON) the inspector reads on every lot of the plan.
+    workInstruction: (row.workInstruction as Json | null) ?? null
+  };
+}
+
+export const INSPECTION_DOCUMENTS_PAGING: Paging = {
+  defaultSorts: [{ column: "name", ascending: true }]
+};
+
+export async function getInspectionDocuments(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  args?: { search: string | null } & GenericQueryFilters
+) {
+  let query = client
+    .from("inspectionDocuments")
+    .select("*", { count: listCount(args) })
+    .eq("companyId", companyId);
+
+  if (args?.search) {
+    query = query.or(
+      searchFilter(["name", "fileName", "partReadableId"], args.search)
+    );
+  }
+
+  if (args) {
+    query = setGenericQueryFilters(query, args, INSPECTION_DOCUMENTS_PAGING);
+  }
+
+  const result = await query;
+
+  return {
+    // The cursor reads the default sort column from the row, so `name` is the
+    // stored value here, not mapInspectionDocument's file-name fallback.
+    data: (result.data ?? []).map((row: Record<string, unknown>) => ({
+      ...mapInspectionDocument(row),
+      name: (row.name as string | null) ?? null
+    })),
+    count: result.count ?? 0,
+    error: result.error
+  };
+}
+
 export const INSPECTION_PLAN_PARTS_PAGING: Paging = {
   defaultSorts: [{ column: "partReadableId", ascending: true }]
 };
 
-/** One plan in a part's `plans` rollup (the `inspectionPlanParts` view). */
+/** One plan in a part's `plans` rollup (the `inspectionPlanParts` view): its
+ *  latest version, with every version of the plan. */
 export type InspectionPlanSummary = {
   id: string;
   name: string | null;
   modelUploadId: string | null;
+  version: number;
+  status: InspectionDocumentStatus;
+  versions: Array<{
+    id: string;
+    version: number;
+    status: InspectionDocumentStatus;
+  }>;
   createdBy: string;
   createdAt: string;
 };
@@ -4032,8 +3124,6 @@ export async function getInspectionPlanParts(
   };
 }
 
-/** @mcp read */
-
 export async function getInspectionDocumentsForItem(
   client: SupabaseClient<Database>,
   itemId: string,
@@ -4041,13 +3131,1134 @@ export async function getInspectionDocumentsForItem(
 ) {
   return client
     .from("inspectionDocument")
-    .select("id, fileName, drawingNumber, version")
+    .select("id, fileName, name, version, status")
     .eq("companyId", companyId)
     .eq("partId", itemId)
-    .order("updatedAt", { ascending: false, nullsFirst: false });
+    .order("name", { ascending: true })
+    .order("version", { ascending: false });
 }
 
-/** @mcp update */
+export async function getInspectionDocument(
+  client: SupabaseClient<Database>,
+  id: string,
+  companyId: string
+) {
+  const result = await client
+    .from("inspectionDocument")
+    .select("*, modelUpload(modelPath)")
+    .eq("id", id)
+    .eq("companyId", companyId)
+    .single();
+
+  return {
+    data: result.data ? mapInspectionDocument(result.data) : null,
+    error: result.error
+  };
+}
+
+function lotStateKey(
+  lots: Array<{
+    inspectionId: string;
+    status: string | null;
+    storageUnitId: string | null;
+    acceptedQuantity: number | string | null;
+  }>
+): string {
+  return lots
+    .map(
+      (lot) =>
+        `${lot.inspectionId}:${
+          lot.status === "Pending" || lot.status === "In Progress"
+            ? "open"
+            : (lot.status ?? "")
+        }:${lot.storageUnitId ?? ""}:${
+          lot.acceptedQuantity === null
+            ? ""
+            : round(Number(lot.acceptedQuantity))
+        }`
+    )
+    .sort()
+    .join(",");
+}
+
+async function readRejectWriteOffs(
+  handle: Kysely<KyselyDatabase>,
+  companyId: string,
+  lotIds: string[]
+) {
+  const rows = await handle
+    .selectFrom("itemLedger")
+    .select([
+      "itemId",
+      "locationId",
+      "storageUnitId",
+      "projectId",
+      sql<number>`-SUM("quantity")`.as("quantity")
+    ])
+    .where("companyId", "=", companyId)
+    .where("documentType", "=", "Inbound Inspection")
+    .where("documentId", "in", lotIds)
+    .where("trackedEntityId", "is", null)
+    .groupBy(["itemId", "locationId", "storageUnitId", "projectId"])
+    .execute();
+  return rows
+    .map((row) => ({ ...row, quantity: round(Number(row.quantity)) }))
+    .filter((row) => row.quantity > EPSILON)
+    .sort(
+      (a, b) =>
+        b.quantity - a.quantity ||
+        `${a.locationId}:${a.storageUnitId}:${a.projectId}`.localeCompare(
+          `${b.locationId}:${b.storageUnitId}:${b.projectId}`
+        )
+    );
+}
+
+async function readTrackedEntityBins(
+  handle: Kysely<KyselyDatabase>,
+  companyId: string,
+  entityIds: string[]
+) {
+  const bins = new Map<
+    string,
+    {
+      locationId: string | null;
+      storageUnitId: string | null;
+      quantity: number;
+    }[]
+  >();
+  const stocked = new Set<string>();
+  if (entityIds.length === 0) return { bins, stocked };
+  const balances = await handle
+    .selectFrom("itemLedger")
+    .select([
+      "trackedEntityId",
+      "locationId",
+      "storageUnitId",
+      sql<number>`SUM("quantity")`.as("quantity")
+    ])
+    .where("companyId", "=", companyId)
+    .where("trackedEntityId", "in", entityIds)
+    .groupBy(["trackedEntityId", "locationId", "storageUnitId"])
+    .orderBy(sql`SUM("quantity")`, "desc")
+    .orderBy("locationId")
+    .orderBy("storageUnitId")
+    .execute();
+  for (const balance of balances) {
+    if (!balance.trackedEntityId) continue;
+    stocked.add(balance.trackedEntityId);
+    const quantity = round(Number(balance.quantity));
+    if (quantity <= EPSILON) continue;
+    const list = bins.get(balance.trackedEntityId) ?? [];
+    list.push({
+      locationId: balance.locationId,
+      storageUnitId: balance.storageUnitId,
+      quantity
+    });
+    bins.set(balance.trackedEntityId, list);
+  }
+  return { bins, stocked };
+}
+
+const trackedEntityBinsKey = (read: {
+  bins: Map<string, unknown>;
+  stocked: Set<string>;
+}) => readKey(read.bins) + readKey([...read.stocked].sort());
+
+async function readLinkedLotStates(
+  handle: Kysely<KyselyDatabase>,
+  companyId: string,
+  nonConformanceId: string,
+  options: { lock?: boolean } = {}
+) {
+  const query = handle
+    .selectFrom("nonConformanceInspection as nci")
+    .innerJoin("inspection as i", (join) =>
+      join
+        .onRef("i.id", "=", "nci.inspectionId")
+        .onRef("i.companyId", "=", "nci.companyId")
+    )
+    .select([
+      "nci.inspectionId",
+      "i.status",
+      "i.storageUnitId",
+      "i.acceptedQuantity",
+      "i.sourceDocument",
+      "i.sourceDocumentId",
+      "i.itemId",
+      "i.lotSize"
+    ])
+    .where("nci.nonConformanceId", "=", nonConformanceId)
+    .where("nci.companyId", "=", companyId)
+    .orderBy("nci.createdAt")
+    .orderBy("nci.id");
+  return (options.lock ? query.forShare("i") : query).execute();
+}
+
+const readKey = (value: unknown) =>
+  JSON.stringify(
+    value instanceof Map
+      ? [...value].sort(([a], [b]) => String(a).localeCompare(String(b)))
+      : value
+  );
+
+/**
+ * When an inspection plan is created without a name, fall back to the part's
+ * readableIdWithRevision. If a plan with that name already exists for the
+ * company, append " (1)", " (2)", etc. until it is unique.
+ */
+async function resolveInspectionDocumentName(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  partId: string
+): Promise<string | null> {
+  const partResult = await client
+    .from("item")
+    .select("readableIdWithRevision")
+    .eq("id", partId)
+    .eq("companyId", companyId)
+    .single();
+
+  const base = partResult.data?.readableIdWithRevision?.trim();
+  if (!base) return null;
+
+  const existingResult = await client
+    .from("inspectionDocument")
+    .select("name")
+    .eq("companyId", companyId)
+    .not("name", "is", null);
+
+  const taken = new Set(
+    (existingResult.data ?? [])
+      .map((row) => row.name)
+      .filter((value): value is string => Boolean(value))
+  );
+
+  if (!taken.has(base)) return base;
+
+  let suffix = 1;
+  while (taken.has(`${base} (${suffix})`)) {
+    suffix += 1;
+  }
+  return `${base} (${suffix})`;
+}
+
+export async function upsertInspectionDocument(
+  client: SupabaseClient<Database>,
+  diagram:
+    | (Omit<z.infer<typeof inspectionDocumentValidator>, "id"> & {
+        id?: undefined;
+        companyId: string;
+        createdBy: string;
+        updatedBy?: string;
+        pageCount?: number;
+        defaultPageWidth?: number;
+        defaultPageHeight?: number;
+      })
+    | (Omit<z.infer<typeof inspectionDocumentValidator>, "id"> & {
+        id: string;
+        companyId: string;
+        createdBy: string;
+        updatedBy?: string;
+        pageCount?: number;
+        defaultPageWidth?: number;
+        defaultPageHeight?: number;
+      })
+) {
+  const {
+    id,
+    partId,
+    name,
+    pdfUrl,
+    partFileName,
+    pageCount,
+    defaultPageWidth,
+    defaultPageHeight,
+    companyId,
+    createdBy,
+    updatedBy
+  } = diagram;
+
+  const storagePath = toStoragePath(pdfUrl);
+
+  if (id) {
+    if (!companyId) {
+      return {
+        data: null,
+        error: {
+          message: "companyId is required to update inspection plan"
+        }
+      };
+    }
+
+    const existing = await client
+      .from("inspectionDocument")
+      .select("id")
+      .eq("id", id)
+      .eq("companyId", companyId)
+      .maybeSingle();
+
+    if (!existing.data) {
+      return {
+        data: null,
+        error: existing.error ?? { message: "Inspection plan not found" }
+      };
+    }
+
+    const updatePayload: Database["public"]["Tables"]["inspectionDocument"]["Update"] =
+      {
+        updatedBy: updatedBy ?? createdBy,
+        updatedAt: datetime.timestamp()
+      };
+    if (name !== undefined) {
+      updatePayload.name = name ?? null;
+    }
+    if (partId !== undefined) {
+      updatePayload.partId = partId;
+    }
+
+    if (storagePath) {
+      updatePayload.storagePath = storagePath;
+      updatePayload.fileName = fileNameFromPath(storagePath);
+    }
+    if (pageCount && pageCount > 0) {
+      updatePayload.pageCount = pageCount;
+    }
+    if (defaultPageWidth && defaultPageWidth > 0) {
+      updatePayload.defaultPageWidth = defaultPageWidth;
+    }
+    if (defaultPageHeight && defaultPageHeight > 0) {
+      updatePayload.defaultPageHeight = defaultPageHeight;
+    }
+
+    // Only a Draft version is editable; a locked one matches no row and
+    // comes back as no data.
+    return client
+      .from("inspectionDocument")
+      .update(updatePayload)
+      .eq("id", id)
+      .eq("companyId", companyId)
+      .eq("status", "Draft")
+      .select("id")
+      .maybeSingle();
+  }
+
+  if (!companyId) {
+    return {
+      data: null,
+      error: { message: "companyId is required to create inspection plan" }
+    };
+  }
+
+  const resolvedName = name?.trim()
+    ? name.trim()
+    : await resolveInspectionDocumentName(client, companyId, partId);
+
+  const created = await client
+    .from("inspectionDocument")
+    .insert({
+      companyId,
+      partId,
+      name: resolvedName ?? null,
+      version: 0,
+      ...(storagePath
+        ? {
+            storagePath,
+            fileName: fileNameFromPath(storagePath),
+            uploadedBy: createdBy
+          }
+        : {}),
+      ...(pageCount && pageCount > 0 ? { pageCount } : {}),
+      ...(defaultPageWidth && defaultPageWidth > 0 ? { defaultPageWidth } : {}),
+      ...(defaultPageHeight && defaultPageHeight > 0
+        ? { defaultPageHeight }
+        : {}),
+      createdBy
+    })
+    .select("id")
+    .single();
+
+  const chosenPartFile =
+    partFileName && partFileName !== "__none__" ? partFileName : null;
+  if (created.error || !created.data || !chosenPartFile || storagePath) {
+    return created;
+  }
+
+  const copiedPath = await copyPartFileToInspectionDocument(
+    client,
+    companyId,
+    partId,
+    chosenPartFile,
+    created.data.id
+  );
+  if (!copiedPath) {
+    return {
+      data: created.data,
+      error: {
+        message: "Could not copy the part file onto the inspection plan"
+      }
+    };
+  }
+
+  return client
+    .from("inspectionDocument")
+    .update({
+      storagePath: copiedPath,
+      fileName: chosenPartFile,
+      uploadedBy: createdBy,
+      updatedBy: createdBy,
+      updatedAt: datetime.timestamp()
+    })
+    .eq("id", created.data.id)
+    .eq("companyId", companyId)
+    .select("id")
+    .single();
+}
+
+async function copyPartFileToInspectionDocument(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  partId: string,
+  partFileName: string,
+  documentId: string
+): Promise<string | null> {
+  const sourcePath = `${companyId}/parts/${partId}/${partFileName}`;
+  const { data, error } = await client.storage
+    .from("private")
+    .download(sourcePath);
+  if (error || !data) return null;
+
+  const destination = `${companyId}/inspectionDocument/${documentId}/${nanoid()}.pdf`;
+  const { error: uploadError } = await client.storage
+    .from("private")
+    .upload(destination, data);
+  if (uploadError) return null;
+  return destination;
+}
+
+/**
+ * Deletes one version of an inspection plan, in one transaction. Refused
+ * (`refused`, nothing deleted) when a lot was inspected against the version:
+ * the delete would cascade to the lot's characteristics and recorded
+ * readings. When it is the first version, its lowest remaining version
+ * becomes the plan's root so the others stay one plan. Returns the drawing's
+ * storage path only when no other version holds the same file, so the caller
+ * never removes a PDF that another version still shows.
+ */
+export async function deleteInspectionDocument(
+  db: Kysely<KyselyDatabase>,
+  id: string,
+  companyId: string
+): Promise<{ storagePath: string | null } | { refused: string } | null> {
+  return withTransaction(db, async (trx) => {
+    const plan = await trx
+      .selectFrom("inspectionDocument")
+      .select(["id", "storagePath", "rootInspectionDocumentId"])
+      .where("id", "=", id)
+      .where("companyId", "=", companyId)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!plan) return null;
+
+    // The row lock above conflicts with the key-share lock a new lot's
+    // foreign key takes, so no lot can name the version before the delete.
+    const inspected = await trx
+      .selectFrom("inspection")
+      .select("id")
+      .where("inspectionDocumentId", "=", id)
+      .where("companyId", "=", companyId)
+      .limit(1)
+      .executeTakeFirst();
+    if (inspected) {
+      return {
+        refused:
+          "This plan version has inspections, so it cannot be deleted. Publish a new version to replace it."
+      };
+    }
+
+    if (plan.rootInspectionDocumentId === null) {
+      const next = await trx
+        .selectFrom("inspectionDocument")
+        .select("id")
+        .where("rootInspectionDocumentId", "=", id)
+        .where("companyId", "=", companyId)
+        .orderBy("version", "asc")
+        .orderBy("createdAt", "asc")
+        .limit(1)
+        .executeTakeFirst();
+      if (next) {
+        await trx
+          .updateTable("inspectionDocument")
+          .set({ rootInspectionDocumentId: next.id })
+          .where("rootInspectionDocumentId", "=", id)
+          .where("id", "!=", next.id)
+          .where("companyId", "=", companyId)
+          .execute();
+        await trx
+          .updateTable("inspectionDocument")
+          .set({ rootInspectionDocumentId: null })
+          .where("id", "=", next.id)
+          .where("companyId", "=", companyId)
+          .execute();
+      }
+    }
+
+    await trx
+      .deleteFrom("inspectionDocument")
+      .where("id", "=", id)
+      .where("companyId", "=", companyId)
+      .execute();
+
+    if (!plan.storagePath) return { storagePath: null };
+    const shared = await trx
+      .selectFrom("inspectionDocument")
+      .select("id")
+      .where("storagePath", "=", plan.storagePath)
+      .where("companyId", "=", companyId)
+      .limit(1)
+      .executeTakeFirst();
+    return { storagePath: shared ? null : plan.storagePath };
+  });
+}
+
+/** Every version of the plan `id` belongs to, newest first. */
+export async function getInspectionDocumentVersions(
+  client: SupabaseClient<Database>,
+  plan: { id: string; rootInspectionDocumentId: string | null },
+  companyId: string
+) {
+  const root = plan.rootInspectionDocumentId ?? plan.id;
+  return client
+    .from("inspectionDocument")
+    .select("id, name, fileName, version, status")
+    .eq("companyId", companyId)
+    .or(`id.eq.${root},rootInspectionDocumentId.eq.${root}`)
+    .order("version", { ascending: false });
+}
+
+/**
+ * The refusal for a write to an inspection plan version that is not a Draft,
+ * else null. Active and Archived versions are what lots were inspected
+ * against, so they never change: a change is a new version.
+ */
+export async function inspectionDocumentLockRefusal(
+  ctx: ServiceContext,
+  id: string
+) {
+  const plan = await ctx.asSystem.pg
+    .selectFrom("inspectionDocument")
+    .select("status")
+    .where("id", "=", id)
+    .where("companyId", "=", ctx.company.id)
+    .executeTakeFirst();
+  if (!plan) {
+    return ctx.error("notFound", "The inspection plan could not be found");
+  }
+  if (plan.status !== "Draft") {
+    return ctx.error(
+      "rule",
+      `This inspection plan version is ${plan.status}. Make a new version to change it.`
+    );
+  }
+  return null;
+}
+
+/**
+ * Why a write of plan `id` guarded on `status = 'Draft'` changed no row: the
+ * version's lock refusal, else that it changed under the caller.
+ */
+export async function inspectionDocumentWriteRefusal(
+  ctx: ServiceContext,
+  id: string
+) {
+  return (
+    (await inspectionDocumentLockRefusal(ctx, id)) ??
+    ctx.error(
+      "conflict",
+      "The inspection plan changed. Reload it and try again."
+    )
+  );
+}
+
+/**
+ * Records a staged model and makes it the model of plan `id`, in one
+ * transaction: the plan is locked and checked (a Draft with no drawing and no
+ * model) before the `modelUpload` row goes in, so a concurrent attach or a
+ * version locked since rolls the row back. The row's insert queues
+ * `model-optimize` (`queue_model_pipeline`), which goes out at commit only, so
+ * a refused attach starts no job. The row is linked to no item: the model
+ * belongs to the plan.
+ */
+export async function attachModelToInspectionDocument(
+  db: Kysely<KyselyDatabase>,
+  args: {
+    id: string;
+    companyId: string;
+    userId: string;
+    modelId: string;
+    path: string;
+    name: string;
+    size: number;
+  }
+): Promise<
+  | { ok: true }
+  | { ok: false; reason: "notFound" | "hasDrawing" }
+  | { ok: false; reason: "locked"; status: string }
+> {
+  const { id, companyId, userId, modelId, path, name, size } = args;
+  return withTransaction(db, async (trx) => {
+    const plan = await trx
+      .selectFrom("inspectionDocument")
+      .select(["status", "storagePath", "modelUploadId"])
+      .where("id", "=", id)
+      .where("companyId", "=", companyId)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!plan) return { ok: false, reason: "notFound" } as const;
+    if (plan.status !== "Draft") {
+      return { ok: false, reason: "locked", status: plan.status } as const;
+    }
+    if (plan.storagePath || plan.modelUploadId) {
+      return { ok: false, reason: "hasDrawing" } as const;
+    }
+
+    await trx
+      .insertInto("modelUpload")
+      .values({
+        id: modelId,
+        modelPath: path,
+        name,
+        size,
+        // As `insertModelUpload`: the as-uploaded size and path stay fixed
+        // while the optimiser repoints `size` and `modelPath`.
+        originalSize: size,
+        originalPath: path,
+        companyId,
+        createdBy: userId
+      })
+      .execute();
+
+    await trx
+      .updateTable("inspectionDocument")
+      .set({
+        modelUploadId: modelId,
+        updatedBy: userId,
+        updatedAt: datetime.timestamp()
+      })
+      .where("id", "=", id)
+      .where("companyId", "=", companyId)
+      .execute();
+
+    return { ok: true } as const;
+  });
+}
+
+/**
+ * Makes a new Draft version of an inspection plan as a copy of `copyFromId`,
+ * in one transaction: the plan row (numbered one past the plan's highest
+ * version), its characteristics, balloons and parameters. The copy shares the
+ * drawing file and the model. Returns the new version's id.
+ */
+export async function copyInspectionDocumentAsVersion(
+  db: Kysely<KyselyDatabase>,
+  args: { copyFromId: string; companyId: string; userId: string }
+): Promise<{ id: string; version: number } | null> {
+  const { copyFromId, companyId, userId } = args;
+  return withTransaction(db, async (trx) => {
+    const source = await trx
+      .selectFrom("inspectionDocument")
+      .selectAll()
+      .where("id", "=", copyFromId)
+      .where("companyId", "=", companyId)
+      .executeTakeFirst();
+    if (!source) return null;
+
+    const root = source.rootInspectionDocumentId ?? source.id;
+    // The root's lock numbers concurrent copies one after the other.
+    await trx
+      .selectFrom("inspectionDocument")
+      .select("id")
+      .where("id", "=", root)
+      .where("companyId", "=", companyId)
+      .forUpdate()
+      .executeTakeFirst();
+    const highest = await trx
+      .selectFrom("inspectionDocument")
+      .select((eb) => eb.fn.max("version").as("version"))
+      .where("companyId", "=", companyId)
+      .where((eb) =>
+        eb.or([eb("id", "=", root), eb("rootInspectionDocumentId", "=", root)])
+      )
+      .executeTakeFirst();
+    const version = Number(highest?.version ?? source.version) + 1;
+
+    const [planId] = await newIds(trx, "idc", 1);
+    await trx
+      .insertInto("inspectionDocument")
+      .values({
+        id: planId!,
+        companyId,
+        partId: source.partId,
+        name: source.name,
+        version,
+        status: "Draft",
+        rootInspectionDocumentId: root,
+        fileName: source.fileName,
+        storagePath: source.storagePath,
+        pageCount: source.pageCount,
+        defaultPageWidth: source.defaultPageWidth,
+        defaultPageHeight: source.defaultPageHeight,
+        modelUploadId: source.modelUploadId,
+        uploadedBy: source.uploadedBy,
+        samplingPlanType: source.samplingPlanType,
+        samplingSampleSize: source.samplingSampleSize,
+        samplingPercentage: source.samplingPercentage,
+        samplingAql: source.samplingAql,
+        samplingInspectionLevel: source.samplingInspectionLevel,
+        samplingSeverity: source.samplingSeverity,
+        workInstruction: source.workInstruction,
+        createdBy: userId
+      })
+      .execute();
+
+    const [features, balloons, parameters] = await Promise.all([
+      trx
+        .selectFrom("inspectionFeature")
+        .selectAll()
+        .where("inspectionDocumentId", "=", copyFromId)
+        .where("companyId", "=", companyId)
+        .execute(),
+      trx
+        .selectFrom("balloon")
+        .selectAll()
+        .where("inspectionDocumentId", "=", copyFromId)
+        .where("companyId", "=", companyId)
+        .execute(),
+      trx
+        .selectFrom("inspectionDocumentParameter")
+        .selectAll()
+        .where("inspectionDocumentId", "=", copyFromId)
+        .where("companyId", "=", companyId)
+        .execute()
+    ]);
+
+    const featureIds = await newIds(trx, "ift", features.length);
+    const featureIdMap = new Map(
+      features.map((feature, index) => [feature.id, featureIds[index]!])
+    );
+    if (features.length > 0) {
+      await trx
+        .insertInto("inspectionFeature")
+        .values(
+          features.map(
+            ({ id, createdAt, updatedAt, updatedBy, createdBy, ...rest }) => ({
+              ...rest,
+              id: featureIdMap.get(id)!,
+              inspectionDocumentId: planId!,
+              companyId,
+              createdBy: userId
+            })
+          )
+        )
+        .execute();
+    }
+
+    const balloonIds = await newIds(trx, "bbn", balloons.length);
+    if (balloons.length > 0) {
+      await trx
+        .insertInto("balloon")
+        .values(
+          balloons.map(
+            (
+              { id, createdAt, updatedAt, updatedBy, createdBy, ...rest },
+              index
+            ) => ({
+              ...rest,
+              id: balloonIds[index]!,
+              inspectionDocumentId: planId!,
+              // A balloon belongs to its characteristic, copied above.
+              inspectionFeatureId: featureIdMap.get(rest.inspectionFeatureId)!,
+              companyId,
+              createdBy: userId
+            })
+          )
+        )
+        .execute();
+    }
+
+    const parameterIds = await newIds(trx, "idp", parameters.length);
+    if (parameters.length > 0) {
+      await trx
+        .insertInto("inspectionDocumentParameter")
+        .values(
+          parameters.map(
+            (
+              { id, createdAt, updatedAt, updatedBy, createdBy, ...rest },
+              index
+            ) => ({
+              ...rest,
+              id: parameterIds[index]!,
+              inspectionDocumentId: planId!,
+              companyId,
+              createdBy: userId
+            })
+          )
+        )
+        .execute();
+    }
+
+    return { id: planId!, version };
+  });
+}
+
+/**
+ * Makes a version the plan's Active one, in one transaction: archives the
+ * version that was Active, activates this one, and moves the item Receipt
+ * assignments and method operations that name another version of the plan
+ * to it. Job operations, quote operations and lots keep their version.
+ */
+export async function activateInspectionDocumentVersion(
+  db: Kysely<KyselyDatabase>,
+  args: { id: string; companyId: string; userId: string }
+): Promise<{
+  id: string;
+  archivedIds: string[];
+  assignments: number;
+  methodOperations: number;
+} | null> {
+  const { id, companyId, userId } = args;
+  return withTransaction(db, async (trx) => {
+    const target = await trx
+      .selectFrom("inspectionDocument")
+      .select(["id", "rootInspectionDocumentId"])
+      .where("id", "=", id)
+      .where("companyId", "=", companyId)
+      .executeTakeFirst();
+    if (!target) return null;
+
+    const root = target.rootInspectionDocumentId ?? target.id;
+    const group = await trx
+      .selectFrom("inspectionDocument")
+      .select(["id", "status"])
+      .where("companyId", "=", companyId)
+      .where((eb) =>
+        eb.or([eb("id", "=", root), eb("rootInspectionDocumentId", "=", root)])
+      )
+      .orderBy("id")
+      .forUpdate()
+      .execute();
+
+    const now = datetime.timestamp();
+    const otherIds = group.map((v) => v.id).filter((vId) => vId !== id);
+    const archivedIds = group
+      .filter((v) => v.id !== id && v.status === "Active")
+      .map((v) => v.id);
+
+    if (archivedIds.length > 0) {
+      await trx
+        .updateTable("inspectionDocument")
+        .set({ status: "Archived", updatedBy: userId, updatedAt: now })
+        .where("id", "in", archivedIds)
+        .where("companyId", "=", companyId)
+        .execute();
+    }
+    await trx
+      .updateTable("inspectionDocument")
+      .set({ status: "Active", updatedBy: userId, updatedAt: now })
+      .where("id", "=", id)
+      .where("companyId", "=", companyId)
+      .execute();
+
+    let assignments = 0;
+    let methodOperations = 0;
+    if (otherIds.length > 0) {
+      const movedAssignments = await trx
+        .updateTable("itemInspectionDocumentAssignment")
+        .set({ inspectionDocumentId: id, updatedBy: userId, updatedAt: now })
+        .where("inspectionDocumentId", "in", otherIds)
+        .where("companyId", "=", companyId)
+        .executeTakeFirst();
+      assignments = Number(movedAssignments.numUpdatedRows);
+      const movedOperations = await trx
+        .updateTable("methodOperation")
+        .set({ inspectionDocumentId: id })
+        .where("inspectionDocumentId", "in", otherIds)
+        .where("companyId", "=", companyId)
+        .executeTakeFirst();
+      methodOperations = Number(movedOperations.numUpdatedRows);
+    }
+
+    return { id, archivedIds, assignments, methodOperations };
+  });
+}
+
+function mapInspectionFeature(row: Record<string, unknown>) {
+  const balloonIdRaw = row.balloonId ?? row.balloon_id;
+  return {
+    id: String(row.id),
+    inspectionDocumentId: String(row.inspectionDocumentId),
+    companyId: String(row.companyId),
+    pageNumber: Number(row.pageNumber),
+    label: String(row.label),
+    description: (row.description as string | null) ?? null,
+    nominalValue: (row.nominalValue as string | null) ?? null,
+    tolerancePlus: (row.tolerancePlus as string | null) ?? null,
+    toleranceMinus: (row.toleranceMinus as string | null) ?? null,
+    unit: (row.unit as string | null) ?? null,
+    type: (row.type as string) ?? "Measurement",
+    // Per-feature sampling rule (NULL = inherit the document default). NUMERIC
+    // columns arrive as strings from PostgREST — coerce, mirroring the document
+    // default rule in mapInspectionDocument.
+    samplingPlanType: (row.samplingPlanType as string | null) ?? null,
+    samplingSampleSize: (row.samplingSampleSize as number | null) ?? null,
+    samplingPercentage:
+      row.samplingPercentage == null ? null : Number(row.samplingPercentage),
+    samplingAql: row.samplingAql == null ? null : Number(row.samplingAql),
+    samplingInspectionLevel:
+      (row.samplingInspectionLevel as string | null) ?? null,
+    samplingSeverity: (row.samplingSeverity as string | null) ?? null,
+    gaugeTypeId: (row.gaugeTypeId as string | null) ?? null,
+    pmiItemId: (row.pmiItemId as string | null) ?? null,
+    balloonId:
+      typeof balloonIdRaw === "string"
+        ? balloonIdRaw
+        : balloonIdRaw != null
+          ? String(balloonIdRaw)
+          : null,
+    createdBy: String(row.createdBy),
+    updatedBy: (row.updatedBy as string | null) ?? null,
+    createdAt: String(row.createdAt),
+    updatedAt: (row.updatedAt as string | null) ?? null
+  };
+}
+
+function mapBalloon(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    inspectionDocumentId: String(row.inspectionDocumentId),
+    companyId: String(row.companyId),
+    inspectionFeatureId: String(row.inspectionFeatureId),
+    pageNumber: Number(row.pageNumber),
+    regionX: Number(row.regionX),
+    regionY: Number(row.regionY),
+    regionWidth: Number(row.regionWidth),
+    regionHeight: Number(row.regionHeight),
+    xCoordinate: Number(row.xCoordinate),
+    yCoordinate: Number(row.yCoordinate),
+    createdBy: String(row.createdBy),
+    updatedBy: (row.updatedBy as string | null) ?? null,
+    createdAt: String(row.createdAt),
+    updatedAt: (row.updatedAt as string | null) ?? null,
+    balloonAnchorId: String(row.id)
+  };
+}
+
+export async function getInspectionFeatures(
+  client: SupabaseClient<Database>,
+  inspectionDocumentId: string
+) {
+  const [featuresResult, balloonsResult] = await Promise.all([
+    getInspectionFeaturesRaw(client, inspectionDocumentId),
+    getBalloons(client, inspectionDocumentId)
+  ]);
+
+  if (featuresResult.error) {
+    return { data: null, error: featuresResult.error };
+  }
+  if (balloonsResult.error) {
+    return { data: null, error: balloonsResult.error };
+  }
+
+  const balloonByFeatureId = new Map(
+    (balloonsResult.data ?? []).map((b) => [b.inspectionFeatureId, b.id])
+  );
+
+  return {
+    data: (featuresResult.data ?? []).map((row) =>
+      mapInspectionFeature({
+        ...row,
+        balloonId: balloonByFeatureId.get(String(row.id)) ?? null
+      })
+    ),
+    error: null
+  };
+}
+
+async function getInspectionFeaturesRaw(
+  client: SupabaseClient<Database>,
+  inspectionDocumentId: string
+) {
+  return client
+    .from("inspectionFeature")
+    .select("*")
+    .eq("inspectionDocumentId", inspectionDocumentId)
+    .order("createdAt", { ascending: true });
+}
+
+export async function getBalloons(
+  client: SupabaseClient<Database>,
+  inspectionDocumentId: string
+) {
+  const result = await client
+    .from("balloon")
+    .select("*")
+    .eq("inspectionDocumentId", inspectionDocumentId)
+    .order("createdAt", { ascending: true });
+
+  return {
+    data: (result.data ?? []).map(mapBalloon),
+    error: result.error
+  };
+}
+
+export async function getInspectionPlan(
+  client: SupabaseClient<Database>,
+  inspectionDocumentId: string
+) {
+  const [featuresResult, balloonsResult] = await Promise.all([
+    getInspectionFeaturesRaw(client, inspectionDocumentId),
+    getBalloons(client, inspectionDocumentId)
+  ]);
+
+  if (featuresResult.error) {
+    return { data: null, error: featuresResult.error };
+  }
+  if (balloonsResult.error) {
+    return { data: null, error: balloonsResult.error };
+  }
+
+  const balloonByFeatureId = new Map(
+    (balloonsResult.data ?? []).map((b) => [b.inspectionFeatureId, b])
+  );
+
+  return {
+    data: (featuresResult.data ?? []).map((row) => {
+      const b = balloonByFeatureId.get(row.id);
+      const featureId = row.id;
+      return {
+        /** Feature id (primary key for plan rows). */
+        id: featureId,
+        featureId,
+        /** Balloon id when placed; null for table-only features. */
+        balloonId: b?.id ?? null,
+        inspectionDocumentId: row.inspectionDocumentId,
+        pageNumber: b?.pageNumber ?? row.pageNumber,
+        label: row.label,
+        description: row.description,
+        nominalValue: row.nominalValue,
+        tolerancePlus: row.tolerancePlus,
+        toleranceMinus: row.toleranceMinus,
+        unit: row.unit,
+        regionX: b ? b.regionX : null,
+        regionY: b ? b.regionY : null,
+        regionWidth: b ? b.regionWidth : null,
+        regionHeight: b ? b.regionHeight : null,
+        xCoordinate: b ? b.xCoordinate : null,
+        yCoordinate: b ? b.yCoordinate : null
+      };
+    }),
+    error: null
+  };
+}
+
+export async function getInspectionDocumentParameters(
+  client: SupabaseClient<Database>,
+  inspectionDocumentId: string,
+  companyId: string
+) {
+  return client
+    .from("inspectionDocumentParameter")
+    .select("id, key, value, sortOrder")
+    .eq("inspectionDocumentId", inspectionDocumentId)
+    .eq("companyId", companyId)
+    .order("sortOrder")
+    .order("id");
+}
+
+/**
+ * Make a plan's parameters exactly `parameters`, in that order: rows not sent
+ * are deleted, the rest upserted by the ids the editor minted. An id that is
+ * another plan's row is refused, so the whole save rolls back. Returns null,
+ * writing nothing, when the plan is not a Draft.
+ */
+export async function replaceInspectionDocumentParameters(
+  db: Kysely<KyselyDatabase>,
+  args: {
+    inspectionDocumentId: string;
+    companyId: string;
+    userId: string;
+    parameters: { id: string; key: string; value: string }[];
+  }
+) {
+  const { inspectionDocumentId, companyId, userId, parameters } = args;
+  return withTransaction(db, async (trx) => {
+    // Locks the plan, so two saves of its parameters run one after the other
+    // and a publish cannot land between the status read and the writes.
+    const document = await trx
+      .selectFrom("inspectionDocument")
+      .select(["id", "status"])
+      .where("id", "=", inspectionDocumentId)
+      .where("companyId", "=", companyId)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!document) throw new Error("Inspection plan not found");
+    if (document.status !== "Draft") return null;
+
+    const ids = parameters.map((p) => p.id);
+    let deletion = trx
+      .deleteFrom("inspectionDocumentParameter")
+      .where("inspectionDocumentId", "=", inspectionDocumentId)
+      .where("companyId", "=", companyId);
+    if (ids.length > 0) deletion = deletion.where("id", "not in", ids);
+    await deletion.execute();
+
+    if (parameters.length > 0) {
+      const now = datetime.timestamp();
+      const written = await trx
+        .insertInto("inspectionDocumentParameter")
+        .values(
+          parameters.map((p, sortOrder) => ({
+            id: p.id,
+            inspectionDocumentId,
+            companyId,
+            key: p.key,
+            value: p.value,
+            sortOrder,
+            createdBy: userId
+          }))
+        )
+        .onConflict((oc) =>
+          oc
+            .columns(["id", "companyId"])
+            .doUpdateSet((eb) => ({
+              key: eb.ref("excluded.key"),
+              value: eb.ref("excluded.value"),
+              sortOrder: eb.ref("excluded.sortOrder"),
+              updatedBy: userId,
+              updatedAt: now
+            }))
+            .where(
+              "inspectionDocumentParameter.inspectionDocumentId",
+              "=",
+              inspectionDocumentId
+            )
+        )
+        .returning("id")
+        .execute();
+      if (written.length !== parameters.length) {
+        throw new Error("A parameter id belongs to another inspection plan");
+      }
+    }
+
+    return trx
+      .selectFrom("inspectionDocumentParameter")
+      .select(["id", "key", "value", "sortOrder"])
+      .where("inspectionDocumentId", "=", inspectionDocumentId)
+      .where("companyId", "=", companyId)
+      .orderBy("sortOrder")
+      .orderBy("id")
+      .execute();
+  });
+}
 
 export async function updateInspectionDocumentSampling(
   client: SupabaseClient<Database>,
@@ -4068,10 +4279,48 @@ export async function updateInspectionDocumentSampling(
       })
       .eq("id", inspectionDocumentId)
       .eq("companyId", companyId)
+      // Only a Draft version is editable: a locked one is not applied.
+      .eq("status", "Draft")
       .select("id")
   );
 }
 
+export async function saveInspectionDocumentAtomic(
+  client: SupabaseClient<Database>,
+  args: {
+    inspectionDocumentId: string;
+    companyId: string;
+    userId: string;
+    pdfUrl?: string | null;
+    pageCount?: number;
+    defaultPageWidth?: number;
+    defaultPageHeight?: number;
+    features: unknown;
+    balloons: unknown;
+  }
+) {
+  return (
+    client as unknown as {
+      rpc: (
+        fn: string,
+        args: Record<string, unknown>
+      ) => Promise<{
+        data: unknown;
+        error: unknown;
+      }>;
+    }
+  ).rpc("save_inspection_document_atomic", {
+    p_inspection_document_id: args.inspectionDocumentId,
+    p_company_id: args.companyId,
+    p_user_id: args.userId,
+    p_pdf_url: args.pdfUrl ?? null,
+    p_page_count: args.pageCount ?? null,
+    p_default_page_width: args.defaultPageWidth ?? null,
+    p_default_page_height: args.defaultPageHeight ?? null,
+    p_features: args.features,
+    p_balloons: args.balloons
+  });
+}
 type TrackedEntityRow = Database["public"]["Tables"]["trackedEntity"]["Row"];
 
 // -------------------------------------------------------------
@@ -4905,7 +5154,7 @@ export async function closeIssue(
   client: SupabaseClient<Database>,
   db: Kysely<KyselyDatabase>,
   args: { nonConformanceId: string; companyId: string; userId: string }
-): Promise<Result<{ id: string }>> {
+): Promise<Result<{ id: string; warning?: string }>> {
   const { nonConformanceId, companyId, userId } = args;
 
   // Preflight reads via Supabase (uses nested selects / RLS-aware service role)
@@ -5086,31 +5335,163 @@ export async function closeIssue(
 
   // Non-tracked origin: an inspection-rejected Inventory lot was already written
   // off at reject (so Use As Is / Rework restores value); a MES/manual non-tracked
-  // scrap must be written off now. Detected via the NCR's inspection link (only
-  // the reject route creates one).
+  // scrap must be written off now. Detected via the NCR's inspection link.
+  const linkedLots = await readLinkedLotStates(
+    db,
+    companyId,
+    nonConformanceId
+  ).catch((error) => {
+    logger.error("closeIssue: failed to read the linked lots", {
+      companyId,
+      nonConformanceId,
+      error
+    });
+    return null;
+  });
+  if (linkedLots === null) {
+    return errResult("Failed to load the disposition origin");
+  }
+  const partialLot = linkedLots.find(
+    (row) => row.sourceDocument === "Receipt" && row.status === "Partial"
+  );
+  if (partialLot && linkedLots.length > 1) {
+    return errResult(
+      "A Partial inspection lot must be the only lot on its NCR. Remove the other lots from this NCR, then close it."
+    );
+  }
+  if (partialLot && !plan.some((row) => row.itemId === partialLot.itemId)) {
+    const partialItem = await db
+      .selectFrom("item")
+      .select("itemTrackingType")
+      .where("id", "=", partialLot.itemId)
+      .where("companyId", "=", companyId)
+      .executeTakeFirst()
+      .catch((error) => {
+        logger.error("closeIssue: failed to read the lot's item", {
+          companyId,
+          nonConformanceId,
+          error
+        });
+        return null;
+      });
+    if (partialItem === null) {
+      return errResult("Failed to load the disposition origin");
+    }
+    if (partialItem?.itemTrackingType === "Inventory") {
+      return errResult(
+        "Add a disposition for the rejected part of the lot, then close this NCR."
+      );
+    }
+  }
+
   const linklessRows = plan.filter((r) => r.links.length === 0);
   const inventoryItemIds = new Set<string>();
   let inspectionOriginated = false;
+  // A Partial receipt lot's rejected remainder is still on hand, held at the
+  // lot's storage unit until this NCR closes: Scrap writes it off from there,
+  // Use As Is / Rework just release it. Other items post at the NCR's location.
+  let heldPartial: {
+    itemId: string;
+    locationId: string | null;
+    storageUnitId: string | null;
+    documentIds: string[];
+    remainder: number;
+    requested: number;
+  } | null = null;
+  let fromPartialReceiptLot = false;
+  const plannedLots = lotStateKey(linkedLots);
+  let writtenOffLotIds: string[] | null = null;
+  let writtenOffKey = "";
+  let writtenOffAtReject: {
+    itemId: string;
+    locationId: string | null;
+    storageUnitId: string | null;
+    projectId: string | null;
+    quantity: number;
+  }[] = [];
+  let restoreCappedAtWriteOff = false;
   if (linklessRows.length > 0) {
     const linklessItemIds = [...new Set(linklessRows.map((r) => r.itemId))];
-    const [trackingRes, inspectionRes] = await Promise.all([
-      client
-        .from("item")
-        .select("id, itemTrackingType")
-        .in("id", linklessItemIds)
-        .eq("companyId", companyId),
-      client
-        .from("nonConformanceInspection")
-        .select("id")
-        .eq("nonConformanceId", nonConformanceId)
-        .eq("companyId", companyId)
-        .limit(1)
-    ]);
+    const trackingRes = await client
+      .from("item")
+      .select("id, itemTrackingType")
+      .in("id", linklessItemIds)
+      .eq("companyId", companyId);
+    if (trackingRes.error) {
+      return errResult("Failed to load the disposition origin");
+    }
     for (const it of trackingRes.data ?? []) {
       if (it.itemTrackingType === "Inventory") inventoryItemIds.add(it.id);
     }
-    inspectionOriginated = (inspectionRes.data?.length ?? 0) > 0;
+    const linkedLot = partialLot ?? null;
+    fromPartialReceiptLot = !!linkedLot;
+    if (linkedLot) {
+      const receiptLine = await inspectionReceiptLine(
+        db,
+        companyId,
+        linkedLot.inspectionId
+      );
+      const storageUnitId =
+        linkedLot.storageUnitId ?? receiptLine.storageUnitId;
+      const lotLocationId =
+        receiptLine.locationId ??
+        receiptLine.unitLocationId ??
+        (storageUnitId
+          ? await engine.storageUnitLocationId(db, companyId, storageUnitId)
+          : null);
+      const remainder = round(
+        Math.max(
+          Number(linkedLot.lotSize ?? 0) -
+            Number(linkedLot.acceptedQuantity ?? 0),
+          0
+        )
+      );
+      heldPartial = {
+        itemId: linkedLot.itemId,
+        locationId: lotLocationId,
+        storageUnitId,
+        documentIds: [linkedLot.inspectionId, linkedLot.sourceDocumentId ?? ""],
+        remainder,
+        requested: 0
+      };
+    }
+    inspectionOriginated = linkedLots.length > 0 && !fromPartialReceiptLot;
+    if (inspectionOriginated) {
+      restoreCappedAtWriteOff = linkedLots.every(
+        (row) => row.sourceDocument === "Receipt"
+      );
+      writtenOffLotIds = linkedLots.map((row) => row.inspectionId);
+      writtenOffAtReject = await readRejectWriteOffs(
+        db,
+        companyId,
+        writtenOffLotIds
+      );
+      writtenOffKey = readKey(writtenOffAtReject);
+    }
   }
+
+  const linkedEntityIds = [
+    ...new Set(
+      plan.flatMap((row) => row.links.map((link) => link.trackedEntityId))
+    )
+  ];
+  const entityStock = await readTrackedEntityBins(
+    db,
+    companyId,
+    linkedEntityIds
+  );
+  const entityBinsKey = trackedEntityBinsKey(entityStock);
+  const hasNoStockLeft = (trackedEntityId: string) =>
+    entityStock.stocked.has(trackedEntityId) &&
+    !entityStock.bins.has(trackedEntityId);
+  const drawable = new Map(
+    [...entityStock.bins].map(([id, list]) => [
+      id,
+      list.map((bin) => ({ ...bin }))
+    ])
+  );
+  const writtenOffShort = new Set<string>();
+  const keptWithoutStock = new Set<string>();
 
   // Build the inventory value movements: tracked Scrap/Return → one −qty per
   // linked entity; non-tracked Inventory → −qty write-off (MES/manual scrap) or
@@ -5119,7 +5500,9 @@ export async function closeIssue(
   const movements: {
     itemId: string;
     locationId: string | null;
+    storageUnitId?: string | null;
     trackedEntityId: string | null;
+    projectId?: string | null;
     quantity: number;
     comment: string;
   }[] = [];
@@ -5144,13 +5527,33 @@ export async function closeIssue(
           ) {
             continue;
           }
-          movements.push({
-            itemId: row.itemId,
-            locationId,
-            trackedEntityId: link.trackedEntityId,
-            quantity: -link.quantity,
-            comment: `NC ${readableNc} ${suffix}`
-          });
+          if (!entityStock.stocked.has(link.trackedEntityId)) {
+            movements.push({
+              itemId: row.itemId,
+              locationId,
+              storageUnitId: null,
+              trackedEntityId: link.trackedEntityId,
+              quantity: -link.quantity,
+              comment: `NC ${readableNc} ${suffix}`
+            });
+            continue;
+          }
+          let left = round(link.quantity);
+          for (const bin of drawable.get(link.trackedEntityId) ?? []) {
+            if (left <= EPSILON) break;
+            const take = round(Math.min(left, bin.quantity));
+            bin.quantity = round(bin.quantity - take);
+            left = round(left - take);
+            movements.push({
+              itemId: row.itemId,
+              locationId: bin.locationId ?? locationId,
+              storageUnitId: bin.storageUnitId,
+              trackedEntityId: link.trackedEntityId,
+              quantity: -take,
+              comment: `NC ${readableNc} ${suffix}`
+            });
+          }
+          if (left > EPSILON) writtenOffShort.add(link.trackedEntityId);
         }
       }
       continue;
@@ -5167,9 +5570,15 @@ export async function closeIssue(
         }
       }
       if (writeOff <= EPSILON) continue;
+      const held = heldPartial?.itemId === row.itemId ? heldPartial : null;
+      if (held) {
+        held.requested = round(held.requested + writeOff);
+        continue;
+      }
       movements.push({
         itemId: row.itemId,
         locationId,
+        storageUnitId: null,
         trackedEntityId: null,
         quantity: -writeOff,
         comment: `NC ${readableNc} scrap`
@@ -5177,50 +5586,49 @@ export async function closeIssue(
       continue;
     }
     if (isKeep && inspectionOriginated) {
-      movements.push({
-        itemId: row.itemId,
-        locationId,
-        trackedEntityId: null,
-        quantity: row.quantity,
-        comment: `NC ${readableNc} ${
-          row.disposition === "Rework" ? "rework" : "use as is"
-        } — restore on-hand`
-      });
-    }
-  }
-
-  // Post the inventory value movements (itemLedger + cost relief + GL) through
-  // the operation BEFORE flipping statuses / closing. Idempotent per NCR, so
-  // a retry after a later failure is safe; a posting failure aborts the close.
-  if (movements.length > 0) {
-    const post = await invokePosting(
-      { db, companyId, userId },
-      "post-nonconformance",
-      {
-        documentType: "Non-Conformance",
-        documentId: nonConformanceId,
-        description: `NC ${readableNc} disposition`,
-        movements
-      },
-      postNonconformance
-    );
-    if (post.error) {
-      return errResult(
-        post.error.message || "Failed to post disposition to the ledger"
-      );
+      const comment = `NC ${readableNc} ${
+        row.disposition === "Rework" ? "rework" : "use as is"
+      } — restore on-hand`;
+      let remaining = round(row.quantity);
+      for (const source of writtenOffAtReject) {
+        if (remaining <= EPSILON) break;
+        if (source.itemId !== row.itemId || source.quantity <= EPSILON) {
+          continue;
+        }
+        const take = round(Math.min(remaining, source.quantity));
+        source.quantity = round(source.quantity - take);
+        remaining = round(remaining - take);
+        movements.push({
+          itemId: row.itemId,
+          locationId: source.locationId ?? locationId,
+          storageUnitId: source.storageUnitId,
+          trackedEntityId: null,
+          projectId: source.projectId,
+          quantity: take,
+          comment
+        });
+      }
+      if (remaining > EPSILON && !restoreCappedAtWriteOff) {
+        movements.push({
+          itemId: row.itemId,
+          locationId,
+          trackedEntityId: null,
+          quantity: remaining,
+          comment
+        });
+      }
     }
   }
 
   try {
+    let warning: string | undefined;
     const result = await db.transaction().execute(async (trx) => {
-      const issue = await trx
-        .selectFrom("nonConformance")
-        .select(["id", "status"])
-        .where("id", "=", nonConformanceId)
-        .where("companyId", "=", companyId)
-        .executeTakeFirst();
-      if (!issue) throw new Error("Issue not found");
-      if (issue.status === "Closed") return { id: issue.id };
+      const { status } = await lockIssueDispositions(trx, {
+        nonConformanceId,
+        companyId
+      });
+      if (status === "Closed")
+        return { id: nonConformanceId, closedNow: false };
 
       const nowIso = datetime.timestamp();
       const today = nowIso.slice(0, 10);
@@ -5323,8 +5731,57 @@ export async function closeIssue(
         links: linksByItem.get(row.id) ?? []
       }));
 
+      const plannedRows = new Map(plan.map((row) => [row.id, row]));
+      if (freshPlan.length !== plan.length) {
+        throw new Error("Disposition changed while closing; please retry.");
+      }
+      const linkKey = (links: DispositionLink[]) =>
+        links
+          .map((l) => `${l.trackedEntityId}:${round(l.quantity)}`)
+          .sort()
+          .join(",");
+      const lots = await readLinkedLotStates(trx, companyId, nonConformanceId, {
+        lock: true
+      });
+      if (lotStateKey(lots) !== plannedLots) {
+        throw new Error("Disposition changed while closing; please retry.");
+      }
+      if (
+        writtenOffLotIds &&
+        readKey(await readRejectWriteOffs(trx, companyId, writtenOffLotIds)) !==
+          writtenOffKey
+      ) {
+        throw new Error("Disposition changed while closing; please retry.");
+      }
+      if (linkedEntityIds.length > 0) {
+        await trx
+          .selectFrom("trackedEntity")
+          .select("id")
+          .where("id", "in", linkedEntityIds)
+          .where("companyId", "=", companyId)
+          .orderBy("id")
+          .forUpdate()
+          .execute();
+        const fresh = await readTrackedEntityBins(
+          trx,
+          companyId,
+          linkedEntityIds
+        );
+        if (trackedEntityBinsKey(fresh) !== entityBinsKey) {
+          throw new Error("Disposition changed while closing; please retry.");
+        }
+      }
       for (const row of freshPlan) {
         if (!row.disposition || row.disposition === "Pending") {
+          throw new Error("Disposition changed while closing; please retry.");
+        }
+        const planned = plannedRows.get(row.id);
+        if (
+          !planned ||
+          planned.disposition !== row.disposition ||
+          Math.abs(planned.quantity - row.quantity) > EPSILON ||
+          linkKey(planned.links) !== linkKey(row.links)
+        ) {
           throw new Error("Disposition changed while closing; please retry.");
         }
         if (row.links.length === 0) continue;
@@ -5345,10 +5802,135 @@ export async function closeIssue(
         }
       }
 
-      // Inventory value movements (write-offs / restores) were already posted by
-      // post-nonconformance above. Here we only write disposition genealogy and
-      // flip tracked-entity statuses; non-tracked rows have no entities, so they
-      // need nothing further.
+      const updated = await withInspectionRelease(trx, () =>
+        trx
+          .updateTable("nonConformance")
+          .set({
+            status: "Closed",
+            closeDate: today,
+            updatedBy: userId,
+            updatedAt: nowIso
+          })
+          .where("id", "=", nonConformanceId)
+          .where("companyId", "=", companyId)
+          .returning(["id"])
+          .executeTakeFirstOrThrow()
+      );
+
+      if (heldPartial && heldPartial.requested > EPSILON) {
+        const remainderLocationId =
+          heldPartial.locationId ??
+          (heldPartial.storageUnitId ? null : locationId);
+        if (!remainderLocationId) {
+          throw new Error(
+            "Where the rejected part of the lot is cannot be found. Set the issue's location, then close it again."
+          );
+        }
+        const pairs = new Map<string, { itemId: string; locationId: string }>();
+        for (const m of movements) {
+          if (m.locationId) {
+            pairs.set(`${m.itemId}\u0000${m.locationId}`, {
+              itemId: m.itemId,
+              locationId: m.locationId
+            });
+          }
+        }
+        pairs.set(`${heldPartial.itemId}\u0000${remainderLocationId}`, {
+          itemId: heldPartial.itemId,
+          locationId: remainderLocationId
+        });
+        await engine.lockItemStockRows(trx, companyId, [...pairs.values()]);
+        const unit = {
+          companyId,
+          itemId: heldPartial.itemId,
+          storageUnitId: heldPartial.storageUnitId
+        };
+        const claimable = unit.storageUnitId
+          ? await engine.lotClaimableAtUnit(trx, {
+              ...unit,
+              storageUnitId: unit.storageUnitId,
+              ownHeld: 0,
+              locationId: remainderLocationId,
+              stockRowsLocked: true
+            })
+          : Number.POSITIVE_INFINITY;
+        const stripes = await engine.heldStockStripes(trx, {
+          ...unit,
+          locationId: remainderLocationId,
+          documentIds: heldPartial.documentIds
+        });
+        const scrap = round(
+          Math.min(heldPartial.requested, heldPartial.remainder)
+        );
+        const draws = engine.drawHeldStripes(
+          Math.min(scrap, claimable),
+          stripes,
+          { overflow: false }
+        );
+        const writtenOff = round(
+          draws.reduce((sum, draw) => sum + draw.quantity, 0)
+        );
+        const missing = round(scrap - writtenOff);
+        const overRemainder = round(heldPartial.requested - scrap);
+        if (missing > EPSILON || overRemainder > EPSILON) {
+          const unitName = heldPartial.storageUnitId
+            ? (
+                await trx
+                  .selectFrom("storageUnit")
+                  .select("name")
+                  .where("id", "=", heldPartial.storageUnitId)
+                  .where("companyId", "=", companyId)
+                  .executeTakeFirst()
+              )?.name
+            : undefined;
+          const why = [
+            overRemainder > EPSILON
+              ? `the lot holds only ${scrap} rejected`
+              : null,
+            missing > EPSILON
+              ? `${missing} ${missing === 1 ? "is" : "are"} not in ${
+                  unitName ?? "the location's stock"
+                }, or another lot holds ${missing === 1 ? "it" : "them"}`
+              : null
+          ].filter(Boolean);
+          warning = `${writtenOff} of ${heldPartial.requested} set to Scrap written off: ${why.join("; ")}.`;
+        }
+        for (const draw of draws) {
+          movements.push({
+            itemId: heldPartial.itemId,
+            locationId: remainderLocationId,
+            storageUnitId: heldPartial.storageUnitId,
+            trackedEntityId: null,
+            projectId: draw.projectId,
+            quantity: -draw.quantity,
+            comment: `NC ${readableNc} scrap`
+          });
+        }
+      }
+
+      if (movements.length > 0) {
+        const post = await invokePosting(
+          { db: trx, companyId, userId },
+          "post-nonconformance",
+          {
+            documentType: "Non-Conformance",
+            documentId: nonConformanceId,
+            description: `NC ${readableNc} disposition`,
+            movements
+          },
+          postNonconformance
+        );
+        if (post.error) {
+          const cause = (post.error as { cause?: unknown }).cause;
+          if (post.error.status >= 500 && engine.isDatabaseError(cause)) {
+            throw cause;
+          }
+          throw new Error(
+            post.error.message || "Failed to post disposition to the ledger"
+          );
+        }
+      }
+
       for (const row of freshPlan) {
         if (row.links.length === 0) continue;
 
@@ -5385,7 +5967,14 @@ export async function closeIssue(
 
         if (row.disposition === "Use As Is" || row.disposition === "Rework") {
           const idsToFlip = row.links
-            .filter((l) => l.trackedEntityStatus !== "Available")
+            .filter((l) => {
+              if (l.trackedEntityStatus === "Available") return false;
+              if (hasNoStockLeft(l.trackedEntityId)) {
+                keptWithoutStock.add(l.trackedEntityId);
+                return false;
+              }
+              return true;
+            })
             .map((l) => l.trackedEntityId);
           if (idsToFlip.length > 0) {
             await trx
@@ -5425,27 +6014,32 @@ export async function closeIssue(
         }
       }
 
-      const updated = await trx
-        .updateTable("nonConformance")
-        .set({
-          status: "Closed",
-          closeDate: today,
-          updatedBy: userId,
-          updatedAt: nowIso
-        })
-        .where("id", "=", nonConformanceId)
-        .where("companyId", "=", companyId)
-        .returning(["id"])
-        .executeTakeFirstOrThrow();
-
-      return { id: updated.id };
+      return { id: updated.id, closedNow: true };
     });
 
-    return { data: result, error: null };
+    const { closedNow, ...closed } = result;
+    if (closedNow) {
+      const notes = [warning];
+      if (writtenOffShort.size > 0) {
+        const n = writtenOffShort.size;
+        notes.push(
+          `${n} tracked ${n === 1 ? "unit" : "units"} set to Scrap or Return had less stock than linked: only what was there was written off.`
+        );
+      }
+      if (keptWithoutStock.size > 0) {
+        const n = keptWithoutStock.size;
+        notes.push(
+          `${n} tracked ${n === 1 ? "unit was" : "units were"} left as ${n === 1 ? "it was" : "they were"}: no stock left (written off, shipped or consumed).`
+        );
+      }
+      warning = notes.filter(Boolean).join(" ") || undefined;
+    } else {
+      warning = undefined;
+    }
+    return { data: { ...closed, warning }, error: null };
   } catch (err) {
-    return errResult(
-      err instanceof Error ? err.message : "Failed to close NCR"
-    );
+    logger.error("closeIssue failed", { companyId, nonConformanceId, err });
+    return engine.engineErrResult(err, "Failed to close NCR");
   }
 }
 export type { Result } from "@carbon/database/quality";
@@ -5465,7 +6059,10 @@ export async function dispositionInspection(
   args: z.infer<typeof inspectionDispositionValidator> & {
     companyId: string;
     dispositionedBy: string;
-  } & Pick<engine.InspectionDispositionInput, "requireOpen" | "requireSource">
+  } & Pick<
+      engine.InspectionDispositionInput,
+      "requireOpen" | "requireSource" | "acceptedQuantity"
+    >
 ) {
   return engine.dispositionInspection(db, args);
 }
@@ -5517,7 +6114,7 @@ export async function getRecentInspectionGauges(
 // ─── Inspection plan save ────────────────────────────────────────────────────
 
 /** Maps persisted balloon ids to inspectionFeature ids for legacy save payloads. */
-async function mapPersistedBalloonRowsToFeatureIds(
+async function mapBalloonIdsToFeatureIdsForDocument(
   client: SupabaseClient<Database>,
   inspectionDocumentId: string,
   companyId: string,
@@ -5735,7 +6332,7 @@ export async function resolveInspectionFeaturePayloadIds(
     return features;
   }
 
-  const idMap = await mapPersistedBalloonRowsToFeatureIds(
+  const idMap = await mapBalloonIdsToFeatureIdsForDocument(
     client,
     inspectionDocumentId,
     companyId,
@@ -5855,6 +6452,121 @@ export function createIssueTasks(ctx: ServiceContext, issueId: string) {
     },
     { type: "nonConformanceTasks", id: issueId }
   );
+}
+
+export async function linkIssueTrackedEntities(
+  ctx: ServiceContext,
+  args: { nonConformanceId: string; trackedEntityIds: string[] }
+): Promise<void> {
+  const companyId = ctx.company.id;
+  const userId = ctx.auditUserId;
+  const { nonConformanceId, trackedEntityIds } = args;
+  if (trackedEntityIds.length === 0) return;
+  const nowIso = datetime.timestamp();
+  await withTransaction(ctx.asSystem.pg, async (trx) => {
+    await lockIssueDispositions(trx, { nonConformanceId, companyId });
+    await trx
+      .insertInto("nonConformanceTrackedEntity")
+      .values(
+        trackedEntityIds.map((trackedEntityId) => ({
+          nonConformanceId,
+          trackedEntityId,
+          companyId,
+          createdBy: userId
+        }))
+      )
+      .execute();
+
+    const units = await trx
+      .selectFrom("trackedEntity as te")
+      .innerJoin(
+        (eb) =>
+          eb
+            .selectFrom("itemLedger")
+            .select([
+              "trackedEntityId",
+              sql<number>`SUM("quantity")`.as("onHand")
+            ])
+            .where("trackedEntityId", "in", trackedEntityIds)
+            .where("companyId", "=", companyId)
+            .groupBy("trackedEntityId")
+            .as("b"),
+        (join) => join.onRef("b.trackedEntityId", "=", "te.id")
+      )
+      .select([
+        "te.id",
+        "te.itemId",
+        sql<number>`LEAST(b."onHand", te."quantity")`.as("quantity")
+      ])
+      .where("te.id", "in", trackedEntityIds)
+      .where("te.companyId", "=", companyId)
+      .where("te.itemId", "is not", null)
+      .where(sql<boolean>`LEAST(b."onHand", te."quantity") > 0`)
+      .orderBy("te.id")
+      .execute()
+      .then((rows) =>
+        rows.filter((row) => round(Number(row.quantity)) > EPSILON)
+      );
+    if (units.length === 0) return;
+
+    const itemIds = [...new Set(units.map((u) => u.itemId as string))];
+    const existing = await trx
+      .selectFrom("nonConformanceItem")
+      .select(["id", "itemId"])
+      .where("nonConformanceId", "=", nonConformanceId)
+      .where("companyId", "=", companyId)
+      .where("itemId", "in", itemIds)
+      .orderBy("createdAt")
+      .orderBy("id")
+      .execute();
+    const rowByItem = new Map<string, string>();
+    for (const row of existing) {
+      if (!rowByItem.has(row.itemId)) rowByItem.set(row.itemId, row.id);
+    }
+    const missing = itemIds.filter((itemId) => !rowByItem.has(itemId));
+    if (missing.length > 0) {
+      const inserted = await trx
+        .insertInto("nonConformanceItem")
+        .values(
+          missing.map((itemId) => ({
+            nonConformanceId,
+            itemId,
+            quantity: 0,
+            companyId,
+            createdBy: userId
+          }))
+        )
+        .returning(["id", "itemId"])
+        .execute();
+      for (const row of inserted) rowByItem.set(row.itemId, row.id);
+    }
+
+    await trx
+      .insertInto("nonConformanceItemTrackedEntity")
+      .values(
+        units.map((u) => ({
+          nonConformanceItemId: rowByItem.get(u.itemId as string) as string,
+          nonConformanceId,
+          trackedEntityId: u.id,
+          quantity: round(Number(u.quantity)),
+          companyId,
+          createdBy: userId
+        }))
+      )
+      .execute();
+    await sql`
+      UPDATE "nonConformanceItem" r
+      SET "quantity" = s.total, "updatedBy" = ${userId}, "updatedAt" = ${nowIso}
+      FROM (
+        SELECT "nonConformanceItemId" AS id, SUM("quantity") AS total
+        FROM "nonConformanceItemTrackedEntity"
+        WHERE "nonConformanceId" = ${nonConformanceId} AND "companyId" = ${companyId}
+        GROUP BY "nonConformanceItemId"
+      ) s
+      WHERE r."id" = s.id AND r."companyId" = ${companyId}
+        AND r."id" = ANY(${[...new Set(rowByItem.values())]}::text[])
+    `.execute(trx);
+  });
 }
 
 /**
@@ -6101,44 +6813,48 @@ export async function linkJobOperationContext(
     .select("id")
     .eq("attributes->>Job Make Method", jobMakeMethodId)
     .eq("companyId", ctx.company.id);
-  await linkMissingTrackedEntities(ctx, {
+  await linkMissingTrackedEntities(ctx.asSystem.pg, {
     nonConformanceId,
+    companyId: ctx.company.id,
+    userId: ctx.auditUserId,
     trackedEntityIds: (entities.data ?? []).map((e) => e.id)
+  }).catch((error) => {
+    logger.error("Failed to create association", { error });
   });
 }
 
 async function linkMissingTrackedEntities(
-  ctx: ServiceContext,
-  {
-    nonConformanceId,
-    trackedEntityIds
-  }: { nonConformanceId: string; trackedEntityIds: string[] }
-) {
-  if (trackedEntityIds.length === 0) return;
-  const client = ctx.asCaller.supabase;
-
-  const existing = await client
-    .from("nonConformanceTrackedEntity")
-    .select("trackedEntityId")
-    .eq("nonConformanceId", nonConformanceId)
-    .in("trackedEntityId", trackedEntityIds);
-  const already = new Set(
-    (existing.data ?? []).map((r) => r.trackedEntityId as string)
-  );
-  const rows = trackedEntityIds
-    .filter((id) => !already.has(id))
-    .map((trackedEntityId) => ({
-      nonConformanceId,
-      trackedEntityId,
-      createdBy: ctx.auditUserId,
-      companyId: ctx.company.id
-    }));
-  if (rows.length === 0) return;
-
-  const result = await client.from("nonConformanceTrackedEntity").insert(rows);
-  if (result.error) {
-    logger.error("Failed to create association", { error: result.error });
+  db: Kysely<KyselyDatabase>,
+  args: {
+    nonConformanceId: string;
+    companyId: string;
+    userId: string;
+    trackedEntityIds: string[];
   }
+) {
+  const { nonConformanceId, companyId, userId, trackedEntityIds } = args;
+  if (trackedEntityIds.length === 0) return;
+  const existing = await db
+    .selectFrom("nonConformanceTrackedEntity")
+    .select("trackedEntityId")
+    .where("nonConformanceId", "=", nonConformanceId)
+    .where("companyId", "=", companyId)
+    .where("trackedEntityId", "in", trackedEntityIds)
+    .execute();
+  const linked = new Set(existing.map((row) => row.trackedEntityId));
+  const missing = trackedEntityIds.filter((id) => !linked.has(id));
+  if (missing.length === 0) return;
+  await db
+    .insertInto("nonConformanceTrackedEntity")
+    .values(
+      missing.map((trackedEntityId) => ({
+        nonConformanceId,
+        trackedEntityId,
+        companyId,
+        createdBy: userId
+      }))
+    )
+    .execute();
 }
 
 /**
@@ -6146,7 +6862,7 @@ async function linkMissingTrackedEntities(
  * disposition row with it. The inspection link and the row writes share one
  * transaction under the issue lock, so a concurrent quantity edit either
  * lands before (and the row write overwrites it) or sees the inspection link
- * and is refused. False when any step failed.
+ * and is refused. `refusal` carries the words of a link the database refused.
  */
 export async function linkInspectionToIssue(
   ctx: ServiceContext,
@@ -6154,7 +6870,7 @@ export async function linkInspectionToIssue(
     nonConformanceId,
     inspectionId
   }: { nonConformanceId: string; inspectionId: string }
-): Promise<boolean> {
+): Promise<{ ok: true } | { ok: false; refusal?: string }> {
   const client = ctx.asCaller.supabase;
   const companyId = ctx.company.id;
   const userId = ctx.auditUserId;
@@ -6170,7 +6886,7 @@ export async function linkInspectionToIssue(
     .single();
   if (inspection.error) {
     logger.error("Failed to create association", { error: inspection.error });
-    return false;
+    return { ok: false };
   }
 
   const sampledIds = (
@@ -6197,7 +6913,7 @@ export async function linkInspectionToIssue(
       logger.error("Failed to create association", {
         error: receiptLineEntities.error
       });
-      return false;
+      return { ok: false };
     }
     lotEntityIds = [
       ...new Set([
@@ -6221,13 +6937,8 @@ export async function linkInspectionToIssue(
     logger.error("Failed to create association", {
       error: entityQuantities.error
     });
-    return false;
+    return { ok: false };
   }
-
-  await linkMissingTrackedEntities(ctx, {
-    nonConformanceId,
-    trackedEntityIds: lotEntityIds
-  });
 
   const quantityById = new Map(
     (entityQuantities.data ?? []).map((e) => [e.id, Number(e.quantity ?? 1)])
@@ -6252,6 +6963,13 @@ export async function linkInspectionToIssue(
         })
         .execute();
 
+      await linkMissingTrackedEntities(trx, {
+        nonConformanceId,
+        companyId,
+        userId,
+        trackedEntityIds: lotEntityIds
+      });
+
       if (itemId) {
         await linkEntitiesToIssueItemRow(trx, {
           nonConformanceId,
@@ -6266,11 +6984,13 @@ export async function linkInspectionToIssue(
         });
       }
     });
-    return true;
   } catch (err) {
+    const refusal = raisedMessage(err);
+    if (refusal) return { ok: false, refusal };
     logger.error("Failed to create association", { error: err });
-    return false;
+    return { ok: false };
   }
+  return { ok: true };
 }
 
 /** A document-driven lot's failed features, measured values against spec. */
@@ -6565,6 +7285,8 @@ export const postNonConformanceInput = z.object({
       z.object({
         itemId: z.string(),
         locationId: z.string().optional().nullable(),
+        storageUnitId: z.string().optional().nullable(),
+        projectId: z.string().optional().nullable(),
         trackedEntityId: z.string().optional().nullable(),
         // SIGNED: < 0 removes value (scrap/return), > 0 restores value (kept).
         quantity: z.number(),
@@ -6733,10 +7455,6 @@ export async function postNonconformance(
     }
   }
 
-  // Resolve the accounting period BEFORE opening the transaction —
-  // getCurrentAccountingPeriod uses the REST client and calling it
-  // mid-transaction parks the (size 1) pool in idle-in-transaction. A
-  // Provisional journal has no accounting period.
   const accountingPeriodId =
     postingStatus === "Posted"
       ? await getCurrentAccountingPeriod(companyId, db, postingDate)
@@ -6750,7 +7468,7 @@ export async function postNonconformance(
 
   let journalId: string | null = null;
 
-  await db.transaction().execute(async (trx) => {
+  await withTransaction(db, async (trx) => {
     // Idempotent per (documentType, documentId): a reject posts one write-off
     // per inspection, a disposition close posts once per NCR (reopen is blocked
     // after posting). A retry after a partial route failure — e.g. the caller's
@@ -6828,11 +7546,11 @@ export async function postNonconformance(
           itemId: movement.itemId,
           quantity: movement.quantity,
           locationId: movement.locationId ?? null,
-          storageUnitId: null,
+          storageUnitId: movement.storageUnitId ?? null,
           trackedEntityId: movement.trackedEntityId ?? null,
           projectId: movement.trackedEntityId
             ? (entityStripes.get(movement.trackedEntityId) ?? null)
-            : null,
+            : (movement.projectId ?? null),
           entryType:
             movement.quantity < 0 ? "Negative Adjmt." : "Positive Adjmt.",
           documentType,
@@ -6853,4 +7571,418 @@ export async function postNonconformance(
   });
 
   return { journalId: journalId as string | null };
+}
+
+export async function inspectionReceiptLine(
+  db: Kysely<KyselyDatabase>,
+  companyId: string,
+  inspectionId: string
+): Promise<{
+  locationId: string | null;
+  storageUnitId: string | null;
+  unitLocationId: string | null;
+}> {
+  const row = await db
+    .selectFrom("inspection as i")
+    .innerJoin("receiptLine as rl", (join) =>
+      join
+        .onRef("rl.id", "=", "i.sourceDocumentLineId")
+        .onRef("rl.companyId", "=", "i.companyId")
+    )
+    .leftJoin("storageUnit as su", (join) =>
+      join
+        .on(
+          sql`su."id"`,
+          "=",
+          sql`COALESCE(i."storageUnitId", rl."storageUnitId")`
+        )
+        .onRef("su.companyId", "=", "i.companyId")
+    )
+    .select([
+      "rl.locationId",
+      "rl.storageUnitId",
+      "su.locationId as unitLocationId"
+    ])
+    .where("i.id", "=", inspectionId)
+    .where("i.companyId", "=", companyId)
+    .where("i.sourceDocument", "=", "Receipt")
+    .executeTakeFirst();
+  return {
+    locationId: row?.locationId ?? null,
+    storageUnitId: row?.storageUnitId ?? null,
+    unitLocationId: row?.unitLocationId ?? null
+  };
+}
+
+/**
+ * Why an inspection lot's NCR cannot open now (no issue type or no location),
+ * or null. Mirrors `openInspectionNcr`'s refusals, to check before a lot closes.
+ */
+export async function inspectionNcrPrerequisite(
+  ctx: ServiceContext,
+  args: { id: string; nonConformanceTypeId: string | null | undefined }
+): Promise<string | null> {
+  const client = ctx.asCaller.supabase;
+  const [lotLocationId, userDefaults, issueTypes] = await Promise.all([
+    inspectionReceiptLine(ctx.asSystem.pg, ctx.company.id, args.id).then(
+      (line) => line.locationId
+    ),
+    getUserDefaults(client, ctx.auditUserId, ctx.company.id),
+    getIssueTypesList(client, ctx.company.id)
+  ]);
+  // The same choice openInspectionNcr makes.
+  const issueType =
+    issueTypes.data?.find((type) => type.id === args.nonConformanceTypeId) ??
+    receiptLotIssueType(issueTypes.data);
+  if (!issueType) {
+    return "Configure an issue type first. The rejected part of the lot needs an NCR.";
+  }
+  if (!lotLocationId && !userDefaults.data?.locationId) {
+    return "Set your default location. The rejected part of the lot needs an NCR.";
+  }
+  return null;
+}
+
+class LotHasNcrError extends Error {
+  constructor() {
+    super("This lot already has its NCR.");
+  }
+}
+
+export async function getInspectionNcrLink(
+  db: Kysely<KyselyDatabase>,
+  companyId: string,
+  inspectionId: string
+) {
+  return db
+    .selectFrom("nonConformanceInspection")
+    .select("nonConformanceId")
+    .where("inspectionId", "=", inspectionId)
+    .where("companyId", "=", companyId)
+    .orderBy("createdAt")
+    .orderBy("id")
+    .executeTakeFirst();
+}
+/**
+ * Opens the NCR of a rejected or partly rejected receipt inspection lot, with a
+ * Scrap row for `quantity` and `trackedEntityIds` (null: the whole lot). A
+ * failure after the issue was inserted deletes it again.
+ */
+export async function openInspectionNcr(
+  ctx: ServiceContext,
+  args: {
+    id: string;
+    nonConformanceTypeId?: string | null;
+    reason?: string | null;
+    /** The issue title's first words, e.g. "Rejected lot". */
+    title: string;
+    /** What happened to the lot, for error messages, e.g. "Lot rejected". */
+    outcome: string;
+    quantity: number | null;
+    trackedEntityIds: string[] | null;
+  }
+): Promise<{ issueId: string } | CarbonError> {
+  const { id, nonConformanceTypeId, reason } = args;
+  const client = ctx.asCaller.supabase;
+  const serviceRole = ctx.asSystem.supabase;
+  const companyId = ctx.company.id;
+  const userId = ctx.auditUserId;
+
+  const [inspection, lotLocationId, userDefaults, issueTypes] =
+    await Promise.all([
+      getInspection(client, id),
+      inspectionReceiptLine(ctx.asSystem.pg, companyId, id).then(
+        (line) => line.locationId
+      ),
+      getUserDefaults(client, userId, companyId),
+      getIssueTypesList(client, companyId)
+    ]);
+  if (inspection.error || !inspection.data) {
+    return ctx.error(
+      "internal",
+      `${args.outcome}, but failed to load it for NCR`,
+      inspection.error
+    );
+  }
+  // The inspection view embeds joins its generated type does not carry.
+  const insp = inspection.data as any;
+  const quantity = args.quantity ?? Number(insp.lotSize ?? 0);
+
+  const issueType =
+    issueTypes.data?.find((t) => t.id === nonConformanceTypeId) ??
+    receiptLotIssueType(issueTypes.data);
+  const locationId = lotLocationId ?? userDefaults.data?.locationId ?? null;
+  if (!issueType || !locationId) {
+    return ctx.error(
+      "rule",
+      `${args.outcome}. Configure at least one Issue Type and a default user location to auto-create an NCR.`
+    );
+  }
+
+  // A manual lot has no supplier or receipt line: it inspects stock on hand.
+  const isManual = insp.sourceDocument === "Manual";
+  const supplierName = insp.supplier?.name ?? "supplier";
+  const sourceReadableId = insp.sourceDocumentReadableId ?? "";
+  const itemReadableId =
+    insp.item?.readableId ?? insp.itemReadableId ?? insp.itemId;
+  const inspectionReadableId = insp.inspectionId ?? "";
+  const issueTitle = [
+    args.title,
+    inspectionReadableId,
+    itemReadableId && `— ${itemReadableId}`,
+    sourceReadableId && `on ${sourceReadableId}`
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const [failedFeatures, timeZone] = await Promise.all([
+    failedFeatureLines(ctx, id),
+    getLocationTimeZone(client, locationId, companyId)
+  ]);
+  const failedFeaturesBlock =
+    failedFeatures.length > 0
+      ? `\n\nFailed features:\n${failedFeatures.join("\n")}`
+      : "";
+
+  const created = await insertIssue(serviceRole, {
+    name: issueTitle,
+    description: `Auto-created from ${isManual ? "inspection" : "inbound inspection"} ${inspectionReadableId}. Lot size ${insp.lotSize}, sample ${insp.sampleSize}, Ac ${insp.acceptanceNumber} / Re ${insp.rejectionNumber}.${isManual ? "" : ` Supplier: ${supplierName}.`}${reason ? `\n\nReason: ${reason}` : ""}${failedFeaturesBlock}`,
+    priority: "Medium",
+    source: "Internal",
+    locationId,
+    nonConformanceTypeId: issueType.id,
+    openDate: datetime.today(timeZone).toString(),
+    quantity,
+    items: insp.itemId ? [insp.itemId] : [],
+    // The lot's supplier, stamped from the PO at receipt: it drives the
+    // SCAR report, the action-task supplier picker and the explorer.
+    supplierId: insp.supplierId ?? undefined,
+    companyId,
+    createdBy: userId
+  });
+  if (created.error || !created.data) {
+    return ctx.error(
+      "internal",
+      `${args.outcome}, but failed to create NCR`,
+      created.error
+    );
+  }
+  const { id: issueId, nonConformanceId } = created.data;
+  const removeOpenedIssue = async () => {
+    try {
+      await ctx.asSystem.pg.transaction().execute(async (trx) => {
+        await setInspectionRelease(trx);
+        await trx
+          .deleteFrom("nonConformance")
+          .where("id", "=", issueId)
+          .where("companyId", "=", companyId)
+          .execute();
+      });
+    } catch (error) {
+      logger.error("Failed to delete an inspection NCR that did not open", {
+        companyId,
+        issueId,
+        error
+      });
+    }
+  };
+  const abandon = async (message: string, cause: unknown) => {
+    await removeOpenedIssue();
+    return ctx.error("internal", message, cause);
+  };
+
+  // Every tracked entity in the lot: the sampled ones plus the un-sampled
+  // ones, which the cascade also Rejected. A failed read would link only
+  // part of the lot, so the issue is rolled back and the reject can retry.
+  const sampledIds = (
+    (insp.inspectionSample ?? []) as {
+      trackedEntityId: string | null;
+    }[]
+  )
+    .map((s) => s.trackedEntityId)
+    .filter((id): id is string => Boolean(id));
+  let lotEntityIds = args.trackedEntityIds;
+  if (!lotEntityIds) {
+    // A receipt lot's entities hang off its receipt line; a manual lot lists
+    // its own.
+    const receiptLineEntities = isManual
+      ? await serviceRole
+          .from("inspectionTrackedEntity")
+          .select("id:trackedEntityId")
+          .eq("inspectionId", id)
+          .eq("companyId", companyId)
+      : await serviceRole
+          .from("trackedEntity")
+          .select("id")
+          .eq("attributes ->> Receipt Line", insp.sourceDocumentLineId ?? "")
+          .eq("companyId", companyId);
+    if (receiptLineEntities.error) {
+      return abandon(
+        `${args.outcome}, but failed to read the lot for the NCR`,
+        receiptLineEntities.error
+      );
+    }
+    lotEntityIds = [
+      ...new Set([
+        ...sampledIds,
+        ...(receiptLineEntities.data ?? []).map((r) => r.id)
+      ])
+    ];
+  }
+  const entityQuantities =
+    lotEntityIds.length > 0
+      ? await serviceRole
+          .from("trackedEntity")
+          .select("id, quantity")
+          .in("id", lotEntityIds)
+          .eq("companyId", companyId)
+      : { data: [], error: null };
+  if (entityQuantities.error) {
+    return abandon(
+      `${args.outcome}, but failed to read the lot for the NCR`,
+      entityQuantities.error
+    );
+  }
+
+  // insertIssue inserted the item's disposition row at quantity 0 and
+  // Pending. Now it takes the lot quantity and Scrap (the most conservative
+  // start; the MRB can downgrade or split later), the inspection link, and
+  // a link per entity — under the issue lock every disposition writer
+  // shares, so a quantity edit cannot land between them.
+  try {
+    await ctx.asSystem.pg.transaction().execute(async (trx) => {
+      await trx
+        .selectFrom("inspection")
+        .select("id")
+        .where("id", "=", id)
+        .where("companyId", "=", companyId)
+        .forUpdate()
+        .executeTakeFirst();
+      const existing = await getInspectionNcrLink(trx, companyId, id);
+      if (existing) throw new LotHasNcrError();
+      await lockIssueDispositions(trx, {
+        nonConformanceId: issueId,
+        companyId
+      });
+
+      let scrapRowId: string | null = null;
+      if (insp.itemId) {
+        const scrapRow = await trx
+          .updateTable("nonConformanceItem")
+          .set({
+            quantity,
+            disposition: "Scrap",
+            updatedBy: userId,
+            updatedAt: datetime.timestamp()
+          })
+          .where("nonConformanceId", "=", issueId)
+          .where("itemId", "=", insp.itemId)
+          .where("companyId", "=", companyId)
+          .returning(["id"])
+          .executeTakeFirst();
+        // insertIssue only logs a failed item insert. With no row the NCR
+        // would have no disposition to decide and close with nothing to post.
+        if (!scrapRow) {
+          throw new Error("The NCR's item row was not created");
+        }
+        scrapRowId = scrapRow.id;
+      }
+
+      await trx
+        .insertInto("nonConformanceInspection")
+        .values({
+          nonConformanceId: issueId,
+          inspectionId: insp.id,
+          companyId,
+          createdBy: userId
+        })
+        .execute();
+
+      const entityRows = entityQuantities.data ?? [];
+      if (scrapRowId && entityRows.length > 0) {
+        await trx
+          .insertInto("nonConformanceItemTrackedEntity")
+          .values(
+            entityRows.map((e) => ({
+              nonConformanceItemId: scrapRowId!,
+              nonConformanceId: issueId,
+              trackedEntityId: e.id,
+              quantity: Number(e.quantity ?? 1),
+              companyId,
+              createdBy: userId
+            }))
+          )
+          .execute();
+      }
+
+      // In the NCR's transaction, so a failed link deletes it and a retry opens it whole.
+      if (
+        insp.sourceDocument === "Receipt" &&
+        insp.sourceDocumentLineId &&
+        insp.sourceDocumentId
+      ) {
+        await trx
+          .insertInto("nonConformanceReceiptLine")
+          .values({
+            nonConformanceId: issueId,
+            receiptLineId: insp.sourceDocumentLineId,
+            receiptId: insp.sourceDocumentId,
+            receiptReadableId: insp.sourceDocumentReadableId ?? null,
+            companyId,
+            createdBy: userId
+          })
+          .execute();
+      }
+      if (lotEntityIds && lotEntityIds.length > 0) {
+        await trx
+          .insertInto("nonConformanceTrackedEntity")
+          .values(
+            lotEntityIds.map((trackedEntityId) => ({
+              nonConformanceId: issueId,
+              trackedEntityId,
+              companyId,
+              createdBy: userId
+            }))
+          )
+          .execute();
+      }
+    });
+  } catch (err) {
+    if (err instanceof LotHasNcrError) {
+      await removeOpenedIssue();
+      return ctx.error("conflict", err.message);
+    }
+    return abandon(
+      `${args.outcome}, but failed to link the NCR to the lot`,
+      err
+    );
+  }
+
+  const tasks = await createIssueTasks(ctx, issueId);
+  if (tasks.error) {
+    return abandon(
+      `${args.outcome}, but failed to create NCR tasks`,
+      tasks.error
+    );
+  }
+
+  await notifyIssue(
+    ctx,
+    (integrations) =>
+      notifyIssueCreated({ client, serviceRole }, integrations, {
+        companyId,
+        userId,
+        carbonUrl: `${ERP_URL}${path.to.issue(issueId)}`,
+        issue: {
+          id: issueId,
+          nonConformanceId,
+          title: issueTitle,
+          description: `Auto-created from ${isManual ? "inspection" : "inbound inspection"} ${inspectionReadableId || id}`,
+          severity: "Medium"
+        }
+      }),
+    "Failed to send NCR notifications"
+  );
+
+  return { issueId };
 }

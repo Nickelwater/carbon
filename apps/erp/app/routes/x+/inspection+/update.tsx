@@ -6,7 +6,7 @@ import { NotificationEvent } from "@carbon/notifications";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ActionFunctionArgs } from "react-router";
 import { inspectionDocumentStatus } from "~/modules/production/production.models";
-import { rewireSamplingPlansToActiveInspectionDocument } from "~/modules/quality/quality.service";
+import { rewireSamplingPlansToActiveInspectionDocument } from "~/modules/quality/inspectionDocumentVersioning";
 import {
   canApproveRequest,
   createApprovalRequest,

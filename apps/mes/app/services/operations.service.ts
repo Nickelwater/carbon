@@ -970,6 +970,7 @@ export type BatchMaterialTotal = {
   itemType: string | null;
   // Where the members' rows say to pick it from (the first one set).
   storageUnitName: string | null;
+  storageUnitEffectiveNettable: boolean | null;
   unitOfMeasureCode: string | null;
   requiresBatchTracking: boolean;
   requiresSerialTracking: boolean;
@@ -1002,7 +1003,7 @@ export async function getBatchMaterialTotals(
   const rows = await client
     .from("jobMaterial")
     .select(
-      "itemId, jobOperationId, jobMakeMethodId, estimatedQuantity, quantityIssued, description, unitOfMeasureCode, requiresBatchTracking, requiresSerialTracking, item(readableIdWithRevision, thumbnailPath, type), storageUnit(name)"
+      "itemId, jobOperationId, jobMakeMethodId, estimatedQuantity, quantityIssued, description, unitOfMeasureCode, requiresBatchTracking, requiresSerialTracking, item(readableIdWithRevision, thumbnailPath, type), storageUnit(name, effectiveNettable)"
     )
     .or(
       [
@@ -1029,13 +1030,17 @@ export async function getBatchMaterialTotals(
       thumbnailPath: r.item?.thumbnailPath ?? null,
       itemType: r.item?.type ?? null,
       storageUnitName: null,
+      storageUnitEffectiveNettable: null,
       name: r.description ?? null,
       unitOfMeasureCode: r.unitOfMeasureCode ?? null,
       requiresBatchTracking: Boolean(r.requiresBatchTracking),
       requiresSerialTracking: Boolean(r.requiresSerialTracking),
       perMember: []
     });
-    t.storageUnitName ??= r.storageUnit?.name ?? null;
+    if (!t.storageUnitName && r.storageUnit?.name) {
+      t.storageUnitName = r.storageUnit.name;
+      t.storageUnitEffectiveNettable = r.storageUnit.effectiveNettable;
+    }
     const required = Number(r.estimatedQuantity ?? 0);
     t.required += required;
     t.issued += Number(r.quantityIssued ?? 0);
@@ -1300,7 +1305,7 @@ export async function getJobMaterialsByOperationId(
   const [materials, trackedInputs] = await Promise.all([
     client
       .from("jobMaterialWithMakeMethodId")
-      .select("*")
+      .select("*, storageUnit(effectiveNettable)")
       .eq("jobMakeMethodId", operation.jobMakeMethodId)
       .order("itemReadableId", { ascending: true })
       .order("id", { ascending: true }),
@@ -1315,7 +1320,7 @@ export async function getJobMaterialsByOperationId(
   if (kittedMakeMethodIds.size) {
     const kittedMaterials = await client
       .from("jobMaterialWithMakeMethodId")
-      .select("*")
+      .select("*, storageUnit(effectiveNettable)")
       .in("jobMakeMethodId", Array.from(kittedMakeMethodIds))
       .neq("methodType", "Make to Order");
 
@@ -1775,7 +1780,7 @@ export async function getInProcessRunsForOperation(
   const result = await (client as any)
     .from("inspectionInProcess")
     .select(
-      "triggerType, triggerOrdinal, reaction, requiredForLotAcceptance, inspection(id, inspectionId, status)"
+      "triggerType, triggerOrdinal, reaction, requiredForLotAcceptance, inspection(id, inspectionId, status, sourceDocument)"
     )
     .eq("jobOperationId", jobOperationId)
     .eq("companyId", companyId);
@@ -1788,6 +1793,12 @@ export async function getInProcessRunsForOperation(
         ? row.inspection[0]
         : row.inspection;
       if (!inspection) return null;
+      if (
+        inspection.sourceDocument &&
+        inspection.sourceDocument !== "Job Operation"
+      ) {
+        return null;
+      }
       return {
         id: inspection.id as string,
         inspectionId: inspection.inspectionId as string,
