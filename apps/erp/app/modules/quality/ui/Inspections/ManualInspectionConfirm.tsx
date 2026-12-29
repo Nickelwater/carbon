@@ -11,7 +11,7 @@ export type ManualInspectionAction = "cancel" | "delete";
 type ManualInspectionLot = {
   id: string;
   inspectionId: string | null;
-  sourceDocument: string;
+  sourceDocument: string | null;
   status: string;
 };
 

@@ -88,6 +88,7 @@ const ApprovalRuleCard = memo(
     const documentTypeLabels: Record<ApprovalDocumentType, string> = {
       purchaseOrder: t`Purchase Order`,
       qualityDocument: t`Quality Document`,
+      inspectionDocument: t`Inspection Document`,
       supplier: t`Supplier`,
       changeOrder: t`Change Notice`,
       projectChangeRequest: t`Project Change Request`,

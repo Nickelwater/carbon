@@ -1,6 +1,6 @@
 import type { Database } from "@carbon/database";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { updatePrintJobStatus } from "../service";
+import { getPrinterApiKey, updatePrintJobStatus } from "../service";
 import {
   isConnectionRefusedError,
   isLikelyPrinterDeliveryCompleteError
@@ -27,13 +27,17 @@ async function resolvePrinterApiKey(
 ): Promise<string | null | undefined> {
   const { data: route } = await client
     .from("printerRoute")
-    .select("apiKey")
+    .select("id")
     .eq("printerUrl", printerUrl)
     .eq("companyId", companyId)
     .limit(1)
-    .maybeSingle();
+    .maybeSingle()
+    .throwOnError();
 
-  return route?.apiKey;
+  if (!route) return null;
+  const { data, error } = await getPrinterApiKey(client, companyId, route.id);
+  if (error) throw error;
+  return data;
 }
 
 async function sendPrintContent(

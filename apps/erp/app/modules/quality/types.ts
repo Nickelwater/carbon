@@ -11,6 +11,8 @@ import type {
   getGauges,
   getGaugeTypes,
   getInspection,
+  getInspectionDocuments,
+  getInspectionPlan,
   getInspectionGauges,
   getInspectionIssues,
   getInspectionMeasurements,
@@ -179,14 +181,38 @@ export type InspectionRow = Database["public"]["Tables"]["inspection"]["Row"];
 export type InspectionSampleRow =
   Database["public"]["Tables"]["inspectionSample"]["Row"];
 
+export type InboundInspectionRow = InspectionRow & {
+  inboundInspectionId: string;
+  sourceType: "Receipt" | "Job";
+  receiptId: string | null;
+  receiptLineId: string | null;
+  jobId: string | null;
+  jobOperationId: string | null;
+};
+
+export type InboundInspectionSampleRow = InspectionSampleRow & {
+  inboundInspectionId: string;
+};
+
+export type InboundInspection = InboundInspectionRow;
+export type InboundInspectionSample = InboundInspectionSampleRow;
+
 export type InspectionTrackedEntity = Pick<
   Database["public"]["Tables"]["trackedEntity"]["Row"],
-  "id" | "readableId" | "attributes" | "status" | "sourceDocumentReadableId"
+  | "id"
+  | "readableId"
+  | "attributes"
+  | "status"
+  | "sourceDocumentReadableId"
+  | "quantity"
 >;
 
 export type InspectionSample = InspectionSampleRow & {
   trackedEntity: InspectionTrackedEntity | null;
 };
+
+export type InboundInspectionSampleMeasurementRow =
+  Database["public"]["Tables"]["inspectionSampleMeasurement"]["Row"];
 
 export type ItemInspectionDocumentAssignment =
   Database["public"]["Tables"]["itemInspectionDocumentAssignment"]["Row"];
@@ -237,3 +263,11 @@ export type InspectionDocumentContent = {
   name: string | null;
   features: BalloonFeature[];
 };
+
+export type InspectionDocument = NonNullable<
+  Awaited<ReturnType<typeof getInspectionDocuments>>["data"]
+>[number];
+
+export type InspectionPlanRow = NonNullable<
+  Awaited<ReturnType<typeof getInspectionPlan>>["data"]
+>[number];

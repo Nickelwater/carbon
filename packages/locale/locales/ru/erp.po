@@ -8876,6 +8876,9 @@ msgstr "Дата закрытия контракта"
 msgid "Contract Close Date"
 msgstr "Дата закрытия контракта"
 
+msgid "Contract customer"
+msgstr ""
+
 msgid "Contract Financing"
 msgstr "Финансирование контракта"
 
@@ -24062,6 +24065,9 @@ msgstr "Детали и товары"
 msgid "Parts of the open balance to pay by a date."
 msgstr "Части неоплаченного остатка, которые нужно оплатить к определённой дате."
 
+msgid "Parts per cycle"
+msgstr ""
+
 msgid "Parts per Cycle"
 msgstr ""
 
@@ -27882,9 +27888,6 @@ msgstr "Требует действия"
 msgid "Requires Adjustment"
 msgstr "Требует корректировки"
 
-msgid "Requires Inspection"
-msgstr ""
-
 msgid "Requires inspection. A lot opens when the receipt posts."
 msgstr "Требует контроля. Партия открывается при проведении квитанции."
 
@@ -30413,6 +30416,9 @@ msgstr "Инструкции по настройке"
 
 msgid "Setup Map"
 msgstr "Карта настройки"
+
+msgid "Setup rate"
+msgstr ""
 
 msgid "Setup Rate"
 msgstr ""
@@ -35352,6 +35358,9 @@ msgstr "Использование арендного парка по време
 
 msgid "Time and Materials"
 msgstr "Время и материалы"
+
+msgid "Time basis"
+msgstr ""
 
 msgid "Time entered after the entry window, with the reason given"
 msgstr "Время, введенное после окна ввода, с указанной причиной"

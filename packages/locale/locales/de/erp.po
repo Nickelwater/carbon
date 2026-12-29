@@ -8876,6 +8876,9 @@ msgstr "Vertragsabschlussdatum"
 msgid "Contract Close Date"
 msgstr "Vertragsabschlussdatum"
 
+msgid "Contract customer"
+msgstr ""
+
 msgid "Contract Financing"
 msgstr "Vertragsfinanzierung"
 
@@ -24062,6 +24065,9 @@ msgstr "Teile & Artikel"
 msgid "Parts of the open balance to pay by a date."
 msgstr "Teilbeträge des offenen Betrags, die bis zu einem Stichtag zu zahlen sind."
 
+msgid "Parts per cycle"
+msgstr ""
+
 msgid "Parts per Cycle"
 msgstr ""
 
@@ -27882,9 +27888,6 @@ msgstr "Erfordert Maßnahmen"
 msgid "Requires Adjustment"
 msgstr "Erfordert Korrektur"
 
-msgid "Requires Inspection"
-msgstr ""
-
 msgid "Requires inspection. A lot opens when the receipt posts."
 msgstr "Erfordert Prüfung. Beim Buchen des Belegs wird ein Los eröffnet."
 
@@ -30413,6 +30416,9 @@ msgstr "Setupanleitung"
 
 msgid "Setup Map"
 msgstr "Setup-Karte"
+
+msgid "Setup rate"
+msgstr ""
 
 msgid "Setup Rate"
 msgstr ""
@@ -35352,6 +35358,9 @@ msgstr "Zeit- und Kostenauslastung der Leihflotte nach Anlage und Klasse"
 
 msgid "Time and Materials"
 msgstr "Zeit und Material"
+
+msgid "Time basis"
+msgstr ""
 
 msgid "Time entered after the entry window, with the reason given"
 msgstr "Zeit eingegeben nach dem Eingabefenster mit angegebenem Grund"

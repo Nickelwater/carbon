@@ -182,8 +182,7 @@ const ConsumableProperties = ({ data }: ConsumablePropertiesProps) => {
         | "active"
         | "taxable"
         | "mpn"
-        | "unitOfMeasureCode"
-        | "requiresInspection",
+        | "unitOfMeasureCode",
       value: string | null
     ) => {
       const formData = new FormData();
@@ -547,25 +546,6 @@ const ConsumableProperties = ({ data }: ConsumablePropertiesProps) => {
           variant="small"
           onChange={(value) => {
             onUpdate("active", value ? "on" : "off");
-          }}
-        />
-      </ValidatedForm>
-      <ValidatedForm
-        defaultValues={{
-          requiresInspection:
-            (routeData?.consumableSummary as any)?.requiresInspection ?? false
-        }}
-        validator={z.object({
-          requiresInspection: zfd.checkbox()
-        })}
-        className="w-full"
-      >
-        <Boolean
-          label={t`Requires Inspection`}
-          name="requiresInspection"
-          variant="small"
-          onChange={(value) => {
-            onUpdate("requiresInspection", value ? "on" : "off");
           }}
         />
       </ValidatedForm>

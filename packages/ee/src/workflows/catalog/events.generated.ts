@@ -1014,6 +1014,7 @@ export const WORKFLOW_ENTITIES: Record<string, Record<string, ValueType>> = {
     tags: { kind: "list", of: { kind: "primitive", of: "string" } },
     salesContactId: { kind: "primitive", of: "string" },
     defaultCc: { kind: "list", of: { kind: "primitive", of: "string" } },
+    contractCustomer: { kind: "primitive", of: "boolean" },
     intercompanyCompanyId: { kind: "primitive", of: "string" },
     readableId: { kind: "primitive", of: "string" },
     partNumberDisplay: { kind: "primitive", of: "string" }
@@ -1146,6 +1147,10 @@ export const WORKFLOW_ENTITIES: Record<string, Record<string, ValueType>> = {
     targetQuantity: { kind: "primitive", of: "number" },
     manuallyScheduled: { kind: "primitive", of: "boolean" },
     reworkId: { kind: "primitive", of: "string" },
+    partsPerCycle: { kind: "primitive", of: "number" },
+    timeBasis: { kind: "primitive", of: "string" },
+    operatorAttention: { kind: "primitive", of: "number" },
+    setupRate: { kind: "primitive", of: "number" },
     assemblyInstructionId: { kind: "primitive", of: "string" },
     readyAt: { kind: "primitive", of: "date" },
     inspectionDocumentId: { kind: "primitive", of: "string" },
@@ -1546,7 +1551,16 @@ export const WORKFLOW_ENTITY_ENUMS: Record<
       "Pieces/Minute",
       "Seconds/Piece",
       "Total Hours",
-      "Total Minutes"
+      "Total Minutes",
+      "Hours/Cycle",
+      "Hours/100 Cycles",
+      "Hours/1000 Cycles",
+      "Minutes/Cycle",
+      "Minutes/100 Cycles",
+      "Minutes/1000 Cycles",
+      "Cycles/Hour",
+      "Cycles/Minute",
+      "Seconds/Cycle"
     ],
     laborUnit: [
       "Hours/Piece",
@@ -1559,7 +1573,16 @@ export const WORKFLOW_ENTITY_ENUMS: Record<
       "Pieces/Minute",
       "Seconds/Piece",
       "Total Hours",
-      "Total Minutes"
+      "Total Minutes",
+      "Hours/Cycle",
+      "Hours/100 Cycles",
+      "Hours/1000 Cycles",
+      "Minutes/Cycle",
+      "Minutes/100 Cycles",
+      "Minutes/1000 Cycles",
+      "Cycles/Hour",
+      "Cycles/Minute",
+      "Seconds/Cycle"
     ],
     machineUnit: [
       "Hours/Piece",
@@ -1572,7 +1595,16 @@ export const WORKFLOW_ENTITY_ENUMS: Record<
       "Pieces/Minute",
       "Seconds/Piece",
       "Total Hours",
-      "Total Minutes"
+      "Total Minutes",
+      "Hours/Cycle",
+      "Hours/100 Cycles",
+      "Hours/1000 Cycles",
+      "Minutes/Cycle",
+      "Minutes/100 Cycles",
+      "Minutes/1000 Cycles",
+      "Cycles/Hour",
+      "Cycles/Minute",
+      "Seconds/Cycle"
     ],
     operationOrder: ["After Previous", "With Previous"],
     operationType: ["Process", "Assembly", "Inspection", "Outside Processing"],
@@ -1584,7 +1616,8 @@ export const WORKFLOW_ENTITY_ENUMS: Record<
       "Ready",
       "Todo",
       "Waiting"
-    ]
+    ],
+    timeBasis: ["Piece", "Cycle"]
   },
   materialRequest: { status: ["Open", "Resolved", "Dismissed", "Cancelled"] },
   nonConformance: {

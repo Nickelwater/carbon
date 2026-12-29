@@ -1,5 +1,5 @@
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import type { ActionFunctionArgs } from "react-router";
 import { redirect } from "react-router";
@@ -11,8 +11,8 @@ export async function action({ request, params }: ActionFunctionArgs) {
     return redirect(path.to.quotes);
   }
 
-  const { client, userId } = await requirePermissions(request, {
-    update: "sales"
+  const { client, userId } = await authorize(request, {
+    "sales.quotes": "Edit"
   });
 
   const { quoteId } = params;

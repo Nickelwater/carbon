@@ -133,7 +133,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       : Promise.resolve({ data: null, error: null }),
     // Four-eyes: the receiver is the receipt's creator (no FK on the generic
     // source id, so this is a separate lookup).
-    isReceiptSource
+    isReceiptSource && insp.sourceDocumentId
       ? client
           .from("receipt")
           .select("createdBy, status")

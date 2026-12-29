@@ -8876,6 +8876,9 @@ msgstr "契約クローズ日"
 msgid "Contract Close Date"
 msgstr "契約クローズ日"
 
+msgid "Contract customer"
+msgstr ""
+
 msgid "Contract Financing"
 msgstr "契約ファイナンス"
 
@@ -24062,6 +24065,9 @@ msgstr "部品・品目"
 msgid "Parts of the open balance to pay by a date."
 msgstr "期日までに支払う未払残高の一部です。"
 
+msgid "Parts per cycle"
+msgstr ""
+
 msgid "Parts per Cycle"
 msgstr ""
 
@@ -27882,9 +27888,6 @@ msgstr "対応が必要"
 msgid "Requires Adjustment"
 msgstr "調整が必要"
 
-msgid "Requires Inspection"
-msgstr ""
-
 msgid "Requires inspection. A lot opens when the receipt posts."
 msgstr "検査が必要です。領収書の転記時にロットが作成されます。"
 
@@ -30413,6 +30416,9 @@ msgstr "セットアップ手順"
 
 msgid "Setup Map"
 msgstr "セットアップマップ"
+
+msgid "Setup rate"
+msgstr ""
 
 msgid "Setup Rate"
 msgstr ""
@@ -35352,6 +35358,9 @@ msgstr "資産クラス別のレンタル資産の時間・金額利用率"
 
 msgid "Time and Materials"
 msgstr "工数と材料"
+
+msgid "Time basis"
+msgstr ""
 
 msgid "Time entered after the entry window, with the reason given"
 msgstr "入力期限後に入力された時間（理由付き）"

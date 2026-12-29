@@ -237,7 +237,7 @@ export const addPersonTimeCardEntry = defineServiceFn({
       clockOut: entry.clockOut || null,
       createdBy: ctx.auditUserId
     });
-    if (created.error) {
+    if (created.error || !created.data) {
       return new InternalFailure({
         message: "Failed to add entry",
         cause: created.error

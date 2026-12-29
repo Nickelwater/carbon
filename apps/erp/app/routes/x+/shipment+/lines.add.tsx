@@ -1,5 +1,5 @@
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import { FunctionRegion } from "@supabase/supabase-js";
@@ -61,8 +61,8 @@ export async function action({ request }: ActionFunctionArgs) {
     );
   }
 
-  const { companyId, userId } = await requirePermissions(request, {
-    create: "inventory"
+  const { companyId, userId } = await authorize(request, {
+    "inventory.shipments": "Create"
   });
 
   const serviceRole = getCarbonServiceRole();
@@ -108,7 +108,6 @@ export async function action({ request }: ActionFunctionArgs) {
     );
 
     if (result.error || !result.data) {
-      console.error(result.error);
       throw redirect(
         path.to.shipmentDetails(shipmentId),
         await flash(

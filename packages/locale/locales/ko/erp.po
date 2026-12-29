@@ -8876,6 +8876,9 @@ msgstr "계약 마감일"
 msgid "Contract Close Date"
 msgstr "계약 마감일"
 
+msgid "Contract customer"
+msgstr ""
+
 msgid "Contract Financing"
 msgstr "계약 금융"
 
@@ -24062,6 +24065,9 @@ msgstr "부품 & 품목"
 msgid "Parts of the open balance to pay by a date."
 msgstr "기한별로 지급할 미지급 잔액의 일부입니다."
 
+msgid "Parts per cycle"
+msgstr ""
+
 msgid "Parts per Cycle"
 msgstr ""
 
@@ -27882,9 +27888,6 @@ msgstr "조치 필요"
 msgid "Requires Adjustment"
 msgstr "조정 필요"
 
-msgid "Requires Inspection"
-msgstr ""
-
 msgid "Requires inspection. A lot opens when the receipt posts."
 msgstr "검사가 필요합니다. 입고를 전기하면 로트가 생성됩니다."
 
@@ -30413,6 +30416,9 @@ msgstr "설정 안내"
 
 msgid "Setup Map"
 msgstr "설정 맵"
+
+msgid "Setup rate"
+msgstr ""
 
 msgid "Setup Rate"
 msgstr ""
@@ -35352,6 +35358,9 @@ msgstr "자산 및 클래스별 임차 자산의 시간 및 달러 이용률"
 
 msgid "Time and Materials"
 msgstr "시간과 자재"
+
+msgid "Time basis"
+msgstr ""
 
 msgid "Time entered after the entry window, with the reason given"
 msgstr "입력 기간 후 입력된 시간(사유 포함)"

@@ -426,6 +426,7 @@ const fade = {
 };
 
 const Heading = motion.create(_Heading);
+const MotionButton = motion.create(Button);
 
 export default function Invite() {
   const data = useLoaderData<typeof loader>();
@@ -559,7 +560,7 @@ export default function Invite() {
           </ValidatedForm>
         ) : (
           <Form method="post">
-            <Button
+            <MotionButton
               {...fade}
               transition={{ duration: 1.2, ease: "easeInOut", delay: 1.5 }}
               size="lg"
@@ -568,7 +569,7 @@ export default function Invite() {
               isLoading={navigation.state !== "idle"}
             >
               <Trans>Join {company?.name ?? "Company"}</Trans>
-            </Button>
+            </MotionButton>
           </Form>
         )}
 

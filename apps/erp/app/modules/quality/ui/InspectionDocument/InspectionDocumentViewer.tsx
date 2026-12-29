@@ -123,7 +123,7 @@ function planRowsToOverlay(plan: InspectionPlanRow[]) {
         featureId: row.featureId,
         balloonId,
         balloonAnchorId: balloonId,
-        label: row.characteristic,
+        label: row.label,
         pageNumber,
         x: Number(row.xCoordinate) * 100,
         y: Number(row.yCoordinate) * 100,

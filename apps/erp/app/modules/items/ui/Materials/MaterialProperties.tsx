@@ -216,8 +216,7 @@ const MaterialProperties = ({ data }: MaterialPropertiesProps) => {
         | "finishId"
         | "materialTypeId"
         | "materialId"
-        | "mpn"
-        | "requiresInspection",
+        | "mpn",
       value: string | null
     ) => {
       const formData = new FormData();
@@ -765,25 +764,6 @@ const MaterialProperties = ({ data }: MaterialPropertiesProps) => {
             variant="small"
             onChange={(value) => {
               onUpdate("active", value ? "on" : "off");
-            }}
-          />
-        </ValidatedForm>
-        <ValidatedForm
-          defaultValues={{
-            requiresInspection:
-              routeData?.materialSummary?.requiresInspection ?? false
-          }}
-          validator={z.object({
-            requiresInspection: zfd.checkbox()
-          })}
-          className="w-full"
-        >
-          <Boolean
-            label={t`Requires Inspection`}
-            name="requiresInspection"
-            variant="small"
-            onChange={(value) => {
-              onUpdate("requiresInspection", value ? "on" : "off");
             }}
           />
         </ValidatedForm>

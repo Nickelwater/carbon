@@ -123,7 +123,7 @@ export async function renderItemBuiltIn(
       };
     }
     case "shippingLabel": {
-      const mediaSize = requireMediaSize(mediaSizeId);
+      const mediaSize = requireMediaSize(mediaSizeId, dpi);
       const { logo } = await loadShippingLabelContext(
         client,
         companyId,

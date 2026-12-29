@@ -8876,6 +8876,9 @@ msgstr "अनुबंध समापन तिथि"
 msgid "Contract Close Date"
 msgstr "अनुबंध समापन तिथि"
 
+msgid "Contract customer"
+msgstr ""
+
 msgid "Contract Financing"
 msgstr "अनुबंध वित्तपोषण"
 
@@ -24062,6 +24065,9 @@ msgstr "पार्ट्स और आइटम्स"
 msgid "Parts of the open balance to pay by a date."
 msgstr "बकाया शेष राशि का वह हिस्सा जिसे किसी तारीख तक चुकाना है।"
 
+msgid "Parts per cycle"
+msgstr ""
+
 msgid "Parts per Cycle"
 msgstr ""
 
@@ -27882,9 +27888,6 @@ msgstr "कार्रवाई आवश्यक है"
 msgid "Requires Adjustment"
 msgstr "समायोजन आवश्यक है"
 
-msgid "Requires Inspection"
-msgstr ""
-
 msgid "Requires inspection. A lot opens when the receipt posts."
 msgstr "निरीक्षण आवश्यक है। रसीद पोस्ट होने पर एक लॉट खुलता है।"
 
@@ -30413,6 +30416,9 @@ msgstr "सेटअप निर्देश"
 
 msgid "Setup Map"
 msgstr "सेटअप मैप"
+
+msgid "Setup rate"
+msgstr ""
 
 msgid "Setup Rate"
 msgstr ""
@@ -35352,6 +35358,9 @@ msgstr "संपत्ति और वर्ग द्वारा किर�
 
 msgid "Time and Materials"
 msgstr "समय और सामग्री"
+
+msgid "Time basis"
+msgstr ""
 
 msgid "Time entered after the entry window, with the reason given"
 msgstr "प्रवेश विंडो के बाद दर्ज किया गया समय, कारण के साथ दिया गया"

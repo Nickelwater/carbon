@@ -1009,7 +1009,7 @@ export const updateQuoteField = defineServiceFn({
  * @mcp
  */
 export const createQuoteLine = defineServiceFn({
-  input: quoteLineValidator.extend({
+  input: quoteLineValidator.safeExtend({
     taxCodeId: z.string().optional(),
     customFields: customFieldValues.optional(),
     acknowledged: z.boolean().default(false)
@@ -1628,7 +1628,25 @@ export const configureQuoteLine = defineServiceFn({
     });
     if (refused) return refused;
 
-    const [updated, quoteLine] = await Promise.all([
+    const quoteLine = await client
+      .from("quoteLine")
+      .select("itemId")
+      .eq("companyId", companyId)
+      .eq("quoteId", quoteId)
+      .eq("id", lineId)
+      .single();
+    if (quoteLine.error) {
+      return new InternalFailure({
+        message: "Failed to get quote line",
+        cause: quoteLine.error
+      });
+    }
+    if (!quoteLine.data.itemId) {
+      return new ValidationRefusal({
+        message: "Promote the quote part before configuring its item method."
+      });
+    }
+    const [updated, cleared] = await Promise.all([
       requireAffected(
         client
           .from("quoteLine")
@@ -1637,11 +1655,16 @@ export const configureQuoteLine = defineServiceFn({
             updatedAt: datetime.timestamp(),
             updatedBy: userId
           })
+          .eq("companyId", companyId)
+          .eq("quoteId", quoteId)
           .eq("id", lineId)
           .select("id")
       ),
-      client.from("quoteLine").select("itemId").eq("id", lineId).single(),
-      client.from("quoteLinePrice").delete().eq("quoteLineId", lineId)
+      client
+        .from("quoteLinePrice")
+        .delete()
+        .eq("companyId", companyId)
+        .eq("quoteLineId", lineId)
     ]);
     if (updated.error) {
       return new InternalFailure({
@@ -1649,13 +1672,12 @@ export const configureQuoteLine = defineServiceFn({
         cause: updated.error
       });
     }
-    if (quoteLine.error) {
+    if (cleared.error) {
       return new InternalFailure({
-        message: "Failed to get quote line",
-        cause: quoteLine.error
+        message: "Failed to clear quote line prices",
+        cause: cleared.error
       });
     }
-
     const method = await service.upsertQuoteLineMethod(
       serviceRole,
       ctx.asSystem.pg,
@@ -1769,7 +1791,7 @@ export const attachQuoteFile = defineServiceFn({
           cause: existing.error
         });
       }
-      partId = existing.data.itemId;
+      partId = existing.data.itemId ?? undefined;
     }
 
     const extension = fileName.split(".").pop();

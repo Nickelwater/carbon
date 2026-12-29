@@ -564,7 +564,7 @@ const ShipmentLines = ({
   }, [routeData?.shipmentLines]);
 
   useEffect(() => {
-    if (fetcher.data?.error) {
+    if (fetcher.data && ("fieldErrors" in fetcher.data || fetcher.data.error)) {
       setOptimisticLineUpdates({});
     }
   }, [fetcher.data]);

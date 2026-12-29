@@ -8876,6 +8876,9 @@ msgstr "fecha de cierre del contrato"
 msgid "Contract Close Date"
 msgstr "Fecha de cierre del contrato"
 
+msgid "Contract customer"
+msgstr ""
+
 msgid "Contract Financing"
 msgstr "Financiamiento de Contrato"
 
@@ -24062,6 +24065,9 @@ msgstr "Piezas & artículos"
 msgid "Parts of the open balance to pay by a date."
 msgstr "Partes del saldo pendiente para pagar hasta una fecha."
 
+msgid "Parts per cycle"
+msgstr ""
+
 msgid "Parts per Cycle"
 msgstr ""
 
@@ -27882,9 +27888,6 @@ msgstr "Requiere Acción"
 msgid "Requires Adjustment"
 msgstr "Requiere Ajuste"
 
-msgid "Requires Inspection"
-msgstr ""
-
 msgid "Requires inspection. A lot opens when the receipt posts."
 msgstr "Requiere inspección. Se abre un lote al registrar la recepción."
 
@@ -30413,6 +30416,9 @@ msgstr "Instrucciones de configuración"
 
 msgid "Setup Map"
 msgstr "Mapa de Configuración"
+
+msgid "Setup rate"
+msgstr ""
 
 msgid "Setup Rate"
 msgstr ""
@@ -35352,6 +35358,9 @@ msgstr "Utilización de tiempo y dólares de la flota de alquiler por activo y c
 
 msgid "Time and Materials"
 msgstr "Tiempo y Materiales"
+
+msgid "Time basis"
+msgstr ""
 
 msgid "Time entered after the entry window, with the reason given"
 msgstr "Tiempo ingresado después de la ventana de entrada, con el motivo proporcionado"

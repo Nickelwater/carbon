@@ -8876,6 +8876,9 @@ msgstr "Sözleşme kapatma tarihi"
 msgid "Contract Close Date"
 msgstr "Sözleşme Kapatma Tarihi"
 
+msgid "Contract customer"
+msgstr ""
+
 msgid "Contract Financing"
 msgstr "Sözleşme Finansmanı"
 
@@ -24062,6 +24065,9 @@ msgstr "Parçalar ve ürünler"
 msgid "Parts of the open balance to pay by a date."
 msgstr "Ödenmemiş bakiyenin bir tarihe kadar ödenecek kısımları."
 
+msgid "Parts per cycle"
+msgstr ""
+
 msgid "Parts per Cycle"
 msgstr ""
 
@@ -27882,9 +27888,6 @@ msgstr "Eylem Gerektirir"
 msgid "Requires Adjustment"
 msgstr "Düzeltme gerekli"
 
-msgid "Requires Inspection"
-msgstr ""
-
 msgid "Requires inspection. A lot opens when the receipt posts."
 msgstr "Muayene gerekli. Makbuz kaydedildiğinde bir lot açılır."
 
@@ -30413,6 +30416,9 @@ msgstr "Kurulum talimatları"
 
 msgid "Setup Map"
 msgstr "Kurulum Haritası"
+
+msgid "Setup rate"
+msgstr ""
 
 msgid "Setup Rate"
 msgstr ""
@@ -35352,6 +35358,9 @@ msgstr "Kiralama filosunun varlık ve sınıf bazında zaman ve dolar kullanım 
 
 msgid "Time and Materials"
 msgstr "Zaman ve Malzeme"
+
+msgid "Time basis"
+msgstr ""
 
 msgid "Time entered after the entry window, with the reason given"
 msgstr "Giriş penceresi sonrasında girilen zaman, verilen nedenle"

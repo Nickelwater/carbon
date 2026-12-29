@@ -229,8 +229,7 @@ const PartProperties = ({
         | "description"
         | "mpn"
         | "replenishmentSystem"
-        | "unitOfMeasureCode"
-        | "requiresInspection",
+        | "unitOfMeasureCode",
       value: string | null
     ) => {
       const formData = new FormData();
@@ -846,30 +845,6 @@ const PartProperties = ({
             />
           </ValidatedForm>
         </ItemChangeNoticeLock>
-      )}
-      {/* Requires Inspection is a quality attribute the change notice doesn't
-          manage — hidden on the CO affected-item card, same as Active. */}
-      {!embedded && (
-        <ValidatedForm
-          defaultValues={{
-            requiresInspection:
-              routeData?.partSummary?.requiresInspection ?? false
-          }}
-          validator={z.object({
-            requiresInspection: zfd.checkbox()
-          })}
-          className="w-full"
-          isReadOnly={isReadOnly}
-        >
-          <Boolean
-            label={t`Requires Inspection`}
-            name="requiresInspection"
-            variant="small"
-            onChange={(value) => {
-              onUpdate("requiresInspection", value ? "on" : "off");
-            }}
-          />
-        </ValidatedForm>
       )}
       {!embedded && (
         <TaxableProperty

@@ -120,7 +120,12 @@ export default function PeopleSettingsRoute() {
   const [showPinModal, setShowPinModal] = useState(false);
   const [generatedPin, setGeneratedPin] = useState<string | null>(null);
   const fetcher = useAction<typeof action>({
-    onSuccess: ({ data }) => {
+    onSuccess: (result) => {
+      if ("message" in result) {
+        toast.success(result.message);
+        return;
+      }
+      const { data } = result;
       if (!data) return;
       if ("pin" in data && data.pin) {
         // Shown once: the PIN is stored hashed and can never be read back.
@@ -130,8 +135,6 @@ export default function PeopleSettingsRoute() {
         toast.error(
           t`Console mode enabled, but ${data.pinError.toLowerCase()}. Set one from Users → Employees → Set Console PIN.`
         );
-      } else if ("message" in data && typeof data.message === "string") {
-        toast.success(data.message);
       } else {
         toast.success(t`Console mode settings updated`);
       }

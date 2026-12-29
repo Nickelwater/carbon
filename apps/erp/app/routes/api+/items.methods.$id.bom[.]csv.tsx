@@ -145,6 +145,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       Database["public"]["Tables"]["methodOperation"]["Row"] & {
         processName: string;
         workCenterName: string | null;
+        setupRate: number | null;
         laborRate: number | null;
         machineRate: number | null;
         overheadRate: number | null;

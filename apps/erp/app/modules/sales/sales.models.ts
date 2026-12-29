@@ -634,11 +634,18 @@ export const quoteLineValidator = z
     unitOfMeasureCode: zfd.text(
       z.string().min(1, { message: "Unit of measure is required" })
     ),
-    quantity: z.array(
-      zfd.numeric(z.number().min(0.00001, { message: "Quantity is required" }))
-    ),
+    quantity: z
+      .array(
+        zfd.numeric(
+          z.number().min(0.00001, { message: "Quantity is required" })
+        )
+      )
+      .refine((quantities) => new Set(quantities).size === quantities.length, {
+        message: "Each quantity must be different"
+      }),
     modelUploadId: zfd.text(z.string().optional()),
     noQuoteReason: zfd.text(z.string().optional()),
+    taxCodeId: zfd.text(z.string().optional()),
     taxPercent: zfd.numeric(
       z
         .number()

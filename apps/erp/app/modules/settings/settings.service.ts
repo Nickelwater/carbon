@@ -2263,7 +2263,13 @@ export async function unpackBackupArchive(
   await new Promise<void>((resolve, reject) => {
     extract.on("entry", (header, stream, next) => {
       const chunks: Buffer[] = [];
-      stream.on("data", (c: Buffer) => chunks.push(c));
+      stream.on("data", (chunk) => {
+        if (!Buffer.isBuffer(chunk)) {
+          stream.destroy(new Error("Expected binary archive data"));
+          return;
+        }
+        chunks.push(chunk);
+      });
       stream.on("error", next);
       stream.on("end", async () => {
         try {

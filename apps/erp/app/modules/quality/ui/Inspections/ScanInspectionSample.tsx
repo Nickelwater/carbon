@@ -445,9 +445,7 @@ export default function ScanInspectionSample({
                                 }`}
                               >
                                 <td className="px-3 py-2">
-                                  <div className="font-medium">
-                                    {row.characteristic}
-                                  </div>
+                                  <div className="font-medium">{row.label}</div>
                                   {row.description && (
                                     <div className="text-xs text-muted-foreground">
                                       {row.description}

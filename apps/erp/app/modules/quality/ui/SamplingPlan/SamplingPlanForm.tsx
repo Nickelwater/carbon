@@ -128,7 +128,7 @@ export default function SamplingPlanForm({
   initial
 }: SamplingPlanFormProps) {
   const permissions = usePermissions();
-  const canUpdate = permissions.can("update", "quality");
+  const canUpdate = permissions.has({ "quality.inspectionPlans": "Edit" });
   const { typeOptions, inspectionLevelOptions, severityOptions } =
     useSamplingPlanOptions();
 

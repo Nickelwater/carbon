@@ -36,6 +36,18 @@ const gated = (gate: string) =>
   `export async function loader({ request }) {\n  await authorize(request, ${gate});\n}\n`;
 
 describe("routeGateNamesPage", () => {
+  it.each(["inspection+/part-files.tsx", "inspection+/update.tsx"])(
+    "allows inspection plans and still flags unrelated pages on %s",
+    (route) => {
+      expect(
+        scanRoute(route, gated(`{ "quality.inspectionPlans": "Edit" }`))
+      ).toEqual([]);
+      expect(
+        scanRoute(route, gated(`{ "inventory.receipts": "Edit" }`))
+      ).toHaveLength(1);
+    }
+  );
+
   it("accepts a gate on the page the URL maps to", () => {
     expect(
       scanRoute(

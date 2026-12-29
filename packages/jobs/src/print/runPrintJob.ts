@@ -1,11 +1,15 @@
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import type { Database } from "@carbon/database";
 import { BINDERY_PRESS_API_KEY } from "@carbon/env";
+import { getLogger } from "@carbon/logger";
 import type { DocumentTypeId } from "@carbon/printing";
 import {
   createPrintJob,
   getDocumentType,
   getDocumentTypesForSource,
+  getLabelTemplatesForMediaSize,
+  getLabelTemplateType,
+  type LabelTemplateType,
   getPrinterContextForSource,
   updatePrintJobContent,
   updatePrintJobStatus
@@ -15,6 +19,7 @@ import {
   deliverPrintJob,
   getCachedPrinterConfig
 } from "@carbon/printing/printing.server";
+import { DEFAULT_LABEL_DPI } from "@carbon/utils/labels";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   GeneratedContent,
@@ -26,11 +31,14 @@ import {
 } from "../inngest/functions/tasks/print-job/renderers";
 import {
   resolveKanbanData,
+  resolvePackingSlipData,
+  resolveSalesInvoiceData,
   resolveShippingLabelData,
   resolveStorageUnitData,
   resolveTrackedEntityData
 } from "../inngest/functions/tasks/print-job/resolvers";
 
+const log = getLogger("jobs", "print-job");
 const DEFAULT_MEDIA_SIZE_ID = "label2x1";
 const SHIPPING_LABEL_MEDIA_SIZE = "label4x6";
 
@@ -107,7 +115,7 @@ export async function runPrintJob(
   if (explicitPrinterRouteId) {
     const { data: route } = await client
       .from("printerRoute")
-      .select("id, name, format, mediaSizeId, printerUrl, apiKey, templateId")
+      .select("id, format, mediaSizeId, printerUrl, dpi")
       .eq("id", explicitPrinterRouteId)
       .eq("companyId", companyId)
       .single();
@@ -117,7 +125,7 @@ export async function runPrintJob(
         printerUrl: route.printerUrl,
         format: route.format as "zpl" | "pdf",
         mediaSizeId: route.mediaSizeId,
-        templateId: route.templateId,
+        dpi: route.dpi,
         autoPrint: true
       };
     }
@@ -136,6 +144,14 @@ export async function runPrintJob(
       "No printer route configured. Select a printer or configure one in Settings → Printing."
     );
   }
+
+  const templates = printerConfig?.mediaSizeId
+    ? await getLabelTemplatesForMediaSize(
+        client,
+        companyId,
+        printerConfig.mediaSizeId
+      )
+    : new Map<LabelTemplateType, string>();
 
   const documentTypeIds = documentTypeId
     ? [documentTypeId]
@@ -161,7 +177,8 @@ export async function runPrintJob(
       printerUrl: printerConfig?.printerUrl ?? "",
       format: printerConfig?.format ?? docType.defaultFormat,
       mediaSizeId: resolvedMediaSizeId,
-      templateId: printerConfig?.templateId ?? null,
+      templates,
+      dpi: printerConfig?.dpi ?? DEFAULT_LABEL_DPI,
       lineId,
       packageIndex,
       packageCount,
@@ -247,6 +264,28 @@ async function resolveDocumentItems(
         readableId: resolved?.readableId ?? null
       };
     }
+    case "packingSlip": {
+      const resolved = await resolvePackingSlipData(
+        client,
+        sourceDocumentId,
+        companyId
+      );
+      return {
+        docs: [{ type: "packingSlip" as const, item: resolved.pdfProps }],
+        readableId: resolved.readableId
+      };
+    }
+    case "salesInvoice": {
+      const resolved = await resolveSalesInvoiceData(
+        client,
+        sourceDocumentId,
+        companyId
+      );
+      return {
+        docs: [{ type: "salesInvoice" as const, item: resolved.pdfProps }],
+        readableId: resolved.readableId
+      };
+    }
   }
 }
 
@@ -304,7 +343,8 @@ async function generateOne(
     printerUrl: string;
     format: "zpl" | "pdf";
     mediaSizeId: string;
-    templateId: string | null;
+    templates: Map<LabelTemplateType, string>;
+    dpi: number;
     isManual: boolean;
     readableId: string | null;
   },
@@ -322,7 +362,8 @@ async function generateOne(
     printerUrl,
     format,
     mediaSizeId,
-    templateId,
+    templates,
+    dpi,
     isManual,
     readableId
   } = ctx;
@@ -363,8 +404,15 @@ async function generateOne(
     activeJobId = job.data.id;
   }
 
+  const labelType = getLabelTemplateType(
+    documentTypeId,
+    doc.type === "productLabel" ? doc.item.trackingType : null
+  );
+  const templateId = labelType ? templates.get(labelType) : undefined;
+
   try {
     let content: GeneratedContent;
+    let renderedDpi: number = DEFAULT_LABEL_DPI;
 
     if (templateId && BINDERY_PRESS_API_KEY) {
       content = await renderItemWithTemplate(
@@ -379,8 +427,10 @@ async function generateOne(
         companyId,
         doc,
         format,
-        mediaSizeId
+        mediaSizeId,
+        dpi
       );
+      renderedDpi = dpi;
     } else {
       await updatePrintJobStatus(client, activeJobId, companyId, "failed", {
         error: `Document type "${documentTypeId}" requires a BinderyPress template.`
@@ -395,7 +445,8 @@ async function generateOne(
       activeJobId,
       companyId,
       content.content,
-      content.contentType
+      content.contentType,
+      renderedDpi
     );
     if (contentError) {
       throw new Error(
@@ -405,7 +456,10 @@ async function generateOne(
   } catch (renderError) {
     const message =
       renderError instanceof Error ? renderError.message : String(renderError);
-    console.error(`Rendering failed for job ${activeJobId}: ${message}`);
+    log.error("Rendering failed for job {jobId}", {
+      jobId: activeJobId,
+      error: message
+    });
     await updatePrintJobStatus(client, activeJobId, companyId, "failed", {
       error: `Rendering failed: ${message}`
     });
@@ -437,7 +491,8 @@ async function processDocumentType(
     printerUrl: string;
     format: "zpl" | "pdf";
     mediaSizeId: string;
-    templateId: string | null;
+    templates: Map<LabelTemplateType, string>;
+    dpi: number;
     lineId?: string;
     packageIndex?: number;
     packageCount?: number;

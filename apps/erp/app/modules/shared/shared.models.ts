@@ -10,7 +10,11 @@ import type {
   SupplierPriceBreak,
   SupplierPriceMap
 } from "@carbon/database/supplier-part-price";
-import { adminApprovalApproverIds } from "@carbon/ee/approvals";
+import {
+  adminApprovalApproverIds,
+  approvalDocumentType,
+  type ApprovalDocumentType
+} from "@carbon/ee/approvals";
 import { TiptapText } from "@carbon/files/markdown";
 import { photoCapturesSchema } from "@carbon/utils/photo-captures";
 import { type SupabaseClient } from "@supabase/supabase-js";
@@ -25,22 +29,11 @@ export const approvalDecisionValidator = z.object({
   decisionNotes: zfd.text(z.string().optional())
 });
 
-export const approvalDocumentType = [
-  "purchaseOrder",
-  "qualityDocument",
-  "supplier",
-  "inspectionDocument"
-] as const;
-
-export type ApprovalDocumentType =
-  Database["public"]["Enums"]["approvalDocumentType"];
-
-export const approvalDocumentTypeLabel: Record<ApprovalDocumentType, string> = {
-  purchaseOrder: "Purchase Order",
-  qualityDocument: "Quality Document",
-  supplier: "Supplier",
-  inspectionDocument: "Inspection Document"
-};
+export {
+  approvalDocumentType,
+  type ApprovalDocumentType,
+  approvalDocumentTypeLabel
+} from "@carbon/ee/approvals";
 
 export const approvalDocumentTypesWithAmounts: ApprovalDocumentType[] = [
   "purchaseOrder"

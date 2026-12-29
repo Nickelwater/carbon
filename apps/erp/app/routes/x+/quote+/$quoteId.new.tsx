@@ -3,7 +3,7 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error } from "@carbon/auth";
-import { authorize, requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
@@ -21,6 +21,7 @@ import {
   upsertQuotePart
 } from "~/modules/sales/sales.service";
 import { requireCompanyRecord } from "~/modules/shared/shared.service";
+import { getDatabaseClient } from "~/services/database.server";
 import { setCustomFields } from "~/utils/form";
 import { requireUnlocked } from "~/utils/lockedGuard.server";
 import { path } from "~/utils/path";
@@ -65,8 +66,8 @@ export async function action(args: ActionFunctionArgs) {
 
 /** A quote line for a part that exists only on this quote. */
 async function createQuotePartLine({ request, params }: ActionFunctionArgs) {
-  const { companyId, userId } = await requirePermissions(request, {
-    create: "sales"
+  const { companyId, userId } = await authorize(request, {
+    "sales.quotes": "Create"
   });
   const { quoteId } = params;
   if (!quoteId) throw new Error("Could not find quoteId");
@@ -78,8 +79,8 @@ async function createQuotePartLine({ request, params }: ActionFunctionArgs) {
     id: quoteId
   });
 
-  const { client: viewClient } = await requirePermissions(request, {
-    view: "sales"
+  const { client: viewClient } = await authorize(request, {
+    "sales.quotes": "View"
   });
   const quote = await getQuote(viewClient, quoteId);
   await requireUnlocked({
@@ -153,6 +154,7 @@ async function createQuotePartLine({ request, params }: ActionFunctionArgs) {
   if (d.defaultMethodType === "Make to Order") {
     const priceResult = await calculatePricesForQuantities(
       serviceRole,
+      getDatabaseClient(),
       quoteId,
       quoteLineId,
       d.quantity ?? [1],

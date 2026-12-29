@@ -103,7 +103,7 @@ export default function ToolLifeForm({
     [ledger]
   );
   const isSerial = policy.itemTrackingType === "Serial";
-  const canEdit = permissions.can("update", "parts");
+  const canEdit = permissions.has({ "parts.tools": "Edit" });
 
   const { trigger: policyHistoryTrigger, drawer: policyHistoryDrawer } =
     useAuditLog({

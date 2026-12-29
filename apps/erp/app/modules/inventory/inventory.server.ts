@@ -2083,10 +2083,9 @@ export const updateShipment = defineServiceFn({
     }
 
     if (!shipment.sourceDocumentId) {
-      return ctx.error(
-        "validation",
-        "A source document is required to rebuild the shipment"
-      );
+      return new ValidationRefusal({
+        message: "A source document is required to rebuild the shipment"
+      });
     }
     const { locationId } = shipment;
     const sourceDocumentId = shipment.sourceDocumentId;
@@ -2809,7 +2808,7 @@ export const assignShipmentLineEntity = defineServiceFn({
             .update({
               attributes: stripShipmentAssignment(
                 (row.attributes ?? {}) as Record<string, unknown>
-              ) as Json
+              ) as NonNullable<Json>
             })
             .eq("id", row.id)
             .eq("companyId", companyId)
@@ -2820,10 +2819,10 @@ export const assignShipmentLineEntity = defineServiceFn({
 
     const trackedEntityId = input.trackedEntityId;
     if (!trackedEntityId) {
-      return ctx.error("validation", "Tracked entity is required");
+      return new ValidationRefusal({ message: "Tracked entity is required" });
     }
     if (input.trackingType === "batch" && input.quantity === undefined) {
-      return ctx.error("validation", "Batch quantity is required");
+      return new ValidationRefusal({ message: "Batch quantity is required" });
     }
 
     // The LINE's item, never the caller's, is what the entity must match.

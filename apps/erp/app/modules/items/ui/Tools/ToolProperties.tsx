@@ -189,8 +189,7 @@ const ToolProperties = ({ data }: ToolPropertiesProps) => {
         | "active"
         | "taxable"
         | "mpn"
-        | "unitOfMeasureCode"
-        | "requiresInspection",
+        | "unitOfMeasureCode",
       value: string | null
     ) => {
       const formData = new FormData();
@@ -661,25 +660,6 @@ const ToolProperties = ({ data }: ToolPropertiesProps) => {
           />
         </ValidatedForm>
       </ItemChangeNoticeLock>
-      <ValidatedForm
-        defaultValues={{
-          requiresInspection:
-            (routeData?.toolSummary as any)?.requiresInspection ?? false
-        }}
-        validator={z.object({
-          requiresInspection: zfd.checkbox()
-        })}
-        className="w-full"
-      >
-        <Boolean
-          label={t`Requires Inspection`}
-          name="requiresInspection"
-          variant="small"
-          onChange={(value) => {
-            onUpdate("requiresInspection", value ? "on" : "off");
-          }}
-        />
-      </ValidatedForm>
       <TaxableProperty
         itemId={itemId}
         taxable={routeDataFromRoute?.taxable}

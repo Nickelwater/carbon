@@ -54,6 +54,7 @@ import {
   isKysely,
   type Json,
   PERIOD_LOCK_KEY,
+  type Tables,
   type WeekStartDay,
   getCompanyTimeZone as resolveCompanyTimeZone
 } from "@carbon/database";

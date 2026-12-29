@@ -42,7 +42,7 @@ export async function action(args: ActionFunctionArgs) {
   // customer cross-reference and kicks off model optimization afterwards.
   if (input.data.modelUploadId) {
     trigger("model-optimize", {
-      modelId: input.data.modelUploadId,
+      modelUploadId: input.data.modelUploadId,
       companyId,
       userId
     });

@@ -1,5 +1,5 @@
 import { assertIsPost, ERP_URL, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import { notifyIssueCreated } from "@carbon/ee/notifications";
@@ -18,6 +18,7 @@ import {
   insertIssue,
   postNonconformance
 } from "~/modules/quality/quality.service";
+import { serviceContext } from "~/modules/service-context.server";
 import { getCachedCompanyIntegrations } from "~/modules/settings/settings.service";
 import {
   getLocationTimeZone,
@@ -32,10 +33,8 @@ const logger = getLogger("erp", "lot-inspections-id-reject");
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    update: "quality",
-    role: "employee"
-  });
+  const auth = await authorize(request, { "quality.inspections": "Edit" });
+  const { client, companyId, userId } = auth;
   const { id } = params;
   invariant(id, "id is required");
 
@@ -123,7 +122,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
   const serviceRole = await getCarbonServiceRole();
 
   const [inspection, userDefaults, issueTypes] = await Promise.all([
-    getInspection(client, id, companyId),
+    getInspection(client, id),
     getUserDefaults(client, userId, companyId),
     getIssueTypesList(client, companyId)
   ]);
@@ -356,7 +355,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
     }
   );
   if (tasks.error) {
-    await deleteIssue(serviceRole, ncrId);
+    await deleteIssue(serviceContext(auth), ncrId);
     throw redirect(
       path.to.lotInspection(id),
       await flash(

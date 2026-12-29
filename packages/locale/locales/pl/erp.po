@@ -8876,6 +8876,9 @@ msgstr "Data zamknięcia umowy"
 msgid "Contract Close Date"
 msgstr "Data zamknięcia umowy"
 
+msgid "Contract customer"
+msgstr ""
+
 msgid "Contract Financing"
 msgstr "Finansowanie umowy"
 
@@ -24062,6 +24065,9 @@ msgstr "Części i artykuły"
 msgid "Parts of the open balance to pay by a date."
 msgstr "Fragmenty otwartego salda do zapłaty do określonej daty."
 
+msgid "Parts per cycle"
+msgstr ""
+
 msgid "Parts per Cycle"
 msgstr ""
 
@@ -27882,9 +27888,6 @@ msgstr "Wymaga działania"
 msgid "Requires Adjustment"
 msgstr "Wymaga Korekty"
 
-msgid "Requires Inspection"
-msgstr ""
-
 msgid "Requires inspection. A lot opens when the receipt posts."
 msgstr "Wymaga kontroli. Partia zostanie otwarta po zaksięgowaniu paragonu."
 
@@ -30413,6 +30416,9 @@ msgstr "Instrukcje konfiguracji"
 
 msgid "Setup Map"
 msgstr "Mapa konfiguracji"
+
+msgid "Setup rate"
+msgstr ""
 
 msgid "Setup Rate"
 msgstr ""
@@ -35352,6 +35358,9 @@ msgstr "Czasowe i pieniężne wykorzystanie floty wynajmu wg zasobu i klasy"
 
 msgid "Time and Materials"
 msgstr "Czas i materiały"
+
+msgid "Time basis"
+msgstr ""
 
 msgid "Time entered after the entry window, with the reason given"
 msgstr "Czas wpisany po oknie wpisywania z podanym powodem"

@@ -255,6 +255,15 @@ export const routeGateNamesPage = defineCheck({
      * when it names the URL's page or one of `pages`.
      */
     const ROUTE_GATE_EXCEPTIONS: Readonly<Record<string, Exception>> = {
+      "inspection+/part-files.tsx": {
+        pages: ["quality.inspectionPlans"],
+        reason: "the inspection plan form lists part PDFs when creating a plan"
+      },
+      "inspection+/update.tsx": {
+        pages: ["quality.inspectionPlans"],
+        reason:
+          "bulk edits change inspection plan documents under the inspection URL"
+      },
       "part+/$itemId.quality.tsx": INSPECTION_PLAN_ASSIGNMENT,
       "material+/$itemId.quality.tsx": INSPECTION_PLAN_ASSIGNMENT,
       "tool+/$itemId.quality.tsx": INSPECTION_PLAN_ASSIGNMENT,

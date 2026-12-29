@@ -8876,6 +8876,9 @@ msgstr "Contract close date"
 msgid "Contract Close Date"
 msgstr "Contract Close Date"
 
+msgid "Contract customer"
+msgstr "Contract customer"
+
 msgid "Contract Financing"
 msgstr "Contract Financing"
 
@@ -24062,6 +24065,9 @@ msgstr "Parts & items"
 msgid "Parts of the open balance to pay by a date."
 msgstr "Parts of the open balance to pay by a date."
 
+msgid "Parts per cycle"
+msgstr "Parts per cycle"
+
 msgid "Parts per Cycle"
 msgstr "Parts per Cycle"
 
@@ -27882,9 +27888,6 @@ msgstr "Requires Action"
 msgid "Requires Adjustment"
 msgstr "Requires Adjustment"
 
-msgid "Requires Inspection"
-msgstr "Requires Inspection"
-
 msgid "Requires inspection. A lot opens when the receipt posts."
 msgstr "Requires inspection. A lot opens when the receipt posts."
 
@@ -30413,6 +30416,9 @@ msgstr "Setup instructions"
 
 msgid "Setup Map"
 msgstr "Setup Map"
+
+msgid "Setup rate"
+msgstr "Setup rate"
 
 msgid "Setup Rate"
 msgstr "Setup Rate"
@@ -35352,6 +35358,9 @@ msgstr "Time and dollar utilization of the rental fleet by asset and class"
 
 msgid "Time and Materials"
 msgstr "Time and Materials"
+
+msgid "Time basis"
+msgstr "Time basis"
 
 msgid "Time entered after the entry window, with the reason given"
 msgstr "Time entered after the entry window, with the reason given"

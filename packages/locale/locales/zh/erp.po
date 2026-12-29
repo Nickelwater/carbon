@@ -8876,6 +8876,9 @@ msgstr "合同关闭日期"
 msgid "Contract Close Date"
 msgstr "合同关闭日期"
 
+msgid "Contract customer"
+msgstr ""
+
 msgid "Contract Financing"
 msgstr "合同融资"
 
@@ -24062,6 +24065,9 @@ msgstr "零件和物料"
 msgid "Parts of the open balance to pay by a date."
 msgstr "在某一日期前需支付的未付余额部分。"
 
+msgid "Parts per cycle"
+msgstr ""
+
 msgid "Parts per Cycle"
 msgstr ""
 
@@ -27882,9 +27888,6 @@ msgstr "需要采取行动"
 msgid "Requires Adjustment"
 msgstr "需要调整"
 
-msgid "Requires Inspection"
-msgstr ""
-
 msgid "Requires inspection. A lot opens when the receipt posts."
 msgstr "需要检验。过账收据时将创建一个批次。"
 
@@ -30413,6 +30416,9 @@ msgstr "换型说明"
 
 msgid "Setup Map"
 msgstr "换型地图"
+
+msgid "Setup rate"
+msgstr ""
 
 msgid "Setup Rate"
 msgstr ""
@@ -35352,6 +35358,9 @@ msgstr "按资产和类别统计的租赁设备的时间和成本利用率"
 
 msgid "Time and Materials"
 msgstr "工时和材料"
+
+msgid "Time basis"
+msgstr ""
 
 msgid "Time entered after the entry window, with the reason given"
 msgstr "在规定时间窗口后输入的时间，并说明原因"

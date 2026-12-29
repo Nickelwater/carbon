@@ -134,24 +134,24 @@ export async function action({ request, params }: ActionFunctionArgs) {
         result.code,
         companyId
       );
+      const email = InviteEmail({
+        invitedByEmail: actor.data.email,
+        invitedByName: actor.data.fullName ?? "",
+        email: result.email,
+        name: `${person.data?.firstName ?? ""} ${person.data?.lastName ?? ""}`.trim(),
+        companyName: company.data.name,
+        inviteLink,
+        ip,
+        location,
+        controlledEnvironment: CONTROLLED_ENVIRONMENT
+      });
       await trigger("send-email", {
         to: result.email,
         subject: `You have been invited to join ${company.data.name} on Carbon`,
         headers: { "X-Entity-Ref-ID": nanoid() },
         companyId,
-        html: await render(
-          InviteEmail({
-            invitedByEmail: actor.data.email,
-            invitedByName: actor.data.fullName ?? "",
-            email: result.email,
-            name: `${person.data?.firstName ?? ""} ${person.data?.lastName ?? ""}`.trim(),
-            companyName: company.data.name,
-            inviteLink,
-            ip,
-            location,
-            controlledEnvironment: CONTROLLED_ENVIRONMENT
-          })
-        )
+        html: await render(email),
+        text: await render(email, { plainText: true })
       });
     }
   }

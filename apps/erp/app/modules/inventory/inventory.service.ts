@@ -3478,9 +3478,7 @@ export async function getShipmentLines(
     .select("*, fulfillment(*, job(*))")
     .eq("shipmentId", shipmentId);
 
-  if (result.error || !result.data?.length) {
-    return result;
-  }
+  if (result.error) return result;
 
   const salesOrderLineIds = [
     ...new Set(
@@ -3490,17 +3488,18 @@ export async function getShipmentLines(
     )
   ];
 
-  if (salesOrderLineIds.length === 0) {
-    return result;
-  }
-
-  const { data: salesOrderLines, error: salesOrderLinesError } = await client
-    .from("salesOrderLines")
-    .select("id, promisedDate, lineNumber, salesOrderReadableId, salesOrderId")
-    .in("id", salesOrderLineIds);
+  const { data: salesOrderLines, error: salesOrderLinesError } =
+    salesOrderLineIds.length
+      ? await client
+          .from("salesOrderLines")
+          .select(
+            "id, promisedDate, lineNumber, salesOrderReadableId, salesOrderId"
+          )
+          .in("id", salesOrderLineIds)
+      : { data: [], error: null };
 
   if (salesOrderLinesError) {
-    return { ...result, error: salesOrderLinesError };
+    return { ...result, data: null, error: salesOrderLinesError };
   }
 
   const salesOrderIds = [

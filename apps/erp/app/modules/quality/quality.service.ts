@@ -3254,6 +3254,33 @@ export async function getReceiptInspections(
     .order("createdAt", { ascending: true });
 }
 
+/** Prefer explicit lot links, then fall back to attributes on older units. */
+export async function getLotTrackedEntities(
+  client: SupabaseClient<Database>,
+  inspectionId: string,
+  companyId: string,
+  receiptLineId: string | null
+) {
+  const linked = await client
+    .from("inspectionTrackedEntity")
+    .select("trackedEntity(*)")
+    .eq("inspectionId", inspectionId)
+    .eq("companyId", companyId);
+  if (linked.error) return linked;
+  if (linked.data.length)
+    return {
+      data: linked.data.flatMap((row) => row.trackedEntity ?? []),
+      error: null
+    };
+  const byLot = await client
+    .from("trackedEntity")
+    .select("*")
+    .eq("attributes ->> Inspection Lot", inspectionId)
+    .eq("companyId", companyId);
+  if (byLot.error || byLot.data.length || !receiptLineId) return byLot;
+  return getInspectionTrackedEntities(client, receiptLineId, companyId);
+}
+
 /**
  * Receipt-sourced lots only: the received tracked entities are linked to the
  * receipt line through their attributes.

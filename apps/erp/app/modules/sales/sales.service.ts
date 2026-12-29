@@ -16261,7 +16261,7 @@ export async function priceNewQuoteLine(
   args: {
     quoteId: string;
     quoteLineId: string;
-    itemId: string;
+    itemId?: string;
     methodType: z.infer<typeof quoteLineValidator>["methodType"];
     quantities: number[];
     configuration?: Record<string, unknown>;
@@ -16297,6 +16297,8 @@ export async function priceNewQuoteLine(
       : null;
   }
   if (args.methodType === "Make to Order") {
+    // Quote parts have no inventory method to copy until promotion.
+    if (!args.itemId) return null;
     const method = await upsertQuoteLineMethod(serviceRole, ctx.asSystem.pg, {
       quoteId,
       quoteLineId,
