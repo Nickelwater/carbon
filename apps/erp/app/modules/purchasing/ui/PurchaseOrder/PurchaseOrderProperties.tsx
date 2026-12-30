@@ -5,7 +5,7 @@
 import type { Json } from "@carbon/database";
 import { getPurchaseOrderDisplayId } from "@carbon/documents/utils";
 import { DatePicker, InputControlled, ValidatedForm } from "@carbon/form";
-import { useAction } from "@carbon/query";
+import { toastServiceError, useAction } from "@carbon/query";
 import {
   Badge,
   Button,
@@ -16,16 +16,15 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
-  toast,
   VStack
 } from "@carbon/react";
+import { formatDate } from "@carbon/utils/date";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useCallback } from "react";
 import {
   LuCirclePlay,
   LuCopy,
   LuExternalLink,
-  LuInfo,
   LuKeySquare,
   LuLink,
   LuRefreshCcw
@@ -35,8 +34,8 @@ import { z } from "zod";
 import { zfd } from "zod-form-data";
 import {
   Assignee,
-  DateTime,
   EmployeeAvatar,
+  ExchangeRateUpdatedAt,
   Hyperlink,
   useOptimisticAssignment
 } from "~/components";
@@ -58,7 +57,11 @@ import type { action } from "~/routes/x+/items+/update";
 import type { action as exchangeRateAction } from "~/routes/x+/purchase-order+/$orderId.exchange-rate";
 import { path } from "~/utils/path";
 import { copyToClipboard } from "~/utils/string";
-import { isPurchaseOrderLocked } from "../../purchasing.models";
+import {
+  isPurchaseOrderAmendable,
+  isPurchaseOrderEditLocked,
+  isPurchaseOrderPromisedDateEditable
+} from "../../purchasing.models";
 import type { PurchaseOrder, SupplierQuote } from "../../types";
 
 const PurchaseOrderProperties = () => {
@@ -68,20 +71,21 @@ const PurchaseOrderProperties = () => {
   const routeData = useRouteData<{
     purchaseOrder: PurchaseOrder;
     supplierQuote: SupplierQuote;
+    approval: {
+      approvedById: string | null;
+      approvedDate: string;
+    } | null;
   }>(path.to.purchaseOrder(orderId));
 
   const fetcher = useAction<typeof action>({
     onError: (data) => {
-      if (data?.error) {
-        toast.error(data.error.message);
-      }
+      toastServiceError(data);
     }
   });
   const { company } = useUser();
   const exchangeRateFetcher = useFetcher<typeof exchangeRateAction>();
   const { t } = useLingui();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   const onUpdate = useCallback(
     (field: keyof PurchaseOrder, value: string | null) => {
       if (value === routeData?.purchaseOrder[field]) {
@@ -98,10 +102,10 @@ const PurchaseOrderProperties = () => {
       });
     },
 
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
     [orderId, routeData?.purchaseOrder]
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   const onUpdateCustomFields = useCallback(
     (value: string) => {
       const formData = new FormData();
@@ -116,6 +120,7 @@ const PurchaseOrderProperties = () => {
       });
     },
 
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
     [orderId]
   );
 
@@ -130,12 +135,21 @@ const PurchaseOrderProperties = () => {
       ? optimisticAssignment
       : routeData?.purchaseOrder?.assignee;
 
-  const canUpdate = permissions.can("update", "purchasing");
-  const isLocked = isPurchaseOrderLocked(routeData?.purchaseOrder?.status);
+  const canUpdate = permissions.has({ "purchasing.purchaseOrders": "Edit" });
+  const isLocked = isPurchaseOrderEditLocked(routeData?.purchaseOrder?.status);
   const isDisabled = !canUpdate || isLocked;
+  // A released order never changes who it buys from or in what currency.
+  const isPartyDisabled =
+    isDisabled || isPurchaseOrderAmendable(routeData?.purchaseOrder?.status);
+  // The promise moves with the supplier until everything is received.
+  const isPromisedDateDisabled =
+    !canUpdate ||
+    !isPurchaseOrderPromisedDateEditable(routeData?.purchaseOrder?.status);
 
   return (
     <VStack
+      role="region"
+      aria-label={t`Properties`}
       spacing={4}
       className="w-96 bg-background/30 h-full overflow-y-auto scrollbar-thin scrollbar-track-transparent scrollbar-thumb-accent border-l border-border px-4 py-2 text-sm"
     >
@@ -231,7 +245,7 @@ const PurchaseOrderProperties = () => {
         <Supplier
           name="supplierId"
           inline
-          isReadOnly={isDisabled}
+          isReadOnly={isPartyDisabled}
           onlyApproved={supplierApprovalRequired}
           onChange={(value) => {
             if (value?.value) {
@@ -380,7 +394,7 @@ const PurchaseOrderProperties = () => {
           name="receiptPromisedDate"
           label={t`Receipt Promised Date`}
           inline
-          isDisabled={isDisabled}
+          isDisabled={isPromisedDateDisabled}
           onChange={(date) => {
             onUpdate("receiptPromisedDate", date);
           }}
@@ -441,7 +455,7 @@ const PurchaseOrderProperties = () => {
           label={t`Currency`}
           inline
           value={routeData?.purchaseOrder?.currencyCode ?? ""}
-          isReadOnly={isDisabled}
+          isReadOnly={isPartyDisabled}
           onChange={(value) => {
             if (value?.value) {
               onUpdate("currencyCode", value.value);
@@ -458,13 +472,9 @@ const PurchaseOrderProperties = () => {
                 Exchange Rate
               </span>
               {routeData?.purchaseOrder?.exchangeRateUpdatedAt && (
-                <DateTime
+                <ExchangeRateUpdatedAt
                   value={routeData?.purchaseOrder?.exchangeRateUpdatedAt}
-                  variant="absolute"
-                  side="bottom"
-                >
-                  <LuInfo className="h-4 w-4 text-muted-foreground" />
-                </DateTime>
+                />
               )}
             </HStack>
             <HStack className="w-full justify-between">
@@ -494,6 +504,18 @@ const PurchaseOrderProperties = () => {
           employeeId={routeData?.purchaseOrder?.createdBy ?? null}
         />
       </VStack>
+
+      {routeData?.approval && (
+        <VStack spacing={2}>
+          <span className="text-xs font-medium text-muted-foreground">
+            <Trans>Approved By</Trans>
+          </span>
+          <EmployeeAvatar employeeId={routeData.approval.approvedById} />
+          <span className="text-xs text-muted-foreground">
+            {formatDate(routeData.approval.approvedDate)}
+          </span>
+        </VStack>
+      )}
 
       <CustomFormInlineFields
         customFields={

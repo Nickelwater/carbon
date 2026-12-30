@@ -38,7 +38,8 @@ import {
   toast,
   VStack
 } from "@carbon/react";
-import { getClientIp, redirect } from "@carbon/utils";
+import { getClientIp } from "@carbon/utils/headers";
+import { redirect } from "@carbon/utils/redirect";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { WebAuthnCredential } from "@simplewebauthn/browser";
 import {
@@ -272,7 +273,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
   const ratelimit = new Ratelimit({
     redis,
-    limiter: Ratelimit.slidingWindow(RATE_LIMIT, "1 h"),
+    limiter: Ratelimit.slidingWindow(RATE_LIMIT, "5 m"),
     analytics: true
   });
 

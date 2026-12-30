@@ -3,7 +3,8 @@
 // (packages/ee/LICENSE). Not AGPL. Running, modifying, or copying it beyond those terms requires a commercial license.
 
 import type { TermId } from "@carbon/content/glossary";
-import type { RequiredPermission } from "../definition/catalog";
+import { anyOf, type Gate } from "@carbon/database/access";
+import type { LinksDeclaration, OptionsSource } from "../definition/catalog";
 import { t, type ValueType } from "../definition/types";
 
 export interface ActionInputLike {
@@ -11,25 +12,38 @@ export interface ActionInputLike {
   required: boolean;
   label: string;
   template?: boolean;
-  /** Prose a person reads: a record dropped in renders as a link. Not for webhook bodies,
-   * where a markdown link would ship to someone else's API as literal text. */
-  linkify?: boolean;
+  /** The input is a moment, not a calendar day: the builder renders a date AND
+   * time picker and stores a full ISO instant. Set from a vendor's `DATE_TIME`
+   * property. Never set on a Carbon business date (`dueDate`, `orderDate`,
+   * `postingDate`), which is a day on the company's calendar and has no time. */
+  precision?: "datetime";
+  /** Prose that can carry a link, in the destination's own dialect. Not for webhook
+   * bodies, where a link would ship to someone else's API as literal text. */
+  links?: LinksDeclaration;
   /** Allowed literal values. The generated side infers these from the database schema;
    * a hand-written action is not a schema entity, so it must say so here. */
   choices?: readonly string[];
-  /** What the builder seeds a new node with. Nothing reads it at run time. */
-  defaultValue?: string | readonly string[];
+  /** The vendor's own explanation of the field, shown as an ⓘ tooltip. Free
+   * text (translated through the label catalog), unlike `help`, which names a
+   * Carbon glossary term. */
+  description?: string;
+  /** What the builder seeds a new node with. Nothing reads it at run time.
+   * Booleans and numbers are real members: a checkbox's `false` is a value, and
+   * dropping it by truthiness made an OFF toggle mean "vendor decides". */
+  defaultValue?: string | number | boolean | readonly string[];
   /** The value is a set of name/value rows. */
   pairs?: boolean;
   /** Only shown, and only required, while `input` holds one of `equals`. */
   showWhen?: { input: string; equals: readonly string[] };
   /** Glossary term whose definition explains this field. Rendered as the ⓘ hover. */
   help?: TermId;
+  /** Choices are fetched while editing, from a registered options provider. */
+  options?: OptionsSource;
 }
 
 export interface ActionDeclarationLike {
   label: string;
-  permission: RequiredPermission;
+  permission: Gate;
   inputs: Record<string, ActionInputLike>;
   outputs: Record<string, ValueType>;
   batchable: boolean;
@@ -40,15 +54,36 @@ export interface ActionDeclarationLike {
   update?: { entity: string };
 }
 
+/**
+ * One step of a third-party integration, declared by the generator from the piece
+ * allowlist and never by hand. Inputs work exactly as an action's — only how the
+ * step RUNS differs, which is why `piece` is required here and absent above.
+ */
+export interface IntegrationDeclarationLike extends Omit<
+  ActionDeclarationLike,
+  "call" | "update"
+> {
+  /** See `CatalogIntegration.batchable`. */
+  batchable: false;
+  /** `label` is the APP's own name — see `integrationAppLabelKey`. */
+  piece: { name: string; action: string; label: string };
+  /** Inputs a person does not see by default — vendor API trivia, or a value we
+   * pin. Kept apart from `inputs` so the validator never demands one; the builder
+   * renders them under Advanced, so a hidden field is demoted, never lost. */
+  advancedInputs?: ActionDeclarationLike["inputs"];
+}
+
 /** Identity helper, so each entry's shape is checked where it is written. */
 const action = (entry: ActionDeclarationLike) => entry;
 
-// Hand-written actions. The `<entity>.update` family is generated from the
-// registry's `write` allowlist instead — see build.ts.
+/**
+ * Hand-written actions. The `<entity>.update` family is generated from the
+ * registry's `write` allowlist instead — see build.ts.
+ */
 export const WORKFLOW_ACTIONS = {
   "job.create": action({
     label: "Create a job",
-    permission: { module: "production", action: "create" },
+    permission: { "production.jobs": "Create" },
     inputs: {
       itemId: {
         type: t.entity("item"),
@@ -76,7 +111,7 @@ export const WORKFLOW_ACTIONS = {
   }),
   "nonConformance.create": action({
     label: "Create an issue",
-    permission: { module: "quality", action: "create" },
+    permission: { "quality.issues": "Create" },
     // `locationId`, `nonConformanceTypeId` and `source` are NOT NULL on the table with no
     // default, so they are required here however optional they look on the issue form.
     inputs: {
@@ -104,7 +139,7 @@ export const WORKFLOW_ACTIONS = {
   }),
   "purchaseOrder.create": action({
     label: "Create a purchase order",
-    permission: { module: "purchasing", action: "create" },
+    permission: { "purchasing.purchaseOrders": "Create" },
     inputs: {
       supplierId: {
         type: t.entity("supplier"),
@@ -125,7 +160,7 @@ export const WORKFLOW_ACTIONS = {
   }),
   "salesOrder.create": action({
     label: "Create a sales order",
-    permission: { module: "sales", action: "create" },
+    permission: { "sales.salesOrders": "Create" },
     inputs: {
       customerId: {
         type: t.entity("customer"),
@@ -146,7 +181,8 @@ export const WORKFLOW_ACTIONS = {
   }),
   notify: action({
     label: "Notify someone",
-    permission: { module: "users", action: "view" },
+    // The person or the group it notifies.
+    permission: anyOf(["users.accounts", "users.groups"], "View"),
     inputs: {
       user: { type: t.entity("user"), required: false, label: "person" },
       // The stored key stays `role`; renaming it would need a v4 format migration for a
@@ -177,7 +213,8 @@ export const WORKFLOW_ACTIONS = {
         required: false,
         label: "message",
         template: true,
-        linkify: true
+        // Markdown: the dialect the in-app notification renderer reads.
+        links: { format: "markdown" }
       },
       // The value model has no "any record" type, so the record is named in two parts.
       aboutId: {
@@ -199,7 +236,7 @@ export const WORKFLOW_ACTIONS = {
   }),
   webhook: action({
     label: "Call an outside URL",
-    permission: { module: "workflows", action: "update" },
+    permission: { "workflows.workflows": "Edit" },
     inputs: {
       url: {
         type: t.string,

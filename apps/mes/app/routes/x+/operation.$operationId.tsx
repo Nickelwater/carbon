@@ -3,22 +3,25 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
-import { activeJobStatuses } from "@carbon/database";
+import { holdsGate } from "@carbon/database/access";
+import { floorRule } from "@carbon/lib/production/floor";
+import { loadStartGates } from "@carbon/lib/production/start-gates";
 import { getLogger } from "@carbon/logger";
-import type { LoaderFunctionArgs } from "react-router";
+import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData, useParams } from "react-router";
-import { JobOperation } from "~/components/JobOperation";
-import { getCompanySettings } from "~/services/inventory.service";
+import { JobOperation } from "#/components/JobOperation";
+import { getCompanySettings } from "#/services/inventory.service";
 import {
-  getInProcessRunsForOperation,
-getBatchMaterialTotals,
+  getBatchMaterialTotals,
   getBatchWorkInstructions,
-  getJobByOperationId,
+  getInProcessRunsForOperation,
+  getJob,
   getJobFiles,
   getJobMakeMethod,
+  getMethodVersion,
   getJobMaterialsByOperationId,
   getJobMethodBomIdMap,
   getJobOperationBatch,
@@ -26,27 +29,45 @@ getBatchMaterialTotals,
   getJobOperationForCompany,
   getJobOperationProcedure,
   getKanbanByJobId,
-  getNextIncompleteSerialEntity,
   getNonConformanceActions,
   getProductionEventsForBatch,
   getProductionEventsForJobOperation,
   getProductionQuantitiesForJobOperation,
+  getReworkCorrectionName,
   getThumbnailPathByItemId,
-  getTrackedEntitiesByMakeMethodId,
+  getTrackedEntitiesForOperation,
   getWorkCenter,
+  isFirstOpenOperationOfMakeMethod
+} from "#/services/operations.service";
+import { getPickingListsForJob } from "#/services/picking.service";
+import type { OperationWithDetails } from "#/services/types";
+import { readScreenUnitHolds } from "#/services/unit-hold.server";
+import { isFirstOperationOfMakeMethod } from "#/services/work-unit.server";
+import { recordMeta } from "#/utils/meta";
+import {
+  operationUnits,
   isSerialEntityIncompleteForOperation
-} from "~/services/operations.service";
-import type { OperationWithDetails } from "~/services/types";
+} from "#/utils/workUnit";
 
 type ExpiredEntityPolicy = "Warn" | "Block" | "BlockWithOverride";
 
-import { redirect } from "@carbon/utils";
-import { makeDurations } from "~/utils/durations";
-import type { Handle } from "~/utils/handle";
-import { resolveOperationView } from "~/utils/operationView";
-import { path } from "~/utils/path";
+import { redirect } from "@carbon/utils/redirect";
+import { makeDurations } from "#/utils/durations";
+import { type Handle, startGateRealtime } from "#/utils/handle";
+import {
+  OUTSIDE_PROCESSING_REFUSAL,
+  resolveOperationView
+} from "#/utils/operationView";
+import { path } from "#/utils/path";
+import { isUnitOnHold } from "#/utils/unitHold";
 
 export const handle: Handle = {
+  erpLink: ({ data }) =>
+    data?.batch?.id
+      ? path.to.batchDetail(data.batch.id)
+      : data?.job?.id
+        ? path.to.jobDetail(data.job.id)
+        : undefined,
   realtime: [
     // One operation of one job, unless it runs in a batch: a batch shows its
     // members' steps, materials and timers, which belong to other jobs.
@@ -84,14 +105,41 @@ export const handle: Handle = {
       table: "pickingListLine",
       filter: ({ data }) =>
         data?.batch || !data?.job?.id ? undefined : `jobId=eq.${data?.job?.id}`
-    }
+    },
+    {
+      // Stock of the job's parts placed in, or taken from, a bin while the
+      // operation is open: the Source column shows where it is now.
+      table: "itemLedger",
+      filter: ({ data }) => {
+        const itemIds: string[] = data?.materialItemIds ?? [];
+        return itemIds.length ? `itemId=in.(${itemIds.join(",")})` : false;
+      }
+    },
+    {
+      // A replacement the water spider brings clears the material's marker.
+      table: "materialRequest",
+      filter: ({ data, params }) =>
+        data?.batch || !data?.job?.id
+          ? undefined
+          : `jobOperationId=eq.${params.operationId}`
+    },
+    ...startGateRealtime
   ]
 };
 
 const logger = getLogger("mes", "operation");
 
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  recordMeta(
+    [
+      data?.batch?.readableId ?? data?.operation?.jobReadableId,
+      data?.operation?.description
+    ],
+    "Operation"
+  );
+
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { userId, companyId } = await requirePermissions(request, {});
+  const { userId, companyId, permissions } = await authorize(request, {});
 
   const { operationId } = params;
   if (!operationId) throw new Error("Operation ID is required");
@@ -115,7 +163,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       : null
   ]);
   if (!ownedOperation.data || (ownedEntity && !ownedEntity.data)) {
-    logger.warn("Operation or tracked entity not found in company", {
+    logger.warning("Operation or tracked entity not found in company", {
       companyId,
       operationId,
       trackedEntityId,
@@ -123,19 +171,210 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     });
     throw redirect(
       path.to.operations,
-      await flash(request, error(null, "Operation not found"))
+      await flash(
+        request,
+        error(
+          ownedOperation.error ?? ownedEntity?.error ?? null,
+          "Operation not found"
+        )
+      )
     );
   }
 
-  let [events, quantities, job, operation] = await Promise.all([
-    getProductionEventsForJobOperation(serviceRole, {
-      operationId,
-      userId
-    }),
+  // One wave: everything below needs only ids the ownership check returned, so
+  // it is read before the redirect checks rather than one step after another.
+  // A redirect discards reads the page then never uses; the ids are the
+  // company's, so nothing leaks.
+  const {
+    jobId,
+    jobMakeMethodId,
+    jobOperationBatchId: batchId,
+    operationType
+  } = ownedOperation.data;
+
+  // Redirect guard (ADR-0005): each view has its own route. Guards only
+  // redirect kinds they don't serve, so no loop. Checked before the read wave,
+  // which the other route runs itself.
+  if (resolveOperationView(operationType) === "assembly") {
+    throw redirect(path.to.assembly(operationId) + url.search);
+  }
+  if (resolveOperationView(operationType) === "inspection") {
+    throw redirect(path.to.inspection(operationId) + url.search);
+  }
+
+  const operationPromise = getJobOperationById(serviceRole, operationId);
+  const unitsPromise = jobMakeMethodId
+    ? getTrackedEntitiesForOperation(serviceRole, {
+        jobId,
+        includeSerialOutputs:
+          ownedOperation.data.jobMakeMethod?.requiresSerialTracking === true,
+        operationId,
+        jobMakeMethodId,
+        companyId
+      })
+    : null;
+  const makeMethodPromise = jobMakeMethodId
+    ? getJobMakeMethod(serviceRole, jobMakeMethodId)
+    : null;
+  // The batch's events and material totals are used only once it is released.
+  const batchPromise = batchId
+    ? getJobOperationBatch(serviceRole, batchId, companyId)
+    : null;
+  const releasedBatchId = batchPromise?.then((result) =>
+    result.data?.status === "Active" || result.data?.status === "Completing"
+      ? batchId
+      : null
+  );
+  const opEventsPromise = getProductionEventsForJobOperation(serviceRole, {
+    operationId,
+    userId
+  });
+  const batchEventsPromise =
+    releasedBatchId?.then((id) =>
+      id ? getProductionEventsForBatch(serviceRole, id) : null
+    ) ?? null;
+  const companySettingsPromise = getCompanySettings(serviceRole, companyId);
+  // One read for the work center's name, the Maintenance button and Start.
+  const workCenterPromise = operationPromise.then((result) => {
+    const workCenterId = result.data?.[0]?.workCenterId;
+    return workCenterId
+      ? getWorkCenter(serviceRole, workCenterId, companyId)
+      : null;
+  });
+  const [
+    opEvents,
+    quantities,
+    job,
+    operation,
+    batchResult,
+    batchEvents,
+    batchMaterialTotals,
+    thumbnailPath,
+    correctionName,
+    trackedEntities,
+    jobMakeMethod,
+    methodVersion,
+    kanban,
+    bomIdMap,
+    companySettings,
+    isFirstOperation,
+    isFirstOpenOperation,
+    materialItems,
+    unitHolds,
+    workCenterRead,
+    pickingLists,
+    startGates
+  ] = await Promise.all([
+    opEventsPromise,
     getProductionQuantitiesForJobOperation(serviceRole, operationId),
-    getJobByOperationId(serviceRole, operationId),
-    getJobOperationById(serviceRole, operationId)
+    getJob(serviceRole, jobId),
+    operationPromise,
+    batchPromise,
+    batchEventsPromise,
+    releasedBatchId?.then((id) =>
+      id
+        ? getBatchMaterialTotals(serviceRole, { batchId: id, companyId })
+        : null
+    ) ?? null,
+    operationPromise.then((result) => {
+      const itemId = result.data?.[0]?.itemId;
+      return itemId ? getThumbnailPathByItemId(serviceRole, itemId) : null;
+    }),
+    operationPromise.then((result) =>
+      getReworkCorrectionName(
+        serviceRole,
+        result.data?.[0]?.reworkId,
+        companyId
+      )
+    ),
+    unitsPromise,
+    makeMethodPromise,
+    makeMethodPromise?.then((result) =>
+      getMethodVersion(serviceRole, result.data, companyId)
+    ) ?? null,
+    getKanbanByJobId(serviceRole, jobId),
+    getJobMethodBomIdMap(serviceRole, jobId),
+    companySettingsPromise,
+    jobMakeMethodId
+      ? isFirstOperationOfMakeMethod(serviceRole, { companyId, operationId })
+      : false,
+    jobMakeMethodId
+      ? isFirstOpenOperationOfMakeMethod(
+          serviceRole,
+          companyId,
+          operationId,
+          jobMakeMethodId
+        )
+      : false,
+    // Only the ids: the realtime filter above needs them before the deferred
+    // materials read resolves.
+    serviceRole
+      .from("jobMaterial")
+      .select("itemId")
+      .eq("jobId", jobId)
+      .eq("companyId", companyId),
+    // The units on hold for an open quality issue. Chained on the units and
+    // make method reads, so it stays in this wave.
+    Promise.all([unitsPromise, makeMethodPromise]).then(([units, makeMethod]) =>
+      readScreenUnitHolds(serviceRole, {
+        companyId,
+        operationId,
+        serial: !!makeMethod?.data?.requiresSerialTracking,
+        unitIds: (units?.data ?? []).map((unit) => unit.id)
+      })
+    ),
+    workCenterPromise,
+    // The lists the Pick List menu item opens. A failed read only hides it.
+    getPickingListsForJob(serviceRole, { jobId, companyId }),
+    // A failed read fails open; the timer Start re-checks on its own read.
+    Promise.all([
+      operationPromise,
+      opEventsPromise,
+      batchEventsPromise,
+      companySettingsPromise,
+      workCenterPromise
+    ]).then(([operation, events, batchEvents, settings, workCenter]) => {
+      const row = operation.data?.[0];
+      return loadStartGates(serviceRole, {
+        companyId,
+        employeeId: userId,
+        operation: {
+          id: operationId,
+          status: row?.operationStatus ?? null,
+          workCenterId: row?.workCenterId ?? null,
+          jobOperationBatchId: batchId ?? null
+        },
+        jobStatus: row?.jobStatus ?? null,
+        hasTime: !!events.error || (events.data ?? []).length > 0,
+        batchHasTime: batchEvents
+          ? !!batchEvents.error || (batchEvents.data ?? []).length > 0
+          : undefined,
+        settings: settings.data,
+        workCenter: workCenter?.data ?? null,
+        permitted: (gate) => holdsGate(permissions, gate, companyId)
+      });
+    })
   ]);
+  // A failed read is not blocked, as the timer Start's own read (`maintenanceBlock`).
+  if (workCenterRead?.error) {
+    logger.warning("Could not read the operation's work center", {
+      companyId,
+      operationId,
+      error: workCenterRead.error
+    });
+  }
+  if (pickingLists.error) {
+    logger.warning("Could not read the job's picking lists", {
+      companyId,
+      jobId,
+      error: pickingLists.error
+    });
+  }
+  const workCenterRow = workCenterRead?.data;
+  const workCenter =
+    workCenterRow?.id && workCenterRow.name
+      ? { ...workCenterRow, id: workCenterRow.id, name: workCenterRow.name }
+      : null;
 
   if (job.error) {
     throw redirect(
@@ -159,93 +398,79 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   }
 
   const op = operation.data?.[0];
+  if (!op) {
+    logger.warning("Operation not found after the ownership check", {
+      companyId,
+      operationId
+    });
+    throw redirect(
+      path.to.operations,
+      await flash(request, error(null, "Operation not found"))
+    );
+  }
 
-  // Redirect guard (ADR-0005): each view has its own route. Guards only
-  // redirect kinds they don't serve, so no loop.
-  if (resolveOperationView(op?.operationType) === "assembly") {
+  // The type the early redirect used came from the ownership read; check the
+  // row this page renders too.
+  if (resolveOperationView(op.operationType) === "assembly") {
     throw redirect(path.to.assembly(operationId) + url.search);
   }
-  if (resolveOperationView(op?.operationType) === "inspection") {
+  if (resolveOperationView(op.operationType) === "inspection") {
     throw redirect(path.to.inspection(operationId) + url.search);
   }
 
-  // Batch membership. get_job_operation_by_id omits jobOperationBatchId, so read
-  // it directly. When the op belongs to a batch that is still Active/Completing,
-  // the operation view runs in batch mode: it shows the shared batch timer and
-  // completes the whole batch. A Completed batch was already re-sliced per member
-  // — it renders as a plain operation view.
-  const batchMembership = await serviceRole
-    .from("jobOperation")
-    .select("jobOperationBatchId")
-    .eq("id", operationId)
-    .single();
+  // Subcontracted work runs at the supplier, never on the shop floor. The
+  // boards hide it; this refuses a job-view or direct link too.
+  if (op.operationType === "Outside Processing") {
+    throw redirect(
+      path.to.operations,
+      await flash(request, error(null, OUTSIDE_PROCESSING_REFUSAL))
+    );
+  }
+
+  // Batch membership (from the ownership check: get_job_operation_by_id omits
+  // jobOperationBatchId). When the op belongs to a batch that is still
+  // Active/Completing, the operation view runs in batch mode: it shows the
+  // shared batch timer and completes the whole batch. A Completed batch was
+  // already re-sliced per member — it renders as a plain operation view.
   let batch: Awaited<ReturnType<typeof getJobOperationBatch>>["data"] | null =
     null;
-  const batchId = batchMembership.data?.jobOperationBatchId ?? null;
-  if (batchId) {
-    const batchResult = await getJobOperationBatch(
-      serviceRole,
-      batchId,
-      companyId
-    );
-    // Floor rule: a batched operation is only floor-visible once its batch
-    // has been released (Active/Completing). A Planned batch stays off the
-    // floor regardless of its members' job statuses.
-    if (batchResult.data?.status === "Planned") {
-      throw redirect(
-        path.to.operations,
-        await flash(
-          request,
-          error(
-            null,
-            "This operation is part of a batch that has not been released to the floor"
-          )
-        )
-      );
-    }
-    if (
-      batchResult.data &&
-      (batchResult.data.status === "Active" ||
-        batchResult.data.status === "Completing")
-    ) {
-      batch = batchResult.data;
-      // Read the batch's events (all members' timers) instead of this op's.
-      events = await getProductionEventsForBatch(serviceRole, batchId);
-    }
-  } else if (
-    !job.data.status ||
-    !(activeJobStatuses as readonly string[]).includes(job.data.status)
-  ) {
-    // Floor rule: an unbatched operation is only floor-visible while its job
-    // is released (Ready/In Progress/Paused).
+  let events = opEvents;
+  // An unread batch cannot prove it was released: refuse rather than skip
+  // the floor rule below. A partial read (members or planned lots missing)
+  // refuses too: the completion form must not run on lots it could not read.
+  if (batchResult && (!batchResult.data || batchResult.error)) {
     throw redirect(
       path.to.operations,
       await flash(
         request,
-        error(null, "This operation's job has not been released to the floor")
+        error(batchResult.error, "Failed to load the operation's batch", {
+          operationId,
+          batchId
+        })
       )
     );
   }
-
-  const [
-    thumbnailPath,
-    trackedEntities,
-    jobMakeMethod,
-    kanban,
-    bomIdMap,
-    companySettings
-  ] = await Promise.all([
-    getThumbnailPathByItemId(serviceRole, operation.data?.[0].itemId),
-    getTrackedEntitiesByMakeMethodId(
-      serviceRole,
-      operation.data?.[0].jobMakeMethodId,
-      companyId
-    ),
-    getJobMakeMethod(serviceRole, operation.data?.[0].jobMakeMethodId),
-    getKanbanByJobId(serviceRole, job.data.id),
-    getJobMethodBomIdMap(serviceRole, job.data.id!),
-    getCompanySettings(serviceRole, companyId)
-  ]);
+  // The floor rule the timer Start runs, on the statuses read above.
+  const notOnFloor = floorRule({
+    jobOperationBatchId: batchId,
+    batchStatus: batchResult?.data?.status,
+    jobStatus: job.data.status
+  });
+  if (notOnFloor) {
+    throw redirect(
+      path.to.operations,
+      await flash(request, error(null, notOnFloor))
+    );
+  }
+  if (
+    batchResult?.data &&
+    (batchResult.data.status === "Active" ||
+      batchResult.data.status === "Completing")
+  ) {
+    batch = batchResult.data;
+    // The batch's events (all members' timers) instead of this op's.
+    if (batchEvents) events = batchEvents;
+  }
 
   const inventoryShelfLife = (companySettings.data?.inventoryShelfLife ??
     null) as { expiredEntityPolicy?: ExpiredEntityPolicy } | null;
@@ -253,6 +478,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     inventoryShelfLife?.expiredEntityPolicy ?? "Block";
   const autoSelectMaterialWithoutPickingList =
     companySettings.data?.autoSelectMaterialWithoutPickingList ?? false;
+  const requireTrackedMaterialsIssued =
+    companySettings.data?.requireTrackedMaterialsIssued ?? false;
 
   // Is this the first operation in the routing? A serial unit only earns a
   // printed label when it is completed at its first operation, so:
@@ -260,26 +487,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   //    (auto-select here on arrival, and in the client after each completion);
   //  - later operations: every unit already has a label → the operator
   //    scans/selects each unit (no auto-select, here or in the client).
-  // An operation is "first" when nothing precedes it in THIS make method's
-  // routing — i.e. it has no jobOperationDependency whose predecessor lives in
-  // the same jobMakeMethod. Dependencies also model subassembly ordering (a
-  // parent-assembly op waits on its child subassembly's ops), and those cross
-  // make-method dependencies must NOT count: the parent serial still has no
-  // printed label just because a subassembly finished first. `order` is only a
-  // display/sort field and isn't a reliable precedence signal, so it's not used.
-  const priorDependency = await serviceRole
-    .from("jobOperationDependency")
-    .select(
-      "dependsOn:jobOperation!jobOperationDependency_dependsOnId_fk!inner(jobMakeMethodId)"
-    )
-    .eq("operationId", operationId)
-    .eq("dependsOn.jobMakeMethodId", op.jobMakeMethodId)
-    .limit(1)
-    .maybeSingle();
-  // Fail closed: a query error also returns null data, so treat an errored lookup
-  // as "not first" — later ops require scan/select, which is the safe default when
-  // we can't confirm the operation has no predecessor.
-  const isFirstOperation = !priorDependency.error && !priorDependency.data;
+  //    (isFirstOperation is read in the first wave above.)
 
   // On the first operation only, auto-select the first incomplete unit when none
   // is in the URL. Later operations leave it unset so the client presents the
@@ -287,11 +495,20 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   if (
     !trackedEntityId &&
     isFirstOperation &&
-    trackedEntities.data &&
-    trackedEntities.data.length > 0
+    trackedEntities?.data &&
+    trackedEntities?.data.length > 0
   ) {
-    const nextTrackedEntity = trackedEntities.data.find((entity) =>
-      isSerialEntityIncompleteForOperation(entity, operationId)
+    // A unit on hold for an open quality issue is not the next unit.
+    const nextTrackedEntity = operationUnits(
+      trackedEntities.data,
+      op.operationQuantity,
+      jobMakeMethod?.data?.requiresSerialTracking
+        ? { operationId, holds: unitHolds }
+        : undefined
+    ).find(
+      (entity) =>
+        isSerialEntityIncompleteForOperation(entity, operationId) &&
+        !isUnitOnHold(unitHolds, entity.id)
     );
     if (nextTrackedEntity) {
       const redirectUrl = new URL(request.url);
@@ -318,17 +535,20 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       { scrap: 0, production: 0, rework: 0 }
     ),
     job: job.data,
-    jobMakeMethod: jobMakeMethod.data,
+    materialItemIds: [
+      ...new Set((materialItems.data ?? []).map((row) => row.itemId))
+    ],
+    jobMakeMethod: jobMakeMethod?.data ?? null,
+    methodVersion,
     kanban: kanban.data,
+    pickingLists: (pickingLists.data ?? []).map(({ id, pickingListId }) => ({
+      id,
+      pickingListId
+    })),
     files: getJobFiles(serviceRole, companyId, job.data, operation.data),
     // Batch mode: the combined per-item requirement across every member, so
     // the materials panel can show the one shared pick.
-    batchMaterialTotals: batch
-      ? await getBatchMaterialTotals(serviceRole, {
-          batchId: batch.id as string,
-          companyId
-        })
-      : null,
+    batchMaterialTotals: batch ? batchMaterialTotals : null,
     // Batch mode: steps, parameters and files across every member (deferred).
     batchWorkInstructions: batch
       ? getBatchWorkInstructions(serviceRole, {
@@ -338,21 +558,32 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       : null,
     materials: getJobMaterialsByOperationId(serviceRole, {
       operation: operation.data?.[0],
+      // A serial part shows a unit's inputs only for the unit in the URL; a
+      // batch part shows its lot's.
       trackedEntityId:
         trackedEntityId ??
-        getNextIncompleteSerialEntity(trackedEntities.data ?? [], operationId)
-          ?.id,
+        (jobMakeMethod?.data?.requiresSerialTracking
+          ? undefined
+          : trackedEntities?.data?.find(
+              (entity) =>
+                entity.status !== "Consumed" && entity.status !== "Scrapped"
+            )?.id),
       requiresSerialTracking:
-        jobMakeMethod.data?.requiresSerialTracking ?? false
+        jobMakeMethod?.data?.requiresSerialTracking ?? false
     }),
-    trackedEntities: trackedEntities.data ?? [],
+    trackedEntities: trackedEntities?.data ?? [],
+    unitHolds,
     isFirstOperation,
+    isFirstOpenOperation,
+    requireTrackedMaterialsIssued,
     nonConformanceActions: getNonConformanceActions(serviceRole, {
       itemId: operation.data?.[0].itemId,
       processId: operation.data?.[0].processId,
       companyId
     }),
     operation: makeDurations(operation.data?.[0]) as OperationWithDetails,
+    gates: startGates.gates,
+    oneJobAtATime: startGates.oneJobAtATime,
     expiredEntityPolicy,
     inProcessRuns: getInProcessRunsForOperation(
       serviceRole,
@@ -361,19 +592,9 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     ),
     autoSelectMaterialWithoutPickingList,
     procedure: getJobOperationProcedure(serviceRole, operation.data?.[0].id),
-    workCenter: getWorkCenter(
-      serviceRole,
-      operation.data?.[0].workCenterId
-    ) as Promise<
-      import("@supabase/supabase-js").PostgrestSingleResponse<{
-        name: string;
-        id: string;
-        isBlocked: boolean | null;
-        blockingDispatchId: string | null;
-        blockingDispatchReadableId: string | null;
-      }>
-    >,
-    thumbnailPath
+    workCenter,
+    thumbnailPath,
+    correctionName
   };
 }
 
@@ -382,6 +603,7 @@ export default function OperationRoute() {
   if (!operationId) throw new Error("Operation ID is required");
 
   const {
+    gates,
     batch,
     batchMaterialTotals,
     batchWorkInstructions,
@@ -392,13 +614,19 @@ export default function OperationRoute() {
     inProcessRuns,
     job,
     jobMakeMethod,
+    methodVersion,
     kanban,
     materials,
     operation,
+    pickingLists,
     procedure,
     thumbnailPath,
+    correctionName,
     trackedEntities,
+    unitHolds,
     isFirstOperation,
+    isFirstOpenOperation,
+    requireTrackedMaterialsIssued,
     workCenter,
     nonConformanceActions
   } = useLoaderData<typeof loader>();
@@ -406,6 +634,7 @@ export default function OperationRoute() {
   return (
     <JobOperation
       key={`job-operation-${operationId}`}
+      gates={gates}
       batch={batch}
       batchMaterialTotals={batchMaterialTotals}
       batchWorkInstructions={batchWorkInstructions}
@@ -417,15 +646,21 @@ export default function OperationRoute() {
       files={files}
       inProcessRuns={inProcessRuns}
       kanban={kanban}
+      pickingLists={pickingLists}
       materials={materials}
       method={jobMakeMethod}
+      methodVersion={methodVersion}
       trackedEntities={trackedEntities}
+      unitHolds={unitHolds}
       isFirstOperation={isFirstOperation}
+      isFirstOpenOperation={isFirstOpenOperation}
+      requireTrackedMaterialsIssued={requireTrackedMaterialsIssued}
       nonConformanceActions={nonConformanceActions}
       operation={operation}
       procedure={procedure}
       job={job}
       thumbnailPath={thumbnailPath}
+      correctionName={correctionName}
       workCenter={workCenter}
     />
   );

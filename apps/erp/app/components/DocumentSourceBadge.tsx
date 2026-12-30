@@ -16,7 +16,7 @@ import type { ComponentProps, ReactNode } from "react";
  * size next to the provider's name (a "ramp" wordmark beside the word "Ramp").
  * The icon is 1:1 and pairs with the name the way an app icon should.
  *
- * Brand colours are fixed (#E4F222 on black), not `currentColor`: recolouring a
+ * Brand colors are fixed (#E4F222 on black), not `currentColor`: recoloring a
  * logo per theme would misrepresent the mark, and it carries its own contrast.
  */
 function RampSourceIcon(props: ComponentProps<"svg">) {
@@ -66,7 +66,7 @@ type DocumentSourceBadgeProps = {
  *
  * Deliberately document-agnostic — it takes strings, not a reimbursement — so
  * the charge detail surface can render the identical field
- * (`.ai/specs/2026-09-23-editable-imported-spend-documents.md`).
+ * (`.ai/specs/implemented/2026-09-23-editable-imported-spend-documents.md`).
  *
  * The mark comes from `SOURCE_ICONS` above when the provider has a square app
  * icon, else the integration config's wordmark `logo`. The NAME always comes

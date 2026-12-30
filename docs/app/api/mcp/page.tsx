@@ -83,7 +83,7 @@ const FAQ: FaqEntry[] = [
   },
   {
     q: "Is there a rate limit?",
-    a: "Each key has its own limit and window — 60 requests per minute by default. It's platform-controlled: the Rate Limit column in Settings → API Keys shows the limit in force, but there's no field to change it. Go over it and calls return 429 with X-RateLimit-* and Retry-After headers telling the client when to retry."
+    a: "Each key has its own limit — 20 requests per minute for a new key, shown in the Rate Limit column in Settings → API Keys — and all of a company's keys share 60 requests per minute. Both are platform-controlled, with no field to change them; contact Carbon support to raise them for your company. Go over either and calls return 429 with X-RateLimit-* and Retry-After headers telling the client when to retry."
   },
   {
     q: "I'm getting 401 Unauthorized",
@@ -137,10 +137,9 @@ export default async function ConnectOverMcpPage() {
 
       <H2 id="discovery">Discovery</H2>
       <P>
-        The server does not register all{" "}
-        {toolCounts().total.toLocaleString()} operations as tools — that
-        would flood a model's context. It exposes three meta-tools instead, and
-        the model loads only what a task needs:
+        The server does not register all {toolCounts().total.toLocaleString()}{" "}
+        operations as tools — that would flood a model's context. It exposes
+        five meta-tools instead, and the model loads only what a task needs:
       </P>
       <Table>
         <Row head cols="150px 1fr" cells={["Meta-tool", "What it does"]} />
@@ -161,17 +160,35 @@ export default async function ConnectOverMcpPage() {
         <Row
           cols="150px 1fr"
           cells={[
-            <Code key="c">call_tool</Code>,
-            "Invoke an operation by name with its arguments."
+            <Code key="r">call_read_tool</Code>,
+            "Invoke a READ operation by name with its arguments. Marked read-only."
+          ]}
+        />
+        <Row
+          cols="150px 1fr"
+          cells={[
+            <Code key="c">call_write_tool</Code>,
+            "Invoke a WRITE operation (one that creates or changes)."
+          ]}
+        />
+        <Row
+          cols="150px 1fr"
+          cells={[
+            <Code key="x">call_destructive_tool</Code>,
+            "Invoke a DESTRUCTIVE operation (one that deletes or removes)."
           ]}
         />
       </Table>
       <P>
+        Each call tool refuses the other classifications, so an approval rule
+        set per tool in your client is a rule per classification: let reads run
+        unasked and ask before a change.
+      </P>
+      <P>
         A typical flow is <Code>search_tools</Code> → <Code>describe_tool</Code>{" "}
-        → <Code>call_tool</Code>, which keeps the model's context lean no matter
-        how large the catalog grows. The same operations are also plain HTTP
-        endpoints — every one has a page of its own, listed by module in the
-        sidebar.
+        → a call tool, which keeps the model's context lean no matter how large
+        the catalog grows. The same operations are also plain HTTP endpoints —
+        every one has a page of its own, listed by module in the sidebar.
       </P>
 
       <H2 id="ask">What you can ask</H2>

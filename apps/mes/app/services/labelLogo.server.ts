@@ -10,7 +10,7 @@ import type {
 } from "@carbon/documents/labels";
 import { resolveLabelLogo as resolveLabelLogoBase } from "@carbon/documents/labels";
 import type { DocumentTemplate } from "@carbon/documents/template";
-import type { LabelSize } from "@carbon/utils";
+import type { LabelSize } from "@carbon/utils/labels";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type { ResolvedLabelLogo, ResolveLabelLogoOptions };
@@ -31,6 +31,10 @@ export function resolveLabelLogo(
 type CompanyLogoPaths = {
   logoLight: string | null;
   logoLightIcon: string | null;
+  /** The label's `company.*` variables, read in the same query. */
+  name: string;
+  city: string | null;
+  countryCode: string | null;
 };
 
 /**
@@ -48,7 +52,7 @@ export async function getCompanyLogoForLabel(
 ): Promise<CompanyLogoPaths | null> {
   const { data } = await client
     .from("company")
-    .select("logoLight, logoLightIcon")
+    .select("logoLight, logoLightIcon, name, city, countryCode")
     .eq("id", companyId)
     .maybeSingle();
 
@@ -61,6 +65,9 @@ export async function getCompanyLogoForLabel(
 
   return {
     logoLight: expand(data.logoLight),
-    logoLightIcon: expand(data.logoLightIcon)
+    logoLightIcon: expand(data.logoLightIcon),
+    name: data.name,
+    city: data.city,
+    countryCode: data.countryCode
   };
 }

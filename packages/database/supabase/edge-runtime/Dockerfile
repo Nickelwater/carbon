@@ -7,7 +7,7 @@
 #
 # In GovCloud, BASE_IMAGE must point at an ECR mirror of
 # supabase/edge-runtime — never Docker Hub.
-ARG BASE_IMAGE=supabase/edge-runtime:v1.69.6
+ARG BASE_IMAGE=supabase/edge-runtime:v1.74.0
 ARG DENO_IMAGE=denoland/deno:1.45.2
 
 # --- Module cache warm stage ---------------------------------------------
@@ -35,15 +35,21 @@ RUN apt-get update \
     && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
+# The base image runs as root and has no other user. The runtime runs as deno
+# (uid 1000), which owns /home/deno: a module the cache below misses is
+# fetched into DENO_DIR at run time.
+RUN useradd --uid 1000 --user-group --create-home --home-dir /home/deno deno
+
 # The main dispatcher (vendored from crbnos/supabase volumes/functions/main).
-COPY packages/database/supabase/edge-runtime/main /home/deno/functions/main
+COPY --chown=deno:deno packages/database/supabase/edge-runtime/main /home/deno/functions/main
 
 # The Carbon functions themselves.
-COPY packages/database/supabase/functions /home/deno/functions
+COPY --chown=deno:deno packages/database/supabase/functions /home/deno/functions
 
 # Pre-warmed module cache; DENO_DIR points the runtime's module loader at it.
-COPY --from=cache /deno-cache /home/deno/.deno-cache
+COPY --chown=deno:deno --from=cache /deno-cache /home/deno/.deno-cache
 ENV DENO_DIR=/home/deno/.deno-cache
 
+USER 1000:1000
 EXPOSE 9000
 CMD ["start", "--main-service", "/home/deno/functions/main"]

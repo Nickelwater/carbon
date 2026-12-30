@@ -3,36 +3,33 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error, notFound, useCarbon } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { Button, Heading } from "@carbon/react";
-import { redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
 import { Trans } from "@lingui/react/macro";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { LuChevronUp } from "react-icons/lu";
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import InfiniteScroll from "~/components/InfiniteScroll";
+import { getItemLedgerActivity } from "~/modules/inventory/inventory.utils";
+import type { ItemLedger } from "~/modules/inventory/types";
 import type {
   BalanceAnchor,
-  CollapsedItemLedger,
-  ItemLedger
-} from "~/modules/inventory";
+  CollapsedItemLedger
+} from "~/modules/inventory/ui";
 import {
   collapseTransferPairs,
-  getItemLedgerActivity,
-  getItemLedgerBalance,
   InventoryActivity,
   withRunningBalance
-} from "~/modules/inventory";
-import { getItem } from "~/modules/items";
-import { getLocationsList } from "~/modules/resources";
-import { getUserDefaults } from "~/modules/users/users.server";
+} from "~/modules/inventory/ui";
+import { getUserDefaults } from "~/modules/users/users.service";
 import { path } from "~/utils/path";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId, userId } = await requirePermissions(request, {
-    view: "inventory"
+  const { client, companyId, userId, api } = await authorize(request, {
+    "inventory.quantities": "View"
   });
 
   const { itemId } = params;
@@ -59,7 +56,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   }
 
   if (!locationId) {
-    const locations = await getLocationsList(client, companyId);
+    const locations = await api.resources.getLocationsList({});
     if (locations.error || !locations.data?.length) {
       throw redirect(
         path.to.inventory,
@@ -110,9 +107,9 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
           .gt("entryNumber", anchorEntryNumber)
           .limit(1)
       : Promise.resolve({ data: [] as { id: string }[] }),
-    getItem(client, itemId),
+    api.items.getItem({ id: itemId }),
     anchorEntryNumber !== null
-      ? getItemLedgerBalance(client, {
+      ? api.inventory.getItemLedgerBalance({
           itemId,
           companyId,
           locationId,
@@ -142,7 +139,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     newestEntryNumber === undefined
       ? null
       : (anchoredBalance ??
-        (await getItemLedgerBalance(client, {
+        (await api.inventory.getItemLedgerBalance({
           itemId,
           companyId,
           locationId,
@@ -167,7 +164,21 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   };
 }
 
+/**
+ * The feed keeps the pages it has loaded in state, seeded from the loader. A
+ * reload for another location or highlight is a new feed: without the key it
+ * kept showing the first one, with the new one's paging cursors. An entry
+ * posted while the feed is open is deliberately not a new feed: remounting
+ * would drop the older pages already loaded and the scroll position.
+ */
 export default function ItemInventoryActivityRoute() {
+  const { itemId, locationId, highlightId } = useLoaderData<typeof loader>();
+  return (
+    <ItemInventoryActivity key={`${itemId}:${locationId}:${highlightId}`} />
+  );
+}
+
+function ItemInventoryActivity() {
   const {
     initialItemLedgers,
     itemId,
@@ -281,7 +292,7 @@ export default function ItemInventoryActivityRoute() {
   }, [carbon, itemId, companyId, locationId]);
 
   return (
-    <div className="w-full space-y-4 pt-6 px-4">
+    <div className="w-full space-y-4 pt-6 px-4 max-md:p-0">
       <Heading size="h2" className="mb-4">
         <Trans>Activity</Trans>
       </Heading>

@@ -26,10 +26,20 @@ type CompanySettings = Partial<
     | "allowLowercaseItemIds"
     | "digitalQuoteEnabled"
     | "digitalQuoteIncludesPurchaseOrders"
+    | "includeSupplierPartFiles"
+    | "mrpRunTime"
+    | "planningWeekStartDay"
+    | "requireBackflushStorageUnit"
+    | "requireCustomerContactEmail"
+    | "requirePromisedDateToFinalizePurchaseOrder"
+    | "requireSupplierContactEmail"
+    | "sequenceWeekNumbering"
+    | "serialNumberTiming"
     | "showBomExplorerReadableId"
     | "showCurrencyTrailingZeros"
     | "showCustomerReadableId"
     | "showSupplierReadableId"
+    | "useCalendarWeeks"
   >
 >;
 

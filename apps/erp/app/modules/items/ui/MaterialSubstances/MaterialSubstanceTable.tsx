@@ -23,6 +23,7 @@ import {
 import { useNavigate } from "react-router";
 import { Hyperlink, New, Table } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
+import type { InfiniteOptions } from "~/components/Table";
 import { usePermissions, useUrlParams } from "~/hooks";
 import { useCustomColumns } from "~/hooks/useCustomColumns";
 import { path } from "~/utils/path";
@@ -31,10 +32,11 @@ import type { Substance } from "../../types";
 type MaterialSubstancesTableProps = {
   data: Substance[];
   count: number;
+  infinite: InfiniteOptions;
 };
 
 const MaterialSubstancesTable = memo(
-  ({ data, count }: MaterialSubstancesTableProps) => {
+  ({ data, count, infinite }: MaterialSubstancesTableProps) => {
     const { t } = useLingui();
     const [params] = useUrlParams();
     const navigate = useNavigate();
@@ -61,6 +63,7 @@ const MaterialSubstancesTable = memo(
               </Hyperlink>
             ),
           meta: {
+            mobile: "P1",
             icon: <LuBookMarked />
           }
         },
@@ -69,6 +72,7 @@ const MaterialSubstancesTable = memo(
           header: t`Code`,
           cell: ({ row }) => row.original.code,
           meta: {
+            mobile: "P2",
             icon: <LuCode />
           }
         },
@@ -114,7 +118,8 @@ const MaterialSubstancesTable = memo(
             <MenuItem
               shortcut={MENU_ITEM_SHORTCUTS.edit}
               disabled={
-                !permissions.can("update", "parts") || row.companyId === null
+                !permissions.has({ "parts.substances": "Edit" }) ||
+                row.companyId === null
               }
               onClick={() => {
                 navigate(
@@ -128,7 +133,8 @@ const MaterialSubstancesTable = memo(
             <MenuItem
               shortcut={MENU_ITEM_SHORTCUTS.delete}
               disabled={
-                !permissions.can("delete", "parts") || row.companyId === null
+                !permissions.has({ "parts.substances": "Full" }) ||
+                row.companyId === null
               }
               destructive
               onClick={() => {
@@ -151,6 +157,7 @@ const MaterialSubstancesTable = memo(
     return (
       <Table<(typeof rows)[number]>
         data={data}
+        infinite={infinite}
         columns={columns}
         count={count}
         importCSV={[
@@ -160,7 +167,7 @@ const MaterialSubstancesTable = memo(
           }
         ]}
         primaryAction={
-          permissions.can("create", "parts") && (
+          permissions.has({ "parts.substances": "Create" }) && (
             <New
               label={t`Material Substance`}
               to={`${path.to.newMaterialSubstance}?${params.toString()}`}

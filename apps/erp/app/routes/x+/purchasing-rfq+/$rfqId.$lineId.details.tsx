@@ -3,33 +3,36 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, notFound } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
 import { getLogger } from "@carbon/logger";
 import type { JSONContent } from "@carbon/react";
-import { redirect } from "@carbon/utils";
+import { RecordOutlet } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import { Fragment } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { Outlet, useLoaderData, useParams } from "react-router";
+import { useLoaderData, useParams } from "react-router";
 import { CadModel, DeferredFiles } from "~/components";
 import { usePermissions, useRouteData } from "~/hooks";
-import type { PurchasingRFQ } from "~/modules/purchasing";
+import {
+  isRfqLocked,
+  purchasingRfqLineValidator
+} from "~/modules/purchasing/purchasing.models";
 import {
   getPurchasingRFQ,
   getPurchasingRFQLine,
   getSupplierInteractionLineDocuments,
-  isRfqLocked,
-  purchasingRfqLineValidator,
   upsertPurchasingRFQLine
-} from "~/modules/purchasing";
+} from "~/modules/purchasing/purchasing.service";
+import type { PurchasingRFQ } from "~/modules/purchasing/types";
 import { PurchasingRFQLineForm } from "~/modules/purchasing/ui/PurchasingRfq";
 import {
   SupplierInteractionLineDocuments,
   SupplierInteractionLineNotes
 } from "~/modules/purchasing/ui/SupplierInteraction";
-import { getModelByItemId } from "~/modules/shared";
+import { getModelByItemId } from "~/modules/shared/shared.service";
 import { setCustomFields } from "~/utils/form";
 import { requireUnlocked } from "~/utils/lockedGuard.server";
 import { path } from "~/utils/path";
@@ -37,9 +40,7 @@ import { path } from "~/utils/path";
 const logger = getLogger("erp", "purchasing-rfq-line-details");
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { companyId } = await requirePermissions(request, {
-    view: "purchasing"
-  });
+  const { companyId } = await authorize(request, { "purchasing.rfqs": "View" });
 
   const { rfqId, lineId } = params;
   if (!rfqId) throw new Error("Could not find rfqId");
@@ -87,11 +88,11 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client: viewClient } = await requirePermissions(request, {
-    view: "purchasing"
+  const { client: viewClient } = await authorize(request, {
+    "purchasing.rfqs": "View"
   });
-  const { client, companyId, userId } = await requirePermissions(request, {
-    update: "purchasing"
+  const { client, companyId, userId } = await authorize(request, {
+    "purchasing.rfqs": "Edit"
   });
 
   const { rfqId, lineId } = params;
@@ -116,7 +117,6 @@ export async function action({ request, params }: ActionFunctionArgs) {
     return validationError(validation.error);
   }
 
-  // biome-ignore lint/correctness/noUnusedVariables: suppressed due to migration
   const { id, ...d } = validation.data;
 
   const updateLine = await upsertPurchasingRFQLine(client, {
@@ -192,7 +192,9 @@ export default function PurchasingRFQLine() {
         )}
       </DeferredFiles>
       <CadModel
-        isReadOnly={isReadOnly || !permissions.can("update", "purchasing")}
+        isReadOnly={
+          isReadOnly || !permissions.has({ "purchasing.rfqs": "Edit" })
+        }
         metadata={{
           purchasingRfqLineId: line.id ?? undefined,
           itemId: line.itemId ?? undefined
@@ -203,7 +205,7 @@ export default function PurchasingRFQLine() {
         viewerClassName="aspect-square min-h-[420px] max-h-[70vh]"
       />
 
-      <Outlet />
+      <RecordOutlet />
     </Fragment>
   );
 }

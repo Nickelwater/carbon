@@ -3,17 +3,17 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
-import { sendEmail } from "@carbon/lib/email.server";
 import { NonRetriableError } from "inngest";
+import { sendCompanyEmail } from "../../../email/company-email";
 import { inngest } from "../../client";
 import { emailDeliveryFailure } from "./delivery-failure";
 
 export const sendEmailFunction = inngest.createFunction(
   {
     id: "send-email",
-    retries: 3
+    retries: 3,
+    triggers: { event: "carbon/send-email" }
   },
-  { event: "carbon/send-email" },
   async ({ event, step, logger }) => {
     const payload = event.data;
 
@@ -43,20 +43,29 @@ export const sendEmailFunction = inngest.createFunction(
 
     const result = await step.run("send-email", async () => {
       logger.info("Email Job");
-      const response = await sendEmail({
-        attachments: payload.attachments,
-        cc: ccRecipients,
-        html: payload.html,
-        replyTo: payload.from,
-        subject: payload.subject,
-        text: payload.text,
-        to: toRecipients
-      });
+      // Every company email follows the company's Email settings; `from` on
+      // the event is the person replies should reach.
+      const response = await sendCompanyEmail(
+        getCarbonServiceRole(),
+        payload.companyId,
+        {
+          attachments: payload.attachments,
+          cc: ccRecipients,
+          document: payload.document === true,
+          headers: payload.headers,
+          html: payload.html,
+          replyTo: payload.from || undefined,
+          subject: payload.subject,
+          text: payload.text,
+          to: toRecipients
+        }
+      );
       // Retry only what provably never reached the relay; everything else is
       // terminal, because a replay of an ambiguous failure is how one click
       // becomes three copies in the customer's inbox.
       if (response.error) throw emailDeliveryFailure(response.error);
-      // data is null when SMTP is not configured — email is disabled.
+      // data is null when nothing was sent: no transport, or a sandbox
+      // company with nobody of its own among the recipients.
       return response.data;
     });
 
@@ -75,7 +84,7 @@ export const sendEmailFunction = inngest.createFunction(
           p_user_id: tracking.userId
         });
         if (error) {
-          console.error("Failed to record notification delivery", error);
+          logger.error("Failed to record notification delivery", { error });
           throw error;
         }
       });

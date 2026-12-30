@@ -11,7 +11,7 @@ import { sql } from "kysely";
 import { listBucketFilesRecursive } from "../../../backups/storage";
 import { getJobDatabaseClient, type JobDatabase } from "../../../db";
 import { inngest } from "../../client";
-import type { Manifest } from "./company-backup";
+import type { ColumnInfo, Manifest } from "./company-backup";
 import {
   BACKUP_INTEGRATION,
   BACKUP_KIND,
@@ -29,7 +29,6 @@ import {
   mapWithConcurrency,
   type ScopeExclusions,
   type ScopeViolation,
-  STORAGE_BUCKET,
   selectExportableTables,
   serializeTable,
   writeBackupManifest
@@ -49,6 +48,13 @@ const MAX_STORAGE_TOTAL_BYTES = 1024 * 1024 * 1024;
 const TABLE_CONCURRENCY = 6;
 
 type ServiceRole = ReturnType<typeof getCarbonServiceRole>;
+
+/** A timestamp as text: a JS Date keeps no microseconds, and shifts a timestamp
+ *  that has no time zone by the process's own. */
+const backupColumn = (column: ColumnInfo) =>
+  column.udtName === "timestamp" || column.udtName === "timestamptz"
+    ? sql`${sql.id(column.name)}::text AS ${sql.id(column.name)}`
+    : sql.id(column.name);
 
 /**
  * Build a company backup as a folder of small objects under `exports/<name>/`:
@@ -155,7 +161,7 @@ export async function buildCompanyBackup(
       const shared = exclusions.summary.filter(
         (e) => byName.get(e.table)?.scopeColumn === "companyGroupId"
       );
-      log.warn("Company export skipping out-of-scope rows", {
+      log.warning("Company export skipping out-of-scope rows", {
         companyId,
         excludedRows: exclusions.summary,
         ...(shared.length > 0
@@ -193,7 +199,7 @@ export async function buildCompanyBackup(
     // transitively-scoped child tables (contacts, line prices, …) filter through
     // their parent FK — see buildScopeFilter.
     const result = await sql<Record<string, unknown>>`
-      SELECT ${sql.join(columns.map((c) => sql.id(c.name)))}
+      SELECT ${sql.join(columns.map(backupColumn))}
       FROM ${sql.id(table.name)}
       WHERE ${buildScopeFilter(table, byName, companyId, companyGroupId)}${ledgerFilter}${exclusionFilter}
     `.execute(db);
@@ -247,21 +253,11 @@ export async function buildCompanyBackup(
 
   if (includeStorage === "all") {
     let totalBytes = 0;
-    // Assets live in the company's own bucket; files uploaded before the
-    // per-company bucket migration still live in the legacy shared bucket.
-    // Union both listings (same keys), preferring the company bucket's copy.
-    const [companyPaths, legacyPaths] = await Promise.all([
-      listBucketFilesRecursive(
-        client,
-        getCompanyPrivateBucket(companyId),
-        companyId
-      ),
-      listBucketFilesRecursive(client, STORAGE_BUCKET, companyId)
-    ]);
-    const byPath = new Map<string, { path: string; size: number }>();
-    for (const file of legacyPaths) byPath.set(file.path, file);
-    for (const file of companyPaths) byPath.set(file.path, file);
-    const paths = Array.from(byPath.values());
+    const paths = await listBucketFilesRecursive(
+      client,
+      getCompanyPrivateBucket(companyId),
+      companyId
+    );
     for (const file of paths) {
       const included = totalBytes + file.size <= MAX_STORAGE_TOTAL_BYTES;
       if (included) {
@@ -364,9 +360,9 @@ export const companyExportFunction = inngest.createFunction(
   {
     id: "company-export",
     retries: 1,
-    concurrency: { key: "event.data.companyId", limit: 1 }
+    concurrency: { key: "event.data.companyId", limit: 1 },
+    triggers: { event: "carbon/company-export" }
   },
-  { event: "carbon/company-export" },
   async ({ event, step, logger }) => {
     const { companyId, userId, label, includeStorage, skipCorrupted } =
       event.data;
@@ -423,6 +419,7 @@ export const companyExportFunction = inngest.createFunction(
         const assets = await copyAssetsToBackup(
           client,
           {
+            companyId,
             sourcePaths: assetSourcePaths,
             destBucket: companyId,
             destPrefix: backupAssetsDir(name)

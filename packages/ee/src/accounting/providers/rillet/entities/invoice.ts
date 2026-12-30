@@ -2,7 +2,7 @@
 // Carbon Enterprise file, licensed only under the Carbon Commercial License
 // (packages/ee/LICENSE). Not AGPL. Running, modifying, or copying it beyond those terms requires a commercial license.
 
-import { datetime } from "@carbon/utils";
+import { datetime } from "@carbon/utils/datetime";
 import {
   JournalEntrySyncError,
   toPostingDateString
@@ -10,12 +10,15 @@ import {
 import {
   assertNoAssetDisposalComponents,
   buildSalesDocumentComponents,
-  hasRevenueComponent,
+  hasSalesRevenueComponent,
+  hasServiceRevenueComponent,
+  isServiceRevenueComponent,
   type SalesDocumentComponents
 } from "../../../core/sales-document-components";
 import {
   loadSalesInvoices,
   requirePostedSalesAccountId,
+  requirePostedServiceRevenueAccountId,
   requirePostedShippingAccountId
 } from "../../../core/sales-invoice-source";
 import type { Accounting, ShouldSyncContext } from "../../../core/types";
@@ -74,9 +77,10 @@ const SYNCABLE_STATUSES: Accounting.SalesInvoice["status"][] = [
  * Map a Carbon sales invoice to the Rillet revenue recognition create payload. Pure —
  * exported for tests.
  *
- * Every line references one of TWO synthetic products — `salesProductRemoteId`
- * for merchandise, `shippingProductRemoteId` for shipping — each standing for
- * the posted revenue ACCOUNT rather than a Carbon item. Rillet requires
+ * Every line references a synthetic product — `salesProductRemoteId` for
+ * merchandise, `serviceProductRemoteId` for a service job's lines,
+ * `shippingProductRemoteId` for shipping — each standing for the posted
+ * revenue ACCOUNT rather than a Carbon item. Rillet requires
  * `product_id` on every line, but Carbon posts all merchandise revenue to a
  * single account, so per-item products bought no GL fidelity and mirrored the
  * whole parts catalog into Rillet.
@@ -112,6 +116,8 @@ export function mapSalesInvoiceToRilletInvoice(args: {
   shippingAccountCode: string | null;
   customerRemoteId: string;
   salesProductRemoteId: string | null;
+  /** The product for the Service Revenue account; a service job's components. */
+  serviceProductRemoteId: string | null;
   subsidiaryId: string | null;
   companyId: string;
   /** Link back to the Carbon invoice — REQUIRED by Rillet on
@@ -130,7 +136,9 @@ export function mapSalesInvoiceToRilletInvoice(args: {
       component.kind === "LineShipping" || component.kind === "HeaderShipping";
     const productId = shipping
       ? args.shippingProductRemoteId
-      : args.salesProductRemoteId;
+      : isServiceRevenueComponent(component)
+        ? args.serviceProductRemoteId
+        : args.salesProductRemoteId;
     if (!productId || (shipping && !args.shippingAccountCode))
       throw new JournalEntrySyncError({
         errorCode: "UNMAPPED_ACCOUNTS",
@@ -194,6 +202,58 @@ export function mapSalesInvoiceToRilletInvoice(args: {
   };
 }
 
+function hasShippingComponent(document: SalesDocumentComponents): boolean {
+  return document.components.some(
+    (line) => line.kind === "LineShipping" || line.kind === "HeaderShipping"
+  );
+}
+
+/**
+ * The account and component preflight of one invoice push. It throws every
+ * refusal before the caller writes a dependency: pushing the customer first
+ * left a counterparty in the customer's Rillet books for an invoice Rillet
+ * would never receive. Pure — exported for tests.
+ */
+export function planRilletInvoicePush(args: {
+  local: Accounting.SalesInvoice;
+  document: SalesDocumentComponents;
+  /** Carbon account id → Rillet code; read when the invoice has shipping. */
+  accountCodes: ReadonlyMap<string, string> | undefined;
+}): {
+  shippingAccount: { id: string; code: string } | null;
+  salesRevenueAccountId: string | null;
+  serviceRevenueAccountId: string | null;
+} {
+  const { local, document } = args;
+  preflightRilletComponents(document);
+  let shippingAccount: { id: string; code: string } | null = null;
+  if (hasShippingComponent(document)) {
+    const id = requirePostedShippingAccountId(local);
+    const code = args.accountCodes?.get(id);
+    if (!code)
+      throw new JournalEntrySyncError({
+        errorCode: "UNMAPPED_ACCOUNTS",
+        warning: true,
+        message:
+          "Cannot sync invoice: original Shipping Revenue account has no Rillet mapping",
+        metadata: { invoiceId: local.id, unmappedAccountIds: [id] }
+      });
+    shippingAccount = { id, code };
+  }
+  // A fixed-asset disposal has no sales-revenue posting to replay, so it is
+  // refused rather than bound to the sales product and reported as revenue.
+  assertNoAssetDisposalComponents(document);
+  return {
+    shippingAccount,
+    salesRevenueAccountId: hasSalesRevenueComponent(document.components)
+      ? requirePostedSalesAccountId(local)
+      : null,
+    serviceRevenueAccountId: hasServiceRevenueComponent(document.components)
+      ? requirePostedServiceRevenueAccountId(local)
+      : null
+  };
+}
+
 export class RilletSalesInvoiceSyncer extends RilletTransactionSyncer<
   Accounting.SalesInvoice,
   Rillet.Invoice,
@@ -208,10 +268,7 @@ export class RilletSalesInvoiceSyncer extends RilletTransactionSyncer<
   >;
   private shippingItemSyncerPromise?: Promise<RilletItemSyncer>;
 
-  private async getShippingAccount(
-    local: Accounting.SalesInvoice
-  ): Promise<{ id: string; code: string }> {
-    const id = requirePostedShippingAccountId(local);
+  private getShippingAccountCodes() {
     this.shippingAccountCodesPromise ??= loadRilletAccountCodesById(
       this.database,
       {
@@ -222,16 +279,7 @@ export class RilletSalesInvoiceSyncer extends RilletTransactionSyncer<
       this.shippingAccountCodesPromise = undefined;
       throw error;
     });
-    const code = (await this.shippingAccountCodesPromise).get(id);
-    if (!code)
-      throw new JournalEntrySyncError({
-        errorCode: "UNMAPPED_ACCOUNTS",
-        warning: true,
-        message:
-          "Cannot sync invoice: original Shipping Revenue account has no Rillet mapping",
-        metadata: { invoiceId: local.id, unmappedAccountIds: [id] }
-      });
-    return { id, code };
+    return this.shippingAccountCodesPromise;
   }
 
   private getShippingItemSyncer(): Promise<RilletItemSyncer> {
@@ -261,11 +309,11 @@ export class RilletSalesInvoiceSyncer extends RilletTransactionSyncer<
   // 1. LOCAL FETCH (Single + Batch)
   // =================================================================
 
-  protected isVoided(local: Accounting.SalesInvoice): boolean {
+  protected override isVoided(local: Accounting.SalesInvoice): boolean {
     return local.status === "Voided";
   }
 
-  protected async deleteRemote(remoteId: string): Promise<void> {
+  protected override async deleteRemote(remoteId: string): Promise<void> {
     await this.rilletProvider.deleteInvoice(remoteId);
   }
 
@@ -309,7 +357,7 @@ export class RilletSalesInvoiceSyncer extends RilletTransactionSyncer<
   // 3. SHOULD SYNC (posted-invoice gate)
   // =================================================================
 
-  protected shouldSync(
+  protected override shouldSync(
     context: ShouldSyncContext<Accounting.SalesInvoice, Rillet.Invoice>
   ): boolean | string {
     if (context.direction === "pull") {
@@ -333,23 +381,13 @@ export class RilletSalesInvoiceSyncer extends RilletTransactionSyncer<
     local: Accounting.SalesInvoice
   ): Promise<RilletInvoiceCreate> {
     const document = buildSalesDocumentComponents(local);
-    preflightRilletComponents(document);
-    const hasShipping = document.components.some(
-      (line) => line.kind === "LineShipping" || line.kind === "HeaderShipping"
-    );
-    const shippingAccount = hasShipping
-      ? await this.getShippingAccount(local)
-      : null;
-    // A fixed-asset disposal has no sales-revenue posting to replay, so it is
-    // refused rather than bound to the sales product and reported as revenue.
-    // Both refusals are PURE and run before any dependency write: pushing the
-    // customer first left a counterparty in the customer's Rillet books for an
-    // invoice Rillet would never receive. Xero already ordered it this way; QBO
-    // had the same defect and was fixed alongside this.
-    assertNoAssetDisposalComponents(document);
-    const salesRevenueAccountId = hasRevenueComponent(document.components)
-      ? requirePostedSalesAccountId(local)
-      : null;
+    const plan = planRilletInvoicePush({
+      local,
+      document,
+      accountCodes: hasShippingComponent(document)
+        ? await this.getShippingAccountCodes()
+        : undefined
+    });
 
     const customerRemoteId = await this.ensureDependencySynced(
       "customer",
@@ -362,16 +400,31 @@ export class RilletSalesInvoiceSyncer extends RilletTransactionSyncer<
     // merchandise), so the item bought no GL fidelity while dragging the entire
     // parts catalog into Rillet Products. The account is replayed from the
     // POSTED journal, so a historical invoice keeps its own account.
-    const salesProductRemoteId = salesRevenueAccountId
-      ? await (await this.getShippingItemSyncer()).ensureSalesProduct({
-          revenueAccountId: salesRevenueAccountId,
+    const salesProductRemoteId = plan.salesRevenueAccountId
+      ? await (
+          await this.getShippingItemSyncer()
+        ).ensureSalesProduct({
+          revenueAccountId: plan.salesRevenueAccountId,
           baseCurrencyCode: local.baseCurrencyCode,
           baseCurrencyDecimals: local.baseCurrencyDecimalPlaces
         })
       : null;
-    const shippingProductRemoteId = shippingAccount
-      ? await (await this.getShippingItemSyncer()).ensureShippingProduct({
-          shippingAccountId: shippingAccount.id,
+    // A second synthetic product when the Service Revenue account differs;
+    // the same product when the posting fell back to the Sales account.
+    const serviceProductRemoteId = plan.serviceRevenueAccountId
+      ? await (
+          await this.getShippingItemSyncer()
+        ).ensureSalesProduct({
+          revenueAccountId: plan.serviceRevenueAccountId,
+          baseCurrencyCode: local.baseCurrencyCode,
+          baseCurrencyDecimals: local.baseCurrencyDecimalPlaces
+        })
+      : null;
+    const shippingProductRemoteId = plan.shippingAccount
+      ? await (
+          await this.getShippingItemSyncer()
+        ).ensureShippingProduct({
+          shippingAccountId: plan.shippingAccount.id,
           baseCurrencyCode: local.baseCurrencyCode,
           baseCurrencyDecimals: local.baseCurrencyDecimalPlaces
         })
@@ -387,7 +440,8 @@ export class RilletSalesInvoiceSyncer extends RilletTransactionSyncer<
       document,
       shippingProductRemoteId,
       salesProductRemoteId,
-      shippingAccountCode: shippingAccount?.code ?? null,
+      serviceProductRemoteId,
+      shippingAccountCode: plan.shippingAccount?.code ?? null,
       customerRemoteId,
       subsidiaryId: this.rilletProvider.subsidiaryId,
       companyId: this.companyId,

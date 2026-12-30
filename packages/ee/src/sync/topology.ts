@@ -23,7 +23,7 @@ import {
 } from "./capabilities";
 
 /** An integration's behavioural role. Mirrors `IntegrationConfig.providerRole`. */
-export type ProviderRole = "accounting" | "spend";
+export type ProviderRole = "accounting" | "spend" | "oee";
 
 /**
  * The registry slice this core needs, INJECTED rather than imported.
@@ -171,13 +171,4 @@ export function buildIntegrationTopology(
   };
 
   return { accounting, spend, ledgerOwnership, identityScope };
-}
-
-/** True when any family is posted by something other than Carbon. */
-export function hasDelegatedLedgerFamily(
-  topology: IntegrationTopology
-): boolean {
-  return Object.values(topology.ledgerOwnership).some(
-    (owner) => owner.kind === "external"
-  );
 }

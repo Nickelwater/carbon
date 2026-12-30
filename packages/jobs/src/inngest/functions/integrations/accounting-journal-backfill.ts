@@ -20,6 +20,7 @@
  * that job. It is provider-agnostic here and reachable on its own.
  */
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
+import { GL_JOURNAL_STATUSES } from "@carbon/database/accounting-posting";
 import {
   getAccountingIntegration,
   isAccountingSyncEnabled,
@@ -58,9 +59,9 @@ export const accountingJournalBackfillFunction = inngest.createFunction(
     retries: 3,
     // One at a time per company: two runs would page the same journals and
     // race on the same idempotency keys.
-    concurrency: { key: "event.data.companyId", limit: 1 }
+    concurrency: { key: "event.data.companyId", limit: 1 },
+    triggers: { event: "carbon/accounting-journal-backfill" }
   },
-  { event: "carbon/accounting-journal-backfill" },
   async ({ event, step, runId }) => {
     const payload = JournalBackfillPayloadSchema.parse(event.data);
 
@@ -114,7 +115,7 @@ export const accountingJournalBackfillFunction = inngest.createFunction(
           .from("journal")
           .select("id, sourceType, status, reversalOfId")
           .eq("companyId", payload.companyId)
-          .in("status", ["Posted", "Reversed"])
+          .in("status", GL_JOURNAL_STATUSES)
           .is("reversalOfId", null)
           .gte("postingDate", syncFromDate)
           .order("id", { ascending: true })

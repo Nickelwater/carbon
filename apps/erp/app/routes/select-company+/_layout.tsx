@@ -5,7 +5,7 @@
 import { getMESUrl } from "@carbon/auth";
 import { requireAuthSession } from "@carbon/auth/session.server";
 import { TooltipProvider } from "@carbon/react";
-import { redirectExternal } from "@carbon/utils";
+import { redirectExternal } from "@carbon/utils/redirect";
 import type { LoaderFunctionArgs } from "react-router";
 import { Outlet } from "react-router";
 
@@ -24,7 +24,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 export default function SelectCompanyLayout() {
   return (
     <TooltipProvider>
-      <div className="flex h-screen w-screen items-center justify-center bg-background p-4">
+      <div className="min-h-screen w-full bg-card">
         <Outlet />
       </div>
     </TooltipProvider>

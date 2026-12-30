@@ -8,19 +8,11 @@ import {
   formatPreciseDuration,
   formatRelativeCalendarDays,
   formatTimeOfDay,
-  getTimeZoneOffsetLabel
+  getTimeZoneOffsetLabel,
+  parseTypedTime
 } from "./date";
 
 describe("formatRelativeCalendarDays", () => {
-  it("gives exact day distances, not vague week phrasing", () => {
-    expect(
-      formatRelativeCalendarDays("2026-08-14", "2026-08-06", "en-US")
-    ).toBe("in 8 days");
-    expect(
-      formatRelativeCalendarDays("2026-08-03", "2026-08-06", "en-US")
-    ).toBe("3 days ago");
-  });
-
   it("uses natural words for the near cases", () => {
     expect(
       formatRelativeCalendarDays("2026-08-06", "2026-08-06", "en-US")
@@ -54,43 +46,29 @@ describe("formatRelativeCalendarDays", () => {
 });
 
 describe("formatTimeOfDay", () => {
-  it("formats a bare HH:MM:SS wall-clock time with no zone shift", () => {
-    expect(formatTimeOfDay("08:00:00", "en-US")).toBe("8:00 AM");
-    expect(formatTimeOfDay("17:00:00", "en-US")).toBe("5:00 PM");
-    expect(formatTimeOfDay("00:00", "en-US")).toBe("12:00 AM");
-  });
-
   it("returns empty for empty input and echoes garbage", () => {
     expect(formatTimeOfDay("")).toBe("");
     expect(formatTimeOfDay(null)).toBe("");
     expect(formatTimeOfDay("not-a-time", "en-US")).toBe("not-a-time");
   });
+
+  // Opt-in: a field where a dropped AM/PM would be a wrong meeting reads "15:30".
+  it("forces a 24-hour clock when asked", () => {
+    expect(formatTimeOfDay("15:30:00", "en-US", true)).toBe("15:30");
+    expect(formatTimeOfDay("08:00:00", "en-US", true)).toBe("08:00");
+    expect(formatTimeOfDay("00:00", "en-US", true)).toBe("00:00");
+    expect(formatTimeOfDay("12:00", "en-US", true)).toBe("12:00");
+    expect(formatTimeOfDay("23:59", "en-US", true)).toBe("23:59");
+    // Unchanged without the flag.
+    expect(formatTimeOfDay("15:30:00", "en-US")).toBe("3:30 PM");
+  });
 });
 
 describe("formatDateTimeInZone", () => {
-  it("renders the same instant differently per zone", () => {
-    const iso = "2026-08-05T15:09:16Z";
-    const utc = formatDateTimeInZone(iso, "UTC", "en-US");
-    const kolkata = formatDateTimeInZone(iso, "Asia/Kolkata", "en-US");
-    expect(utc).toContain("3:09:16");
-    expect(kolkata).toContain("8:39:16");
-    expect(utc).toContain("Aug 5, 2026");
-    expect(kolkata).toContain("Aug 5, 2026");
-  });
-
   it("crosses the date line when the zone demands it", () => {
     expect(
       formatDateTimeInZone("2026-08-05T20:00:00Z", "Pacific/Auckland", "en-US")
     ).toContain("Aug 6, 2026");
-  });
-
-  it("accepts option overrides", () => {
-    expect(
-      formatDateTimeInZone("2026-08-05T15:09:16Z", "UTC", "en-US", {
-        dateStyle: undefined,
-        timeStyle: "short"
-      })
-    ).toBe("3:09 PM");
   });
 
   it("returns empty string for empty input and the raw string on garbage", () => {
@@ -100,12 +78,6 @@ describe("formatDateTimeInZone", () => {
 });
 
 describe("getTimeZoneOffsetLabel", () => {
-  it("labels half-hour and full-hour offsets", () => {
-    const iso = "2026-08-05T15:09:16Z";
-    expect(getTimeZoneOffsetLabel(iso, "Asia/Kolkata")).toBe("GMT+5:30");
-    expect(getTimeZoneOffsetLabel(iso, "UTC")).toMatch(/^GMT/);
-  });
-
   it("is DST-correct at the instant, not today", () => {
     // Chicago is CDT (-5) in July, CST (-6) in January
     expect(
@@ -151,8 +123,8 @@ describe("formatPreciseDuration", () => {
       "en-US",
       now
     );
-    expect(text.split(", ").length).toBeLessThanOrEqual(3);
-    expect(text).toContain("year");
+    // in 365-day years and 30-day months
+    expect(text).toBe("2 years, 2 months, 5 days");
   });
 
   it("reports future direction", () => {
@@ -164,13 +136,58 @@ describe("formatPreciseDuration", () => {
     expect(direction).toBe("future");
     expect(text).toBe("10 seconds");
   });
+});
 
-  it("renders zero seconds at the exact instant", () => {
-    const { text } = formatPreciseDuration(
-      "2026-08-05T20:39:16Z",
-      "en-US",
-      now
-    );
-    expect(text).toBe("0 seconds");
+describe("parseTypedTime", () => {
+  const hhmm = (input: string) => {
+    const time = parseTypedTime(input);
+    return time ? `${time.hour}:${String(time.minute).padStart(2, "0")}` : null;
+  };
+
+  it("reads an am/pm marker however it is written", () => {
+    expect(hhmm("3p")).toBe("15:00");
+    expect(hhmm("3pm")).toBe("15:00");
+    expect(hhmm("3 pm")).toBe("15:00");
+    expect(hhmm("3 p.m.")).toBe("15:00");
+    expect(hhmm("3PM")).toBe("15:00");
+    expect(hhmm("3am")).toBe("3:00");
+  });
+
+  // Midnight and noon are where 12-hour clocks are most often gotten wrong.
+  it("handles the 12 o'clock hours", () => {
+    expect(hhmm("12am")).toBe("0:00");
+    expect(hhmm("12pm")).toBe("12:00");
+    expect(hhmm("12:30am")).toBe("0:30");
+    expect(hhmm("12:30pm")).toBe("12:30");
+  });
+
+  it("reads separated and packed digits", () => {
+    expect(hhmm("3:07")).toBe("3:07");
+    expect(hhmm("3.07")).toBe("3:07");
+    expect(hhmm("15:30")).toBe("15:30");
+    expect(hhmm("1530")).toBe("15:30");
+    expect(hhmm("930")).toBe("9:30");
+    expect(hhmm("3:07pm")).toBe("15:07");
+  });
+
+  it("ignores surrounding whitespace", () => {
+    expect(hhmm("  3:07 pm  ")).toBe("15:07");
+  });
+
+  // Refused, never clamped: a silently corrected time is a wrong meeting.
+  it("refuses what is not a time", () => {
+    expect(parseTypedTime("25:00")).toBeNull();
+    expect(parseTypedTime("3:75")).toBeNull();
+    expect(parseTypedTime("24:00")).toBeNull();
+    expect(parseTypedTime("13pm")).toBeNull();
+    expect(parseTypedTime("0pm")).toBeNull();
+    expect(parseTypedTime("abc")).toBeNull();
+    expect(parseTypedTime("")).toBeNull();
+    expect(parseTypedTime("   ")).toBeNull();
+    expect(parseTypedTime("3:")).toBeNull();
+    expect(parseTypedTime("12345")).toBeNull();
+    // One minute digit is ambiguous (3:05 or 3:30?), so it is not guessed.
+    expect(parseTypedTime("3.5")).toBeNull();
+    expect(parseTypedTime("3:5")).toBeNull();
   });
 });

@@ -3,6 +3,7 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { ValidatedForm } from "@carbon/form";
+import { useAction } from "@carbon/query";
 import {
   cn,
   ModalCard,
@@ -15,26 +16,26 @@ import {
   ModalCardTitle,
   toast
 } from "@carbon/react";
+import { getTestId } from "@carbon/testing";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { PostgrestResponse } from "@supabase/supabase-js";
-import { useEffect, useState } from "react";
-import { useFetcher } from "react-router";
+import { useState } from "react";
 import type { z } from "zod";
 import {
   CustomFormFields,
   Hidden,
   Input,
-  InputControlled,
   ItemPostingGroup,
   Select,
   Submit,
-  TextArea,
-  UnitOfMeasure
+  TextArea
 } from "~/components/Form";
 import { ReplenishmentSystemIcon } from "~/components/Icons";
-import { useCompanySettings, useNextItemId, usePermissions } from "~/hooks";
+import { usePermissions } from "~/hooks";
 import { path } from "~/utils/path";
 import {
+  EACH_UNIT_OF_MEASURE_CODE,
+  SERVICE_NAME_MAX_LENGTH,
   serviceReplenishmentSystems,
   serviceValidator
 } from "../../items.models";
@@ -42,36 +43,29 @@ import {
 type ServiceFormProps = {
   initialValues: z.infer<typeof serviceValidator> & { tags: string[] };
   type?: "card" | "modal";
+  open?: boolean;
   onClose?: () => void;
 };
-
-function startsWithLetter(value: string) {
-  return /^[A-Za-z]/.test(value);
-}
 
 const ServiceForm = ({
   initialValues,
   type = "card",
+  open = true,
   onClose
 }: ServiceFormProps) => {
-  const fetcher = useFetcher<PostgrestResponse<{ id: string }>>();
   const { t } = useLingui();
-
-  useEffect(() => {
-    if (type !== "modal") return;
-
-    if (fetcher.state === "loading" && fetcher.data?.data) {
+  // Only a modal reacts here: the page form's route handles its own result.
+  // A modal closed by hand mid-save already ran onClose: skip it and the toast.
+  // A failed save shows the route's flash, so there is no onError.
+  const fetcher = useAction<PostgrestResponse<{ id: string }>>({
+    onSuccess: () => {
+      if (type !== "modal" || !open) return;
       onClose?.();
       toast.success(t`Created service`);
-    } else if (fetcher.state === "idle" && fetcher.data?.error) {
-      toast.error(t`Failed to create service: ${fetcher.data.error.message}`);
     }
-  }, [fetcher.data, fetcher.state, onClose, type, t]);
+  });
 
-  const { id, onIdChange, loading } = useNextItemId("Service");
   const permissions = usePermissions();
-  const allowLowercaseItemIds =
-    useCompanySettings()?.allowLowercaseItemIds === true;
   const isEditing = !!initialValues.id;
 
   const [replenishmentSystem, setReplenishmentSystem] = useState<string>(
@@ -96,9 +90,10 @@ const ServiceForm = ({
 
   return (
     <ModalCardProvider type={type}>
-      <ModalCard onClose={onClose}>
-        <ModalCardContent>
+      <ModalCard open={open} onClose={onClose}>
+        <ModalCardContent size="large">
           <ValidatedForm
+            data-testid={getTestId("form", "service")}
             action={isEditing ? undefined : path.to.newService}
             method="post"
             validator={serviceValidator}
@@ -106,7 +101,9 @@ const ServiceForm = ({
             fetcher={fetcher}
           >
             <ModalCardHeader>
-              <ModalCardTitle>
+              <ModalCardTitle
+                aria-level={type === "card" && !isEditing ? 1 : undefined}
+              >
                 {isEditing ? t`Service Details` : t`New Service`}
               </ModalCardTitle>
               {!isEditing && (
@@ -119,6 +116,12 @@ const ServiceForm = ({
               <Hidden name="type" value={type} />
               <Hidden name="itemTrackingType" value="Non-Inventory" />
               <Hidden name="defaultMethodType" value={defaultMethodType} />
+              {/* A service is always counted in Each — see upsertService. */}
+              <Hidden
+                name="unitOfMeasureCode"
+                value={EACH_UNIT_OF_MEASURE_CODE}
+              />
+              {isEditing && <Hidden name="id" />}
               <div
                 className={cn(
                   "grid w-full gap-x-8 gap-y-4",
@@ -127,35 +130,14 @@ const ServiceForm = ({
                     : "grid-cols-1 md:grid-cols-2"
                 )}
               >
-                {isEditing ? (
-                  <Input name="id" label={t`Service ID`} isReadOnly />
-                ) : (
-                  <InputControlled
-                    name="id"
-                    label={t`Service ID`}
-                    helperText={
-                      startsWithLetter(id)
-                        ? t`Use ... to get the next service ID`
-                        : undefined
-                    }
-                    value={id}
-                    onChange={onIdChange}
-                    isDisabled={loading}
-                    isUppercase={!allowLowercaseItemIds}
-                    autoFocus
+                <div className="md:col-span-2">
+                  <Input
+                    name="name"
+                    label={t`Name`}
+                    characterLimit={SERVICE_NAME_MAX_LENGTH}
+                    autoFocus={!isEditing}
                   />
-                )}
-                <Input
-                  name="revision"
-                  label={t`Revision`}
-                  isReadOnly={isEditing}
-                />
-
-                <Input
-                  name="name"
-                  label={t`Short Description`}
-                  characterLimit={40}
-                />
+                </div>
                 <Select
                   name="replenishmentSystem"
                   label={t`Replenishment System`}
@@ -164,10 +146,6 @@ const ServiceForm = ({
                   onChange={(newValue) =>
                     setReplenishmentSystem(newValue?.value ?? "Buy")
                   }
-                />
-                <UnitOfMeasure
-                  name="unitOfMeasureCode"
-                  label={t`Unit of Measure`}
                 />
                 {!isEditing && (
                   <ItemPostingGroup
@@ -188,8 +166,8 @@ const ServiceForm = ({
                 isLoading={fetcher.state !== "idle"}
                 isDisabled={
                   isEditing
-                    ? !permissions.can("update", "parts")
-                    : !permissions.can("create", "parts")
+                    ? !permissions.has({ "parts.services": "Edit" })
+                    : !permissions.has({ "parts.services": "Create" })
                 }
               >
                 <Trans>Save</Trans>

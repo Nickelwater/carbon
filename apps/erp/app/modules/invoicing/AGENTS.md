@@ -1,216 +1,87 @@
 # Invoicing Module
 
-Five document families plus the AR/AP subledger: **sales invoices**, **purchase invoices**,
-**memos** (credit/debit), **payments** (AR receipts, AP disbursements, employee reimbursement
-payouts), **charges** (card transactions), and **reimbursements** — with settlement/
-application, aging, tie-out, and the receivables/payables workbenches on top.
+Sales invoices, purchase invoices, credit and debit memos, payments, card charges and employee reimbursements, with the settlements, aging and tie-out that make up the receivables and payables subledger.
 
-Largest module in the app: one `invoicing.service.ts` (4219 lines, 72 exports) and one
-`invoicing.models.ts`, per the one-service-per-module rule. `index.ts` re-exports ONLY
-`invoicing.models`, `invoicing.reports`, `invoicing.service`, `types`, `ui`. Two server-only
-helpers stay OUTSIDE that barrel (client components import it, and a `.server` module reaching
-the client graph fails the React Router build): `reimbursement.server.ts` — the ONE caller of
-`post-reimbursement` (`postReimbursement`/`voidReimbursement`) plus `linesBalanceHeader` /
-`REIMBURSEMENT_UNBALANCED_MESSAGE` — and `stripe-customer.server.ts` (+ the pure
-`stripe-customer.mapper.ts`) for Stripe Connect customer resolution.
-
-`invoicing.reports.ts` is pure calendar/aggregation math (`previousPeriod`, `aggregateSpend`)
-with no route consumer yet — only its own test. `ui/SalesInvoice/` has no `index.ts` and is NOT
-in `ui/index.ts`; `x+/sales-invoice+/` deep-imports it. Every other `ui/` folder (`Charge`,
-`Dashboard`, `Memo`, `Payment`, `PurchaseInvoice`, `Reimbursement`, `Workbench`) is barrel-exported.
-
-## Key Domain Concepts
-
-- **Invoice status** — `salesInvoiceStatusType` / `purchaseInvoiceStatusType`;
-  `is{Sales,Purchase}InvoiceLocked` = not Draft. **`Partially Paid` and `Overdue` are DERIVED**
-  in the `salesInvoices`/`purchaseInvoices` views from `invoiceSettlement`, and
-  `update{Sales,Purchase}InvoiceStatus` returns an error rather than writing either.
-  Base-status `Paid` is the manual/legacy/Xero "settled" signal, allowed by the route only
-  when accounting is disabled.
-- **Due date** — `computeInvoiceDateDue` anchors `paymentTerm.daysDue` by `calculationMethod`
-  (`Net` / `End of Month` / `Day of Month`, clamped). A missing term falls back to
-  `DEFAULT_PAYMENT_TERM` (Net 30); a term *query failure* throws so the caller aborts instead
-  of persisting a stale `dateDue`. The date math is `calculateDueDate` (`@carbon/utils`).
-- **Memo** — ONE `memo` table, and `direction` (`Credit`/`Debit`) is **orthogonal to party**:
-  all four combinations are legal (`memoDirection` carries both values; the table's only party
-  constraint is customer-XOR-supplier). `credit-memos.tsx` / `supplier-credits.tsx` filter on
-  the PARTY (`getMemos({ party })`) and offer direction as a separate filter;
-  `vendor-credits.tsx` redirects old links. The readable id comes from the `creditMemo` or
-  `debitMemo` sequence chosen by **direction**, not party.
-- **Payment — THREE payee kinds.** `paymentValidator` requires exactly one of `customerId` /
-  `supplierId` / `employeeId` (mirroring the DB `payment_party_check`). An `employeeId` payment
-  is a **reimbursement payout**: always `Disbursement`, never AR, never a refund. In
-  `replaceInvoiceSettlements` the `isReimbursement` arm targets `targetReimbursementId` ONLY and
-  refuses any discount, write-off, invoice/memo target, or cash-in direction; `isRefund` is
-  `!isReimbursement && cashIn !== isAR`, so a three-way party can't be misread as a refund.
-  `totalAmount` may be 0 — a payment can be a pure credit application.
-- **`invoiceSettlement`** — source is exactly one of `paymentId`/`memoId`; target exactly one of
-  FOUR (`targetSalesInvoiceId`, `targetPurchaseInvoiceId`, `targetMemoId`,
-  `targetReimbursementId` — the fourth added by `20260923231244`, which widened
-  `invoiceSettlement_target_check`). **`appliedAmount`, `discountAmount` and `writeOffAmount` are
-  company BASE currency; `sourceAmount` is the exact principal in the funding source's DOCUMENT
-  currency** (per the `COMMENT ON COLUMN` statements in
-  `20260908021155_accounting_posting_corrections.sql`) — getting that pair backwards is a live
-  money bug. `fxGainLossAmount` is GENERATED
-  (`appliedAmount * (sourceExchangeRate - targetExchangeRate)`); never write it.
-- **Charge** — renamed from `cardTransaction` by `20260922195151` (tables, enums, triggers, RLS,
-  sequence, and the `Card Transaction` journal-source label). Ramp-fed and **read-only in the
-  ERP**: list, drawer, void (`charges{,.$id,.$id.void}.tsx`). No `chargeValidator` and no
-  create/edit route — `post-charge` is invoked by
-  `packages/jobs/.../integrations/ramp-sync-card.ts`; only the void goes through the ERP. The
-  nav entry is NOT gated on a spend integration being connected.
-- **Reimbursement** — first-class as of `20260923231244`: `reimbursement` / `reimbursementLine` /
-  `reimbursementLineDimension`, Draft → Posted → Voided. **Imported from a spend tool, never
-  hand-created** — `reimbursementUpdateValidator` has no create counterpart, and
-  `check_reimbursement_draft_mutation` refuses a non-Draft INSERT, a non-Draft DELETE, and any
-  content change during the Draft→Posted flip. `ReimbursementEditForm` shows `currencyCode` and
-  `exchangeRate` **read-only on purpose**: they are the source transaction's facts, a
-  reimbursement has no `*.exchange-rate` route, and re-denominating an imported expense is not a
-  workflow. `linesBalanceHeader` (EPSILON — matching the server function's `requireLineSum`, NOT
-  its 0.01 journal tolerance) is the only pre-posting guard against posting an unbalanced
-  reimbursement; both `$reimbursementId.post.tsx` and `.edit.tsx` (`save-and-post`) call it.
-- **Party-contact gate** — `checkPartyContactRequirement`
-  (`~/modules/settings/party-contact.server`) runs at BOTH invoice post routes. The route's own
-  party read is `companyId`-scoped and **fails CLOSED**: an error or a missing row refuses the
-  post, because the helper returns `null` for a party with no id — so an unchecked read was the
-  gate's own bypass. The helper's own internal reads fail OPEN, per-read, and log every
-  degradation.
-
-## Safety
-
-### Always
-- MUST build the Kysely client in the ROUTE (`getDatabaseClient()` from
-  `~/services/database.server`) and pass it as `db` — `replaceInvoiceSettlements`,
-  `applyCreditsToInvoices`, `upsertReimbursementLines` and both `update*InvoiceLineOrder`
-  take `db: Kysely<KyselyDatabase>`. This service is barrel-exported to the browser
-  (`no-db-client-in-service`).
-- MUST re-assert Draft status inside every Kysely transaction with `forUpdate()` — Kysely
-  bypasses RLS; `replaceInvoiceSettlements` and `upsertReimbursementLines` both do.
-- MUST write `appliedAmount` in base currency and `sourceAmount` in the source document's
-  currency, converting with `toBaseAmount` / `toDocumentAmount` (`@carbon/utils`).
-- MUST recompute a balance or variance SERVER-side before acting on it —
-  `$reimbursementId.pay.tsx` re-reads `getOpenReimbursementsForEmployee`;
-  `{receivables,payables}.adjust.tsx` re-run the tie-out instead of trusting the form.
-- MUST resolve currency decimals from data (`getPaymentCurrencyConfiguration` →
-  `requireCurrencyDecimals`), never a literal scale.
-
-### Ask First
-- Changing the settlement columns or their XOR checks — `invoiceSettlement` is the only
-  ledger of what has been paid, and the aging/tie-out RPCs read it directly.
-- Adding a create path for a charge or a reimbursement — both are import-only by design and
-  the DB draft-mutation triggers enforce it.
-- Relaxing either invoice-post party-contact gate, or the `salesInvoicePostValidator` Stripe
-  refinements — they are what make the customer-confirmation step structurally mandatory
-  before a customer is created on a merchant's Stripe account.
-
-### Never
-- Derive `memo.direction` from the party. `MemoForm` did exactly that and force-submitted it
-  with `<Hidden value>` (which prefers `value` over `defaultValue`), overwriting the stored
-  direction on every save and making customer-Debit / supplier-Credit memos unauthorable.
-  `invoicing.models.test.ts` → `describe("memoValidator")` pins the contract.
-- Set `Partially Paid` or `Overdue` directly — they are view-derived from settlements.
-- Give an employee payment a discount, a write-off, an invoice/memo target, or a Receipt
-  direction — `replaceInvoiceSettlements` throws on each.
-- Edit a posted document. `isMemoLocked` / `isPaymentLocked` / `isReimbursementLocked` are all
-  "anything but Draft"; posting and voiding go through the `post-sales-invoice`,
-  `post-purchase-invoice`, `post-memo`, `post-payment`, `post-charge`, `post-reimbursement`
-  server functions — never a direct status write.
-- Re-export `reimbursement.server.ts` or `stripe-customer.server.ts` from `index.ts`.
-
-## Validation Commands
+## The rules are the test titles
 
 ```bash
-pnpm --filter erp exec vitest run app/modules/invoicing   # scoped: 9 files / 166 tests
-pnpm exec turbo run typecheck --filter=erp
-pnpm --filter erp test                                    # the whole app's vitest suite
+# Integration tests: run on every pull request
+cd tests && pnpm exec vitest list integration/invoicing
+# Unit tests beside the code
+cd apps/erp && pnpm exec vitest list app/modules/invoicing
 ```
 
-## Key Data Model
+- Browser flows: `tests/e2e/invoicing/`; what a test can make and do: `tests/e2e/records/invoicing/`. CI runs them only on demand (a `/e2e` comment), so a rule proven only there can break unseen.
+- Invoice posting, the cutover and the tax ledger are tested with accounting: `tests/integration/accounting/always-post-invoice.test.ts`, `tests/integration/accounting/tax-ledger.test.ts`, `tests/integration/accounting/activate-accounting/`.
+- Charges and reimbursements post from accounting: `tests/integration/accounting/post-charge/`, `tests/integration/accounting/post-reimbursement-transaction.test.ts`.
+- Rounding adjustment: `tests/integration/purchasing/purchase-invoice-rounding.test.ts`.
+- Two posts of one document at once: `tests/integration/platform/document-posting-concurrency.test.ts`.
+- SQL reads: `tests/integration/sql/invoice-line-gl-codes.test.sql`, `tests/integration/sql/sales-invoice-customer-names.test.sql`.
 
-| Table / View | Purpose |
-|---|---|
-| `salesInvoice` / `salesInvoices` (view) | AR header; view derives `balance`, `invoiceTotal`, `Partially Paid`/`Overdue`, `paymentTermName` |
-| `salesInvoiceLine` / `salesInvoiceLines` / `salesInvoiceLocations` (views) | AR lines (`salesInvoiceLineType` includes `Fixed Asset`) |
-| `salesInvoiceShipment` | Per-invoice shipping method/term/cost + incoterm |
-| `purchaseInvoice` / `purchaseInvoices` (view) | AP header; view derives `balance`, `orderTotal`, the derived statuses |
-| `purchaseInvoiceLine` / `purchaseInvoiceLines` (view) | AP lines (`purchaseInvoiceLineType` includes `G/L Account`) |
-| `purchaseInvoiceDelivery` | AP delivery terms |
-| `memo` | Credit/debit memos; customer XOR supplier, `direction` orthogonal to party |
-| `payment` | Receipts, disbursements, employee payouts (three-way `payment_party_check`) |
-| `invoiceSettlement` | Applications: one source × one of four targets; base-currency reliefs + generated `fxGainLossAmount` |
-| `charge` / `chargeLine` | Card charges (`chargeType`: Charge/Credit/Payment/Cashback/Repayment) |
-| `reimbursement` / `reimbursementLine` / `reimbursementLineDimension` | Employee expense payable, coding lines, dimension tags |
-| `paymentTerm`, `currency`, `company` | Due-date, decimals, and base-currency resolution |
+## Rules no test proves yet
 
-RPCs: `get_ar_aging`, `get_ap_aging`, `get_ar_tie_out`, `get_ap_tie_out`,
-`get_ar_open_by_customer`, `get_ap_open_by_supplier`, `get_next_sequence`.
+- Approving a force delete claims the request first, so a cancel or reject cannot run during it. A claim left for ten minutes can be taken again (`claimForceDeleteRequest`, `decideDocumentForceDelete`).
+- A force delete unapplies the document's settlements, then voids it, then deletes it (`unapplyForceDeleteSettlements`, `voidForceDeleteDocument`, `deleteForceDeleteDocument`).
+- Both invoice posts refuse when the read of the invoice's party fails or finds no row (`postSalesInvoice`, `postPurchaseInvoice`).
+- A reimbursement posts only when its lines sum to its header amount (`linesBalanceHeader`).
+- Reimbursement lines change only while the reimbursement is Draft (`upsertReimbursementLines`).
+- A payment term that cannot be read stops the write of a new due date. Only a missing term falls back to Net 30 (`computeInvoiceDateDue`).
+- An early payment discount applies only inside the term's discount window (`computeEarlyPaymentDiscounts`).
+- A tie-out adjustment is refused before the accounting cutover (`adjustTieOut`).
 
-## Validators → routes
+## Where to start reading
 
-| Validator | Used by |
-|---|---|
-| `salesInvoiceValidator` | `x+/sales-invoice+/{new,$invoiceId.details}.tsx` |
-| `salesInvoiceLineValidator` / `salesInvoiceShipmentValidator` | `$invoiceId.new`, `$invoiceId.$lineId.details`, `$invoiceId.shipment` |
-| `salesInvoicePostValidator` (+ `stripeCustomerActions`) | `x+/sales-invoice+/$invoiceId.post.tsx` |
-| `purchaseInvoiceValidator` | `x+/purchase-invoice+/{new,$invoiceId.details}.tsx` |
-| `purchaseInvoiceLineValidator` / `purchaseInvoiceDeliveryValidator` | `$invoiceId.new`, `$invoiceId.$lineId.details`, `$invoiceId.delivery` |
-| `memoValidator` | `x+/credits+/{new,$memoId}.tsx` |
-| `paymentValidator` | `x+/payments+/{new,$paymentId}.tsx` |
-| `invoiceSettlementValidator` (+ `invoiceSettlementBase` for `.omit()`) | `x+/payments+/$paymentId.applications.set.tsx` |
-| `reimbursementUpdateValidator` / `reimbursementLinesValidator` | `x+/reimbursements+/$reimbursementId.edit.tsx` |
-| `reimbursementPaymentValidator` | `$reimbursementId.pay.tsx` — 1:1 with Rillet's `POST /reimbursements/{id}/payments` |
+- Posting and its claim: `postSalesInvoice`, `postPurchaseInvoice` in `invoicing.server.ts`.
+- What a payment may apply to, per payee: `replaceInvoiceSettlements` (`invoicing.server.ts`).
+- The payment journal, its locks: `postPaymentTransaction` (`invoicing.service.ts`).
+- Dates: `backdatedIssueDate` (opening AR), `previewSalesInvoicePostingDate`, `resolvePurchasePostingDate`, `changePurchaseInvoicePostingDate`.
+- Memo tax legs: `planMemoTax` (`invoicing.service.ts`).
+- A posted line's account: `changeInvoiceLineAccount` (`invoicing.service.ts`).
+- The emergency delete: `decideDocumentForceDelete` (`invoicing.server.ts`).
+- Payment requests: building blocks in `packages/database/src/payment-requests.ts` (shared with the Ramp sync), the card in `ui/PaymentRequest/`. Spec: `.ai/specs/implemented/2026-11-23-supplier-payment-requests.md`.
 
-Charges have no validator; `x+/{sales,purchase}-invoice+/update.tsx` are bulk-field routes
-guarded by `requireUnlockedBulk`, not validators.
+## Domain terms
 
-## Key Service Functions
+- Partially Paid, Overdue — never stored by Carbon. The `salesInvoices` and `purchaseInvoices` views derive them from `invoiceSettlement`. A payment is the only way an invoice becomes paid here. An accounting provider pull may store Paid; the views then show Paid with a zero balance.
+- Memo direction — Credit or Debit, chosen apart from the party. A customer memo can be a Debit and a supplier memo a Credit. The readable id comes from the `creditMemo` or `debitMemo` sequence, by direction.
+- Memo amount — `memo.amount` is the gross, the amount that moves AR or AP. `memo.taxAmount` is the tax inside it. The server works tax out from the net and the code's rate; it never takes tax from a client or from a gross.
+- Settlement currencies — on `invoiceSettlement`, `appliedAmount`, `discountAmount` and `writeOffAmount` are company base currency. `sourceAmount` is the funding document's own currency. `fxGainLossAmount` is stored, not generated: the base carrying value the funding source releases less `appliedAmount` when cash comes in, the reverse when it goes out, positive a gain (`calculateSettlementFx`, called with `isAR: cashIn`).
+- Payee — a payment has exactly one of `customerId`, `supplierId` or `employeeId`. An employee payment is a reimbursement payout: cash out only, reimbursement targets only, no discount and no write-off.
+- Charge — a card transaction fed by Ramp. The ERP lists and voids it; it has no create or edit path.
+- Reimbursement — an employee expense imported from a spend tool, Draft → Posted → Voided. It has no create path, and its currency and rate are the source transaction's.
+- Line discount — `salesInvoiceLine.discountPercent` is a fraction from 0 to
+  1. The form and the API send percent points. It discounts quantity × unit price only, never add-ons or shipping. `unitPrice` stays the list price.
+- Lease line — a purchase invoice line of type `Lease`. It bills a lessee lease: `leaseId` names the lease, `leasePaymentId` the payment row it bills. A caller never sets `leasePaymentId`; only `createLeaseInvoices` does. A capitalized asset's payment debits the lease liability, a Short-Term one lease expense, and a line with no payment row variable lease expense (`resolveLeasePostingLine`).
+- Payment request — pay this much of a supplier invoice, or as a deposit of a purchase order, by this date. Planned → Ready → Sent → Paid, or Cancelled. Posting a purchase invoice makes one for its open balance when Ramp's invoice push is on.
+- Force delete — an Admin override for a document a user error has broken. It needs an approval, and it cleans up what holds the document instead of refusing.
 
-- `insertSalesInvoice` / `insertPurchaseInvoice` — allocate the sequence via
-  `get_next_sequence`, mint the `opportunity`, copy party payment/shipping defaults. Use these,
-  not a bare INSERT.
-- `createSalesInvoiceFromSalesOrder` / `createSalesInvoiceFromShipment` /
-  `createPurchaseInvoiceFromPurchaseOrder` — all three call the `convert` server function.
-- `computeInvoiceDateDue` / `computeEarlyPaymentDiscounts` — terms math (the due date itself is
-  `calculateDueDate` / `DEFAULT_PAYMENT_TERM` from `@carbon/utils`, shared with invoice posting);
-  discounts batch-load their terms in one query, never per invoice.
-- `replaceInvoiceSettlements` (Kysely) — replace-all for a Draft payment's applications; owns
-  the AR / AP / refund / reimbursement arm rules and the balance ceilings.
-- `applyCreditsToInvoices` (Kysely) — additive memo-sourced settlements, GL-neutral (the memos
-  already posted their own journals); v1 requires equal source and target rates.
-- `getAvailableCreditsForParty` / `getCompanyHasOpenCredits` / `getStagedCreditsForPayment` /
-  `getAvailableOnAccountCredit(Sources)` — the credits half of the payment composer.
-- `getInvoiceSettlementsForInvoice` / `getMemoApplications` — application history, fully paged.
-- `getOpenSalesInvoicesForCustomer` / `getOpenPurchaseInvoicesForSupplier` /
-  `getOpenReimbursementsForEmployee` — payable targets, one per payee kind.
-- `getArAging` / `getApAging` / `getArTieOut` / `getApTieOut` / `getArOpenByCustomer` /
-  `getApOpenBySupplier` — drive `x+/reports+/{ar,ap}-aging.tsx`,
-  `x+/invoicing+/{receivables,payables}.tsx` (`ARAPWorkbench`) and `_index.tsx`
-  (`InvoicingDashboard`).
-- `updateReimbursement` (Draft-scoped UPDATE) / `upsertReimbursementLines` (Kysely,
-  delete-then-reinsert; bind dimensions by `sequence`, never by returned row order) /
-  `getPaymentCurrencyConfiguration` (base currency + `currency.decimalPlaces`; throws when the
-  currency is not configured for the company group).
+## Never
 
-## Related Modules
+- Write an invoice, memo, payment, charge or reimbursement status directly. Post and void through the operations in `invoicing.server.ts`.
+- Derive `memo.direction` from the party, or set `Partially Paid` or `Overdue`.
+- Write `fxGainLossAmount`, or mix up `appliedAmount` (base currency) and `sourceAmount` (document currency). Convert with `toBaseAmount` and `toDocumentAmount`.
+- Delete a purchase invoice or line with anything but `deletePurchaseInvoiceReleasingLeases` and `deletePurchaseInvoiceLineReleasingLeases`, or a sales invoice with anything but `deleteSalesInvoiceReleasingRentals`.
+- Add a create path for a charge or a reimbursement.
+- Insert a salesInvoice without an opportunityId: its documents and posted PDF live under {companyId}/opportunity/{opportunityId}/. Mint one in the same transaction, as insertSalesInvoice does.
 
-- **accounting** — postings write `journal`/`journalLine`;
-  `accountDefault.employeeReimbursementsPayableAccount` is the reimbursement control account;
-  the AR/AP adjust routes seed a Draft journal via `saveJournalEntryWithLines`.
-- **sales** / **purchasing** — invoices convert from sales orders, shipments and POs; sales
-  rules gate the sales-invoice post; `getCustomerPayment`/`getCustomerShipping` (and the
-  supplier equivalents) seed invoice headers.
-- **settings** — `getNextSequence`, `getCompanySettings` (`accountingEnabled`),
-  `party-contact.server`.
-- **shared** — `getCompanyTimeZone` (`timezone.server`); `incoterms`/`itemType`/`methodType` from
-  `shared.models` imported DIRECTLY, never via the `../shared` barrel (which drags Lingui macros
-  into plain unit tests).
+## How it connects
 
-## Rules References
+- accounting — every posting writes the journal and the tax ledger; charges and reimbursements post there (`postCharge`, `postReimbursement`).
+- sales — orders and shipments convert to invoices (`convertDocument`); sales rules gate the post; rentals and contracts draft their own invoices.
+- purchasing — orders convert to invoices; lease payments become Lease lines (`createLeaseInvoices`).
+- projects — a line's charge number is checked with `chargeNumberError`; `loadInvoiceProjectCharges` says which lines debit a project.
+- service — a service job bills through `createServiceInvoice`.
+- integrations — Ramp feeds charges and reimbursements; Xero and QuickBooks pulls may store a Paid status.
 
-- `.claude/rules/numeric-precision.md` — the two storage scales, `applyRate`/`round`,
-  `toBaseAmount`/`toDocumentAmount`, and why `appliedAmount` vs `sourceAmount` matters
-- `.claude/rules/accounting-sync-handlers.md` — how posted invoices, memos, payments, charges
-  and reimbursements reach Xero / QuickBooks / Rillet
-- `.claude/rules/ramp-integration.md` — where `charge` and `reimbursement` rows come from
-- `.claude/rules/conventions-forms.md` — `ValidatedForm` + zod + route-action shape
-- `packages/server-functions/AGENTS.md` — the `post-*` server functions these routes call
+## Typecheck
+
+```bash
+pnpm exec turbo run typecheck --filter=erp
+```
+
+## Design records
+
+- Posted line account change: `.ai/specs/implemented/2026-11-14-invoice-line-gl-reclass.md`
+- Amounts and currencies: `.claude/rules/numeric-precision.md`
+- Provider sync: `packages/ee/src/accounting/docs/accounting-sync-handlers.md`
+- Charges and reimbursements: `packages/ee/src/ramp/AGENTS.md`

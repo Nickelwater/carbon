@@ -5,7 +5,7 @@
 import type { Clause, LookupMatch } from "@carbon/ee/workflows";
 import { REGISTRY_ENTRIES } from "@carbon/ee/workflows";
 import { Combobox, cn } from "@carbon/react";
-import type { Operator } from "@carbon/utils";
+import type { Operator } from "@carbon/utils/rules";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useCallback, useMemo } from "react";
 import { LuPlus } from "react-icons/lu";
@@ -126,6 +126,7 @@ export function LookupForm({
           <Trans>Record type</Trans>
         </Section>
         <Combobox
+          aria-label={t`Record type`}
           size="md"
           value={entity}
           options={entityOptions}

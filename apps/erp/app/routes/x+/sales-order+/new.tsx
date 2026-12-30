@@ -3,19 +3,25 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
+import { classify } from "@carbon/database/database-error";
 import { validationError, validator } from "@carbon/form";
-import { redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
 import type { ActionFunctionArgs } from "react-router";
+import { NewRecordPage } from "~/components/NewRecordPage";
 import { useUrlParams, useUser } from "~/hooks";
-import { insertSalesOrder, salesOrderValidator } from "~/modules/sales";
+import { salesOrderValidator } from "~/modules/sales/sales.models";
+import { insertSalesOrder } from "~/modules/sales/sales.service";
 import { SalesOrderForm } from "~/modules/sales/ui/SalesOrder";
-import { requireCompanyRecord } from "~/modules/shared/shared.server";
+import { requireCompanyRecord } from "~/modules/shared/shared.service";
 import { setCustomFields } from "~/utils/form";
 import type { Handle } from "~/utils/handle";
+import { newRecordMeta } from "~/utils/meta";
 import { path } from "~/utils/path";
+
+export const meta = newRecordMeta("Sales Order");
 
 export const handle: Handle = {
   breadcrumb: msg`Orders`,
@@ -24,11 +30,11 @@ export const handle: Handle = {
 
 export async function action({ request }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, companyGroupId, userId } =
-    await requirePermissions(request, {
-      create: "sales",
-      bypassRls: true
-    });
+  const { client, companyId, companyGroupId, userId } = await authorize(
+    request,
+    { "sales.salesOrders": "Create" },
+    { bypassRls: true }
+  );
 
   const formData = await request.formData();
   const validation = await validator(salesOrderValidator).validate(formData);
@@ -77,6 +83,19 @@ export async function action({ request }: ActionFunctionArgs) {
     customFields: setCustomFields(formData)
   });
 
+  // A typed number another sales order already has: keep the user on the form.
+  if (
+    classify(result.error)?.kind === "duplicate" &&
+    result.error?.details?.includes("salesOrderId") &&
+    data.salesOrderId
+  ) {
+    return validationError({
+      fieldErrors: {
+        salesOrderId: `Sales order ${data.salesOrderId} already exists`
+      }
+    });
+  }
+
   if (result.error || !result.data) {
     throw redirect(
       path.to.salesOrders,
@@ -109,8 +128,8 @@ export default function SalesOrderNewRoute() {
   };
 
   return (
-    <div className="max-w-4xl w-full p-2 sm:p-0 mx-auto mt-0 md:mt-8">
+    <NewRecordPage>
       <SalesOrderForm initialValues={initialValues} />
-    </div>
+    </NewRecordPage>
   );
 }

@@ -3,15 +3,15 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import type { ActionFunctionArgs } from "react-router";
 import { data } from "react-router";
 import { balloonRegionAnalysisRequestSchema } from "~/modules/quality/quality.models";
 import {
+  getInspectionDocument,
   INSPECTION_BALLOON_ANALYZE_MAX_IMAGE_BYTES,
   runInspectionBalloonRegionVisionAnalysis
-} from "~/modules/quality/quality.server";
-import { getInspectionDocument } from "~/modules/quality/quality.service";
+} from "~/modules/quality/quality.service";
 
 function getErrorMessage(error: unknown, fallback: string) {
   if (error instanceof Error) return error.message;
@@ -29,8 +29,8 @@ function getErrorMessage(error: unknown, fallback: string) {
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
 
-  const { client, companyId } = await requirePermissions(request, {
-    update: "quality"
+  const { client, companyId } = await authorize(request, {
+    "quality.inspectionPlans": "Edit"
   });
 
   const inspectionDocumentId = params.inspectionDocumentId;
@@ -41,7 +41,11 @@ export async function action({ request, params }: ActionFunctionArgs) {
     );
   }
 
-  const docResult = await getInspectionDocument(client, inspectionDocumentId);
+  const docResult = await getInspectionDocument(
+    client,
+    inspectionDocumentId,
+    companyId
+  );
   if (docResult.error || !docResult.data) {
     return data(
       {

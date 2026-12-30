@@ -15,6 +15,8 @@ import { join } from "pathe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PortMap } from "../worktree.js";
 import {
+  assemblerCargoTargetDir,
+  cargoBinary,
   spawnApps,
   spawnEmailPreview,
   stopAuxApps,
@@ -109,7 +111,6 @@ describe("spawnApps supervisor (integration)", () => {
   });
 
   afterEach(async () => {
-    // Make sure no real child process is left running, then clean up.
     active?.controller.abort();
     await active?.done.catch(() => {});
     active = undefined;
@@ -135,7 +136,6 @@ describe("spawnApps supervisor (integration)", () => {
     );
     expect(stderr.join("")).not.toContain("giving up");
 
-    // Clean programmatic shutdown resolves the stack.
     controller.abort();
     await expect(done).resolves.toBeUndefined();
   }, 20_000);
@@ -211,12 +211,13 @@ describe("aux app lifecycle", () => {
   it("stopAuxApps kills a running aux child (the --run teardown path)", async () => {
     const child = spawnFake();
     await waitFor(() => typeof child.pid === "number");
-    expect(child.exitCode).toBeNull();
+    expect(child.nodeChildProcess.exitCode).toBeNull();
 
     stopAuxApps();
 
-    await waitFor(() => child.exitCode !== null || child.signalCode !== null);
-    expect(child.killed || child.signalCode !== null).toBe(true);
+    const node = child.nodeChildProcess;
+    await waitFor(() => node.exitCode !== null || node.signalCode !== null);
+    expect(node.killed || node.signalCode !== null).toBe(true);
   }, 20_000);
 
   it("whenAuxAppExits resolves when an aux child dies on its own", async () => {
@@ -228,4 +229,28 @@ describe("aux app lifecycle", () => {
 
     await expect(exited).resolves.toBeUndefined();
   }, 20_000);
+});
+
+describe("assemblerCargoTargetDir", () => {
+  it("shares one build directory across worktrees by default", () => {
+    expect(assemblerCargoTargetDir({})).toMatch(
+      /\.cache\/carbon-cargo-target$/
+    );
+  });
+});
+
+describe("cargoBinary", () => {
+  it("finds cargo in rustup's home when PATH lacks it", () => {
+    const home = mkdtempSync(join(tmpdir(), "cargo-home-"));
+    mkdirSync(join(home, "bin"));
+    writeFileSync(join(home, "bin", "cargo"), "");
+    expect(cargoBinary({ PATH: "", CARGO_HOME: home })).toBe(
+      join(home, "bin", "cargo")
+    );
+  });
+
+  it("is null when Rust is not installed", () => {
+    const home = mkdtempSync(join(tmpdir(), "cargo-home-"));
+    expect(cargoBinary({ PATH: "", CARGO_HOME: home })).toBeNull();
+  });
 });

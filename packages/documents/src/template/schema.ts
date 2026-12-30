@@ -16,7 +16,11 @@ const jsonContentSchema = z.custom<JSONContent>(
 /** Fields shared by every block, built-in or extension. */
 const baseFields = {
   id: z.string(),
-  visible: z.boolean().default(true)
+  visible: z.boolean().default(true),
+  /** Printed texts the user changed, keyed by catalog key. A missing key prints the default. */
+  text: z.record(z.string(), z.string()).optional(),
+  /** Catalog keys of the fields and columns the user hid. */
+  hidden: z.array(z.string()).optional()
 };
 
 /**
@@ -81,12 +85,21 @@ const packingSlipColumnInsetSchema = z.object({
   qr: z.number().min(0).max(24).default(0)
 });
 
+/** The header parts one document may show or hide (`documentEdit.settings.headerOptions`). */
+export const headerPartsSchema = z.object({
+  showLogo: z.boolean().optional(),
+  showCompanyDetails: z.boolean().optional(),
+  showDocumentTitle: z.boolean().optional()
+});
+export type HeaderParts = z.infer<typeof headerPartsSchema>;
+
 /** Per-block display options for the Line Items table. */
 export const DEFAULT_LINE_ITEMS_OPTIONS = {
   showThumbnails: true,
   zebra: true,
   textOverflow: "truncate",
-  packingSlipColumnInset: { ...DEFAULT_PACKING_SLIP_COLUMN_INSET }
+  packingSlipColumnInset: { ...DEFAULT_PACKING_SLIP_COLUMN_INSET },
+  showSupplierPartId: true
 } as const;
 
 const lineItemsOptionsSchema = z.object({
@@ -94,7 +107,9 @@ const lineItemsOptionsSchema = z.object({
   zebra: z.boolean().default(true),
   /** How the item title/description behave: wrap to new lines or truncate. */
   textOverflow: z.enum(["wrap", "truncate"]).default("truncate"),
-  packingSlipColumnInset: packingSlipColumnInsetSchema.optional()
+  packingSlipColumnInset: packingSlipColumnInsetSchema.optional(),
+  /** Purchase orders only: print the supplier's part number under each line. */
+  showSupplierPartId: z.boolean().default(true)
 });
 
 /** Per-block options for the Summary totals. */
@@ -163,6 +178,28 @@ const issueDetailsBlock = builtInBlock("issueDetails");
 const associationsBlock = builtInBlock("associations");
 const actionTasksBlock = builtInBlock("actionTasks");
 const reviewersBlock = builtInBlock("reviewers");
+/** Production Record built-ins: one per part of the record, data-bound. */
+const recordIdentificationBlock = builtInBlock("recordIdentification");
+const recordMaterialsBlock = builtInBlock("recordMaterials");
+const recordStepsBlock = builtInBlock("recordSteps");
+const recordScrapBlock = builtInBlock("recordScrap");
+const recordOutputBlock = builtInBlock("recordOutput");
+const recordPurchasesBlock = builtInBlock("recordPurchases");
+const recordSignOffBlock = builtInBlock("recordSignOff");
+/**
+ * Who approved the document: a heading, the approver's signature over a line,
+ * and a rich-text caption with merge fields (the approver and the date by
+ * default). Prints nothing until the document is approved.
+ */
+const approvalBlock = z.object({
+  ...baseFields,
+  type: z.literal("approval"),
+  /** Absent: "Approved By". An empty string prints no heading. */
+  heading: z.string().optional(),
+  showSignature: z.boolean().optional(),
+  /** Empty: `DEFAULT_APPROVAL_CAPTION`. */
+  content: jsonContentSchema.optional()
+});
 /** Tracking-label fields (data-bound; one per label element). */
 const labelHeadingBlock = builtInBlock("labelHeading");
 /** A label field whose printed name (the prefix before the value) is editable. */
@@ -256,7 +293,9 @@ const customFieldBlock = z.object({
   /** The custom field's id (key into the record's `customFields` JSON). */
   fieldId: z.string(),
   /** Display label — defaults to the field's name at insert time. */
-  label: z.string().default("")
+  label: z.string().default(""),
+  /** One document's own value in place of the record's; a template never keeps it (`withoutDocumentValues`). */
+  value: z.string().optional()
 });
 
 /** Faint full-page company watermark (uses the company's watermark logo). */
@@ -283,6 +322,14 @@ export const blockSchema = z.discriminatedUnion("type", [
   associationsBlock,
   actionTasksBlock,
   reviewersBlock,
+  recordIdentificationBlock,
+  recordMaterialsBlock,
+  recordStepsBlock,
+  recordScrapBlock,
+  recordOutputBlock,
+  recordPurchasesBlock,
+  recordSignOffBlock,
+  approvalBlock,
   labelHeadingBlock,
   labelRevisionBlock,
   labelQuantityBlock,
@@ -363,8 +410,10 @@ export const themeSchema = z.object({
   text: z.string().regex(HEX_COLOR).default(DEFAULT_THEME.text)
 });
 
-// Body fonts offered in the editor. Helvetica/Times/Courier are PDF built-ins; the
-// rest are bundled (see pdf/fonts.ts).
+/**
+ * Body fonts offered in the editor. Helvetica/Times/Courier are PDF built-ins; the
+ * rest are bundled (see pdf/fonts.ts).
+ */
 export const DOCUMENT_FONTS = [
   { value: "Inter", label: "Inter", kind: "Sans" },
   { value: "Helvetica", label: "Helvetica", kind: "Sans" },
@@ -388,6 +437,16 @@ export const DEFAULT_DOCUMENT_SETTINGS = {
   pageNumberFormat: "pageOfTotal",
   showRegistrationLine: true
 } as const;
+
+/**
+ * One document's changed values, by `{token}`. A row is `<prefix>:<record id>`.
+ * Only a document's edit holds these; a company template never does.
+ */
+export const valueEditsSchema = z.object({
+  document: z.record(z.string(), z.string()).optional(),
+  rows: z.record(z.string(), z.record(z.string(), z.string())).optional()
+});
+export type ValueEdits = z.infer<typeof valueEditsSchema>;
 
 export const documentSettingsSchema = z.object({
   fontFamily: z
@@ -413,7 +472,14 @@ export const documentSettingsSchema = z.object({
    * section's config (`sectionConfigSchema.showRegistrationLine`) takes
    * precedence when set — edit it via the footer section modal.
    */
-  showRegistrationLine: z.boolean().default(true)
+  showRegistrationLine: z.boolean().default(true),
+  /** Changed texts that belong to the whole document (title, footer words). */
+  text: z.record(z.string(), z.string()).optional(),
+  /** Hidden columns of tables outside any block (job traveler materials). */
+  hidden: z.array(z.string()).optional(),
+  valueEdits: valueEditsSchema.optional(),
+  /** One document's header parts; a company template never keeps them (toDocumentTemplate). */
+  headerOptions: headerPartsSchema.optional()
 });
 
 /** Document types that support a customizable template. Widen as docs ship. */
@@ -423,10 +489,12 @@ export const documentTemplateTypeSchema = z.enum([
   "salesReturnOrder",
   "purchaseOrder",
   "purchaseReturnOrder",
+  "purchasingRfq",
   "quote",
   "packingSlip",
   "stockTransfer",
   "jobTraveler",
+  "productionRecord",
   "issue",
   "trackingLabel"
 ]);
@@ -442,6 +510,7 @@ export const REGISTRATION_LINE_DOCUMENT_TYPES: DocumentTemplateType[] = [
   "salesReturnOrder",
   "purchaseOrder",
   "purchaseReturnOrder",
+  "purchasingRfq",
   "quote",
   "packingSlip"
 ];
@@ -497,6 +566,17 @@ export interface StoredDocumentTemplateRow {
   footerSectionId?: string | null;
 }
 
+/** A template's blocks without what only one record's edit may set: a custom field's own value. */
+export function withoutDocumentValues(
+  blocks: DocumentBlock[]
+): DocumentBlock[] {
+  return blocks.map((block) => {
+    if (block.type !== "customField" || block.value === undefined) return block;
+    const { value: _, ...rest } = block;
+    return rest;
+  });
+}
+
 /**
  * Map a stored `documentTemplate` row to a `DocumentTemplate` (or null). The one
  * place the JSON columns are cast — callers (services + PDF/ZPL routes) use this
@@ -509,12 +589,21 @@ export function toDocumentTemplate(
 ): DocumentTemplate | null {
   if (!row) return null;
   const r = row as StoredDocumentTemplateRow;
+  // Changed values and header parts belong to one record's edit: a template
+  // never prints them, whatever its stored JSON holds.
+  const {
+    valueEdits: _,
+    headerOptions: __,
+    ...settings
+  } = (r.settings ?? {}) as DocumentSettings;
   return {
     formatVersion: r.formatVersion ?? CURRENT_TEMPLATE_FORMAT_VERSION,
     documentType,
-    blocks: r.blocks as DocumentTemplate["blocks"],
+    blocks: Array.isArray(r.blocks)
+      ? withoutDocumentValues(r.blocks as DocumentBlock[])
+      : (r.blocks as DocumentTemplate["blocks"]),
     theme: r.theme as DocumentTemplate["theme"],
-    settings: r.settings as DocumentTemplate["settings"],
+    settings: settings as DocumentTemplate["settings"],
     headerSectionId: r.headerSectionId ?? null,
     footerSectionId: r.footerSectionId ?? null
   };
@@ -552,6 +641,7 @@ export type AssociationsBlock = Extract<
 >;
 export type ActionTasksBlock = Extract<DocumentBlock, { type: "actionTasks" }>;
 export type ReviewersBlock = Extract<DocumentBlock, { type: "reviewers" }>;
+export type ApprovalBlock = Extract<DocumentBlock, { type: "approval" }>;
 export type LabelHeadingBlock = Extract<
   DocumentBlock,
   { type: "labelHeading" }

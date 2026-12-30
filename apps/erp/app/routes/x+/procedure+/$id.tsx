@@ -2,33 +2,33 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { error, useCarbon } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { error } from "@carbon/auth";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { getLogger } from "@carbon/logger";
 import type { JSONContent } from "@carbon/react";
-import { generateHTML, useDebounce } from "@carbon/react";
+import {
+  generateHTML,
+  RecordOutlet,
+  useDebounce,
+  useHydrated
+} from "@carbon/react";
 import { Editor } from "@carbon/react/Editor";
-import { isUnaffectedByNavigation, redirect } from "@carbon/utils";
-import { getLocalTimeZone, today } from "@internationalized/date";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import { useEffect, useState } from "react";
-import type {
-  LoaderFunctionArgs,
-  ShouldRevalidateFunction
-} from "react-router";
-import { Outlet, useFetcher, useLoaderData, useParams } from "react-router";
+import type { LoaderFunctionArgs, MetaFunction } from "react-router";
+import { useFetcher, useLoaderData, useParams } from "react-router";
 import { PanelProvider, ResizablePanels } from "~/components/Layout/Panels";
-import { useImageUpload, usePermissions, useUser } from "~/hooks";
-import { getProcedure, getProcedureVersions } from "~/modules/production";
+import { useImageUpload, usePermissions } from "~/hooks";
 import ProcedureExplorer from "~/modules/production/ui/Procedures/ProcedureExplorer";
 import ProcedureHeader from "~/modules/production/ui/Procedures/ProcedureHeader";
 import ProcedureProperties from "~/modules/production/ui/Procedures/ProcedureProperties";
-import { getTagsList } from "~/modules/shared";
 import type { action } from "~/routes/x+/procedure+/update";
 import { useDocumentStore } from "~/stores";
 import { detailBreadcrumb, type Handle } from "~/utils/handle";
+import { recordMeta } from "~/utils/meta";
 import { path } from "~/utils/path";
 
 const logger = getLogger("erp", "procedure-detail");
@@ -37,28 +37,25 @@ export const handle: Handle = {
   breadcrumb: detailBreadcrumb(
     { breadcrumb: msg`Procedures`, to: path.to.procedures },
     (data) => data?.procedure?.name
-  ),
-  module: "production"
+  )
 };
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args, { params: ["id"] })
-    ? false
-    : args.defaultShouldRevalidate;
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  recordMeta(data?.procedure?.name, "Procedure");
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "production",
-    role: "employee",
-    bypassRls: true
-  });
+  const { companyId, api } = await authorize(
+    request,
+    { "production.procedures": "View" },
+    { bypassRls: true }
+  );
 
   const { id } = params;
   if (!id) throw new Error("Could not find id");
 
   const [procedure, tags] = await Promise.all([
-    getProcedure(client, id),
-    getTagsList(client, companyId, "procedure")
+    api.production.getProcedure({ id }),
+    api.shared.getTagsList({ table: "procedure" })
   ]);
 
   if (procedure.error) {
@@ -81,11 +78,12 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   return {
     procedure: procedure.data,
     tags: tags.data ?? [],
-    versions: getProcedureVersions(client, procedure.data, companyId)
+    versions: api.production.getProcedureVersions(procedure.data)
   };
 }
 
 export default function ProcedureRoute() {
+  const { t } = useLingui();
   const { id } = useParams();
   if (!id) throw new Error("Could not find id");
 
@@ -98,6 +96,7 @@ export default function ProcedureRoute() {
         <div className="flex h-[calc(100dvh-var(--topbar-height)-var(--header-height)-var(--content-inset))] overflow-hidden w-full">
           <div className="flex grow overflow-hidden">
             <ResizablePanels
+              explorerLabel={t`Steps`}
               explorer={
                 <ProcedureExplorer
                   key={`explorer-${id}-${procedure.version}`}
@@ -106,7 +105,7 @@ export default function ProcedureRoute() {
               content={
                 <div className="bg-card h-[calc(100dvh-var(--topbar-height)-var(--header-height)-var(--content-inset))] overflow-y-auto scrollbar-thin scrollbar-track-transparent scrollbar-thumb-accent w-full">
                   <ProcedureEditor />
-                  <Outlet />
+                  <RecordOutlet />
                 </div>
               }
               properties={
@@ -141,7 +140,7 @@ function ProcedureEditor() {
   );
 
   const canEdit =
-    permissions.can("update", "production") &&
+    permissions.has({ "production.procedures": "Edit" }) &&
     loaderData?.procedure?.status === "Draft";
 
   // Mirror the live title only while editing; clear it when editing ends (e.g.
@@ -152,19 +151,18 @@ function ProcedureEditor() {
     return () => setLiveTitle(null);
   }, [canEdit, setLiveTitle]);
 
-  const { carbon } = useCarbon();
-  const { id: userId } = useUser();
-
+  // Its own fetcher, so a content save and a name save never abort each other.
+  const contentFetcher = useFetcher<typeof action>();
   const updateProcedure = useDebounce(
-    async (content: JSONContent) => {
-      await carbon
-        ?.from("procedure")
-        .update({
-          content: content ?? {},
-          updatedAt: today(getLocalTimeZone()).toString(),
-          updatedBy: userId
-        })
-        .eq("id", id!);
+    (content: JSONContent) => {
+      const formData = new FormData();
+      formData.append("ids", id!);
+      formData.append("field", "content");
+      formData.append("value", JSON.stringify(content ?? {}));
+      contentFetcher.submit(formData, {
+        method: "post",
+        action: path.to.bulkUpdateProcedure
+      });
     },
     500,
     true
@@ -197,11 +195,15 @@ function ProcedureEditor() {
   );
 
   const onUploadImage = useImageUpload("job/notes");
+  // generateHTML renders "" on the server and React 18 keeps a mismatched
+  // innerHTML on hydration, so remount the read-only body once hydrated.
+  const isHydrated = useHydrated();
 
   return (
     <div className="flex flex-col w-full h-full">
       {canEdit ? (
         <Editor
+          label={t`Procedure content`}
           toolbar
           title={{
             value: procedureName,
@@ -220,11 +222,12 @@ function ProcedureEditor() {
           }}
         />
       ) : (
-        <div className="flex flex-col gap-6 w-full h-full p-8">
+        <div className="flex flex-col gap-6 w-full h-full p-8 max-md:p-4">
           <h1 className="md:text-3xl text-2xl font-semibold leading-tight tracking-tight text-foreground">
             {procedureName}
           </h1>
           <div
+            key={isHydrated ? "client" : "server"}
             className="prose dark:prose-invert"
             dangerouslySetInnerHTML={{
               __html: generateHTML(content)

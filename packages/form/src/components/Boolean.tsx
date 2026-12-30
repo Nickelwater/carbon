@@ -15,8 +15,10 @@ import {
   Switch,
   VStack
 } from "@carbon/react";
-import { forwardRef, useEffect } from "react";
-import { useControlField, useField } from "../hooks";
+import { getTestId } from "@carbon/testing";
+import { forwardRef } from "react";
+import { useField } from "../hooks";
+import { useControlFieldWithValue } from "../internal/controlledValue";
 import { useFormStateContext } from "../internal/formStateContext";
 
 type FormBooleanProps = {
@@ -53,20 +55,17 @@ const Boolean = forwardRef<HTMLInputElement, FormBooleanProps>(
     },
     ref
   ) => {
-    const {
-      getInputProps,
-      error,
-      isOptional: fieldIsOptional
-    } = useField(name);
+    const { getInputProps, error } = useField(name);
     const formState = useFormStateContext();
     const isDisabled =
       formState.isDisabled || formState.isReadOnly || isDisabledProp;
-    const [value, setValue] = useControlField<boolean>(name);
-
-    useEffect(() => {
-      if (controlledValue !== null && controlledValue !== undefined)
-        setValue(controlledValue);
-    }, [controlledValue, setValue]);
+    const [value, setValue] = useControlFieldWithValue<boolean>(
+      name,
+      controlledValue
+    );
+    // A switch shown with only a description (a day of the week) is named by it.
+    const accessibleName =
+      label ?? (typeof description === "string" ? description : undefined);
 
     const inputProps = getInputProps();
     const {
@@ -80,7 +79,11 @@ const Boolean = forwardRef<HTMLInputElement, FormBooleanProps>(
 
     if (bordered) {
       return (
-        <FormControl isInvalid={!!error} className={className}>
+        <FormControl
+          data-testid={getTestId("field", name)}
+          isInvalid={!!error}
+          className={className}
+        >
           <HStack className="justify-between items-center gap-4 border border-border rounded-lg p-4">
             <VStack spacing={1}>
               {label && (
@@ -110,7 +113,7 @@ const Boolean = forwardRef<HTMLInputElement, FormBooleanProps>(
                 onFieldChange?.();
                 onChange?.(checked);
               }}
-              aria-label={label}
+              aria-label={accessibleName}
               {...props}
             />
           </HStack>
@@ -124,16 +127,19 @@ const Boolean = forwardRef<HTMLInputElement, FormBooleanProps>(
     }
 
     return (
-      <FormControl isInvalid={!!error} className={cn("pt-2", className)}>
+      <FormControl
+        data-testid={getTestId("field", name)}
+        isInvalid={!!error}
+        className={cn("pt-2", className)}
+      >
+        {/* A switch is always on or off, never blank: its checkbox validator
+            reads as optional, so the tag shows only when a form asks. */}
         {label && (
-          <FormLabel
-            htmlFor={name}
-            isOptional={isOptional ?? fieldIsOptional ?? false}
-          >
+          <FormLabel htmlFor={name} isOptional={isOptional ?? false}>
             <LabelWithHelp termId={termId}>{label}</LabelWithHelp>
           </FormLabel>
         )}
-        <HStack>
+        <HStack className="max-md:-ml-1">
           {isChecked ? (
             <input type="hidden" name={name} value="on" readOnly />
           ) : null}
@@ -148,7 +154,7 @@ const Boolean = forwardRef<HTMLInputElement, FormBooleanProps>(
               onFieldChange?.();
               onChange?.(checked);
             }}
-            aria-label={label}
+            aria-label={accessibleName}
             {...props}
           />
           {description && (

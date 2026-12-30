@@ -2,6 +2,7 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
+import { ITEM_TYPE_PAGES } from "@carbon/database/access";
 import { Boolean, useControlField, ValidatedForm } from "@carbon/form";
 import {
   Alert,
@@ -54,7 +55,7 @@ import {
 } from "~/components/Form";
 import StorageUnit from "~/components/Form/StorageUnit";
 import { usePermissions, useSettings, useUser } from "~/hooks";
-import type { MethodItemType } from "~/modules/shared";
+import type { MethodItemType } from "~/modules/shared/types";
 import { useItems } from "~/stores";
 import type { ListItem } from "~/types";
 import { path } from "~/utils/path";
@@ -144,7 +145,7 @@ const PickMethodForm = ({
         validator={pickMethodWithShelfLifeValidator}
         defaultValues={initialValues}
       >
-        <HStack className="w-full justify-between items-start">
+        <HStack className="w-full justify-between items-start max-md:flex-wrap max-md:gap-y-0 max-md:items-center">
           <CardHeader>
             <CardTitle>
               <Trans>Inventory</Trans>
@@ -154,6 +155,7 @@ const PickMethodForm = ({
           <CardAction>
             <HStack spacing={2}>
               <Combobox
+                aria-label={t`Location`}
                 asButton
                 size="sm"
                 value={initialValues.locationId}
@@ -227,7 +229,9 @@ const PickMethodForm = ({
           </div>
         </CardContent>
         <CardFooter>
-          <Submit isDisabled={!permissions.can("update", "parts")}>
+          <Submit
+            isDisabled={!permissions.has({ [ITEM_TYPE_PAGES[type]]: "Edit" })}
+          >
             <Trans>Save</Trans>
           </Submit>
         </CardFooter>

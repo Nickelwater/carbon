@@ -12,7 +12,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 import { config } from "dotenv";
-import { pluckUnique } from "@carbon/utils";
+import { pluckUnique } from "@carbon/utils/arrays";
 import { flattenTree } from "../apps/erp/app/components/TreeView";
 import { getMethodTree } from "../apps/erp/app/modules/items";
 import {

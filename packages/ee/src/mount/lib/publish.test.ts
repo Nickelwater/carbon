@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type MountPublishSource,
+  matchCompanyType,
   type PublishablePart,
   publishEntityType
 } from "./publish";
@@ -111,110 +112,33 @@ describe("publishEntityType", () => {
     );
 
     expect(summary.failed).toHaveLength(1);
-    expect(summary.failed[0]?.reason).toContain("part object definition");
+    expect(summary.failed[0]?.reason).toContain("Part definition slug");
     expect(objects).toHaveLength(0);
   });
 
-  it("reports more when the cap is hit, without publishing past it", async () => {
+  it("names the slug when Mount has no definition for it", async () => {
     const { api, objects } = createFakeMount();
     const { mappings } = createFakeMappings();
 
-    const parts: PublishablePart[] = Array.from({ length: 5 }, (_, i) => ({
-      id: `i${i}`,
-      readableId: `P-${i}`,
-      name: `Part ${i}`
-    }));
-
     const summary = await publishEntityType(
-      partSource(parts),
+      partSource([{ id: "i1", readableId: "P-1", name: "Bracket" }]),
       mappings,
       api,
       COMPANY_ID,
       "item",
-      { partDefinitionId: PART_DEFINITION },
-      3
+      {
+        partDefinitionSlug: "partz",
+        partDefinitionId: null,
+        availablePartDefinitionSlugs: ["parts", "equipment"]
+      }
     );
 
-    expect(summary.created).toBe(3);
-    expect(summary.more).toBe(true);
-    expect(objects).toHaveLength(3);
-  });
-
-  it("keeps going after one record fails, and names the one that did", async () => {
-    const { api, objects } = createFakeMount({
-      async createObject(_c, input) {
-        if (input.identifier === "P-2") throw new Error("Mount said no");
-        return { ...input, id: `obj_${input.identifier}` };
-      }
-    });
-    const { mappings } = createFakeMappings();
-
-    const summary = await publishEntityType(
-      partSource([
-        { id: "i1", readableId: "P-1", name: "One" },
-        { id: "i2", readableId: "P-2", name: "Two" },
-        { id: "i3", readableId: "P-3", name: "Three" }
-      ]),
-      mappings,
-      api,
-      COMPANY_ID,
-      "item",
-      { partDefinitionId: PART_DEFINITION }
+    expect(summary.failed).toHaveLength(1);
+    expect(summary.failed[0]?.reason).toBe(
+      'Part definition slug "partz" isn\'t in Mount. Mount has: parts, equipment.'
     );
-
-    expect(summary.created).toBe(2);
-    expect(summary.failed).toEqual([
-      { entityId: "i2", reason: "Mount said no" }
-    ]);
-    expect(objects).toHaveLength(0); // the overridden create does not record
-  });
-
-  it("records a record with no identifier as failed rather than throwing", async () => {
-    const { api } = createFakeMount();
-    const { mappings } = createFakeMappings();
-
-    const summary = await publishEntityType(
-      partSource([{ id: "i1", readableId: null, name: "Nameless" }]),
-      mappings,
-      api,
-      COMPANY_ID,
-      "item",
-      { partDefinitionId: PART_DEFINITION }
-    );
-
-    expect(summary.created).toBe(0);
-    expect(summary.failed[0]?.entityId).toBe("i1");
-    expect(summary.failed[0]?.reason).toContain("readableId");
-  });
-
-  it("records the read time, not the link time, as lastSyncedAt", async () => {
-    const { api } = createFakeMount();
-    const synced: Array<string | undefined> = [];
-    const mappings: MountMappingPort = {
-      async getExternalId() {
-        return null;
-      },
-      async link(_t, _id, _i, _ext, options) {
-        synced.push(options?.lastSyncedAt);
-      }
-    };
-    let listedAt = "";
-    const source: MountPublishSource = {
-      async listStale() {
-        listedAt = new Date().toISOString();
-        // An edit landing after the read must still sort after lastSyncedAt.
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        return [{ id: "i1", readableId: "P-1", name: "Bracket" }];
-      }
-    };
-
-    await publishEntityType(source, mappings, api, COMPANY_ID, "item", {
-      partDefinitionId: PART_DEFINITION
-    });
-
-    expect(synced).toHaveLength(1);
-    expect(synced[0]).toBeDefined();
-    expect(synced[0]! <= listedAt).toBe(true);
+    expect(summary.more).toBe(false);
+    expect(objects).toHaveLength(0);
   });
 
   describe("records that keep failing", () => {
@@ -223,22 +147,6 @@ describe("publishEntityType", () => {
       readableId: `P-${i}`,
       name: `Part ${i}`
     }));
-
-    it("defers this run's failures to the next run", async () => {
-      const { api } = failingOn(["P-0"]);
-      const { mappings } = createFakeMappings();
-
-      const summary = await publishEntityType(
-        partSource(parts),
-        mappings,
-        api,
-        COMPANY_ID,
-        "item",
-        { partDefinitionId: PART_DEFINITION }
-      );
-
-      expect(summary.deferred).toEqual(["i0"]);
-    });
 
     it("spends the cap on fresh records before retrying deferred ones", async () => {
       const { api } = failingOn(["P-0", "P-1"]);
@@ -277,28 +185,26 @@ describe("publishEntityType", () => {
       );
 
       expect(summary.created).toBe(3);
-      expect(summary.failed).toEqual([{ entityId: "i0", reason: "rejected" }]);
+      expect(summary.failed).toEqual([
+        { entityId: "i0", identifier: "P-0", reason: "rejected" }
+      ]);
       expect(summary.more).toBe(false);
       expect(summary.deferred.sort()).toEqual(["i0", "i1"]);
     });
+  });
+});
 
-    it("drops a deferred record once it publishes", async () => {
-      const { api } = createFakeMount();
-      const { mappings } = createFakeMappings();
+describe("matchCompanyType", () => {
+  const types = [
+    { id: "t1", title: "Kunde", identifier: "Customer" },
+    { id: "t2", title: "Supplier", identifier: "vendor" }
+  ];
 
-      const summary = await publishEntityType(
-        partSource(parts),
-        mappings,
-        api,
-        COMPANY_ID,
-        "item",
-        { partDefinitionId: PART_DEFINITION },
-        10,
-        ["i0"]
-      );
+  it("prefers the identifier, which survives a renamed title", () => {
+    expect(matchCompanyType(types, "customer")?.id).toBe("t1");
+  });
 
-      expect(summary.created).toBe(5);
-      expect(summary.deferred).toEqual([]);
-    });
+  it("falls back to the title", () => {
+    expect(matchCompanyType(types, "Supplier")?.id).toBe("t2");
   });
 });

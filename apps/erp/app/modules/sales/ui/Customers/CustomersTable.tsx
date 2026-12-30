@@ -2,15 +2,27 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
+import { useAction } from "@carbon/query";
 import {
   Badge,
   Button,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuPortal,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   HStack,
   MENU_ITEM_SHORTCUTS,
   MenuIcon,
   MenuItem,
+  toast,
   useDisclosure
 } from "@carbon/react";
+import { asColor } from "@carbon/utils/color";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { ColumnDef } from "@tanstack/react-table";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
@@ -40,29 +52,32 @@ import {
 } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
 import { useCustomerTypes } from "~/components/Form/CustomerType";
+import { useTaxCodes } from "~/components/Form/TaxCode";
 import { ConfirmDelete } from "~/components/Modals";
+import type { InfiniteOptions } from "~/components/Table";
 import { useCompanySettings, usePermissions } from "~/hooks";
 import { useCustomColumns } from "~/hooks/useCustomColumns";
+import type { action } from "~/routes/x+/customer+/update";
 import { useCustomers, usePeople } from "~/stores";
 import { path } from "~/utils/path";
-import type { Customer, CustomerStatus } from "../../types";
+import type { CustomerListItem, CustomerStatus } from "../../types";
 
 type CustomersTableProps = {
-  data: Customer[];
+  data: CustomerListItem[];
   count: number;
+  infinite: InfiniteOptions;
   customerStatuses: CustomerStatus[];
   tags: { name: string }[];
 };
 
 const CustomersTable = memo(
-  ({ data, count, customerStatuses, tags }: CustomersTableProps) => {
+  ({ data, count, infinite, customerStatuses, tags }: CustomersTableProps) => {
     const { t } = useLingui();
     const navigate = useNavigate();
     const permissions = usePermissions();
     const [people] = usePeople();
     const [, setCustomers] = useCustomers();
     const deleteModal = useDisclosure();
-
     useEffect(() => {
       if (!data.length) return;
 
@@ -84,18 +99,17 @@ const CustomersTable = memo(
         );
       });
     }, [data, setCustomers]);
-    const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(
-      null
-    );
+    const [selectedCustomer, setSelectedCustomer] =
+      useState<CustomerListItem | null>(null);
 
     const customerTypes = useCustomerTypes();
     const companySettings = useCompanySettings();
     const showCustomerReadableId =
       companySettings?.showCustomerReadableId ?? false;
 
-    const customColumns = useCustomColumns<Customer>("customer");
-    const columns = useMemo<ColumnDef<Customer>[]>(() => {
-      const idColumn: ColumnDef<Customer> = {
+    const customColumns = useCustomColumns<CustomerListItem>("customer");
+    const columns = useMemo<ColumnDef<CustomerListItem>[]>(() => {
+      const idColumn: ColumnDef<CustomerListItem> = {
         accessorKey: "readableId",
         header: t`ID`,
         cell: ({ row }) => (
@@ -107,7 +121,7 @@ const CustomersTable = memo(
           icon: <LuHash />
         }
       };
-      const defaultColumns: ColumnDef<Customer>[] = [
+      const defaultColumns: ColumnDef<CustomerListItem>[] = [
         ...(showCustomerReadableId ? [idColumn] : []),
         {
           accessorKey: "name",
@@ -124,19 +138,35 @@ const CustomersTable = memo(
             </div>
           ),
           meta: {
+            mobile: "P1",
             icon: <LuBookMarked />
           }
         },
         {
           accessorKey: "status",
           header: t`Status`,
-          cell: (item) => <Enumerable value={item.getValue<string>()} />,
+          cell: (item) => (
+            <Enumerable
+              value={item.getValue<string>()}
+              color={asColor(
+                customerStatuses?.find(
+                  (status) => status.name === item.getValue<string>()
+                )?.color
+              )}
+            />
+          ),
           meta: {
+            mobile: "P2",
             filter: {
               type: "static",
               options: customerStatuses?.map((status) => ({
                 value: status.name,
-                label: <Enumerable value={status.name ?? ""} />
+                label: (
+                  <Enumerable
+                    value={status.name ?? ""}
+                    color={asColor(status.color)}
+                  />
+                )
               }))
             },
             pluralHeader: t`Statuses`,
@@ -154,6 +184,7 @@ const CustomersTable = memo(
             return <Enumerable value={customerType ?? ""} />;
           },
           meta: {
+            mobile: "P2",
             icon: <LuShapes />,
             filter: {
               type: "static",
@@ -304,8 +335,68 @@ const CustomersTable = memo(
       showCustomerReadableId
     ]);
 
+    const taxCodes = useTaxCodes();
+    const fetcher = useAction<typeof action>({
+      onError: (data) => {
+        if (data?.error) {
+          toast.error(data.error.message);
+        }
+      }
+    });
+    const { submit } = fetcher;
+    const onBulkUpdate = useCallback(
+      (selectedRows: typeof data, field: "taxCodeId", value: string) => {
+        const formData = new FormData();
+        selectedRows.forEach((row) => {
+          if (row.id) formData.append("ids", row.id);
+        });
+        formData.append("field", field);
+        formData.append("value", value);
+        submit(formData, {
+          method: "post",
+          action: path.to.bulkUpdateCustomers
+        });
+      },
+      [submit]
+    );
+
+    const renderActions = useCallback(
+      (selectedRows: typeof data) => {
+        return (
+          <DropdownMenuContent align="end" className="min-w-[200px]">
+            <DropdownMenuLabel>
+              <Trans>Update</Trans>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <Trans>Assign Tax Code</Trans>
+                </DropdownMenuSubTrigger>
+                <DropdownMenuPortal>
+                  <DropdownMenuSubContent>
+                    {taxCodes.map((taxCode) => (
+                      <DropdownMenuItem
+                        key={taxCode.value}
+                        onClick={() =>
+                          onBulkUpdate(selectedRows, "taxCodeId", taxCode.value)
+                        }
+                      >
+                        {taxCode.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuSubContent>
+                </DropdownMenuPortal>
+              </DropdownMenuSub>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        );
+      },
+      [onBulkUpdate, taxCodes]
+    );
+
     const renderContextMenu = useMemo(
-      () => (row: Customer) => (
+      () => (row: CustomerListItem) => (
         <>
           <MenuItem
             shortcut={MENU_ITEM_SHORTCUTS.edit}
@@ -317,7 +408,7 @@ const CustomersTable = memo(
           <MenuItem
             shortcut={MENU_ITEM_SHORTCUTS.delete}
             destructive
-            disabled={!permissions.can("delete", "sales")}
+            disabled={!permissions.has({ "sales.customers": "Full" })}
             onClick={() => {
               setSelectedCustomer(row);
               deleteModal.onOpen();
@@ -333,8 +424,10 @@ const CustomersTable = memo(
 
     return (
       <>
-        <Table<Customer>
+        <Table<CustomerListItem>
+          getRowLabel={(row) => row.name ?? undefined}
           count={count}
+          infinite={infinite}
           columns={columns}
           data={data}
           defaultColumnPinning={{
@@ -361,7 +454,7 @@ const CustomersTable = memo(
             }
           ]}
           primaryAction={
-            permissions.can("create", "sales") && (
+            permissions.has({ "sales.customers": "Create" }) && (
               <div className="flex items-center gap-2">
                 <Button
                   className="hidden md:inline-flex"
@@ -377,10 +470,12 @@ const CustomersTable = memo(
               </div>
             )
           }
+          renderActions={renderActions}
           renderContextMenu={renderContextMenu}
           table="customer"
           title={t`Customers`}
           withSavedView
+          withSelectableRows
         />
         {selectedCustomer && selectedCustomer.id && (
           <ConfirmDelete
@@ -390,11 +485,9 @@ const CustomersTable = memo(
             text={t`Are you sure you want to delete ${selectedCustomer.name!}? This cannot be undone.`}
             onCancel={() => {
               deleteModal.onClose();
-              setSelectedCustomer(null);
             }}
             onSubmit={() => {
               deleteModal.onClose();
-              setSelectedCustomer(null);
             }}
           />
         )}

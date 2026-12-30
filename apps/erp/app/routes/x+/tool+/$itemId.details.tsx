@@ -2,40 +2,36 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
-import { flash } from "@carbon/auth/session.server";
+import { respond } from "@carbon/api/carbon.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { validationError, validator } from "@carbon/form";
-import { getLogger } from "@carbon/logger";
 import type { JSONContent } from "@carbon/react";
 import { Menubar, VStack } from "@carbon/react";
-import { redirect } from "@carbon/utils";
 import { useLingui } from "@lingui/react/macro";
 import type { PostgrestResponse } from "@supabase/supabase-js";
 import { Suspense } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Await, useLoaderData, useParams } from "react-router";
+import { z } from "zod";
+import { zfd } from "zod-form-data";
 import { CadModel, DeferredFiles } from "~/components";
 import { usePermissions, useRouteData } from "~/hooks";
-import type { ItemFile, MakeMethod, ToolSummary } from "~/modules/items";
 import {
-  getItemManufacturing,
-  getMethodMaterialsByMakeMethod,
-  getMethodOperationsByMakeMethodId,
-  getToolLifeLedger,
-  getToolLifePolicy,
-  getToolSerialLife,
   itemManufacturingValidator,
-  toolValidator,
-  upsertItemManufacturing,
-  upsertTool
-} from "~/modules/items";
+  toolValidator
+} from "~/modules/items/items.models";
 import {
   getItemChangeNoticeDataOnce,
   getMakeMethodByIdOnce,
   getMakeMethodsOnce,
   getRevisionLock
-} from "~/modules/items/items.server";
+} from "~/modules/items/items.service";
+import {
+  getToolLifeLedger,
+  getToolLifePolicy,
+  getToolSerialLife
+} from "~/modules/items/tool-life.service";
+import type { ItemFile, MakeMethod, ToolSummary } from "~/modules/items/types";
 import {
   ChangeNoticeDraftLockReason,
   getChangeNoticeDraftLock,
@@ -53,18 +49,16 @@ import {
 } from "~/modules/items/ui/Item";
 import ItemManufacturingForm from "~/modules/items/ui/Item/ItemManufacturingForm";
 import ToolLifeForm from "~/modules/items/ui/Tools/ToolLifeForm";
-import type { MethodItemType, MethodType } from "~/modules/shared";
-import { getTagsList } from "~/modules/shared";
+import type { MethodItemType, MethodType } from "~/modules/shared/types";
 import { getCustomFields, setCustomFields } from "~/utils/form";
 import { path } from "~/utils/path";
 
-const logger = getLogger("erp", "itemid-details");
-
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "parts",
-    bypassRls: true
-  });
+  const { client, companyId, api } = await authorize(
+    request,
+    { "parts.tools": "View" },
+    { bypassRls: true }
+  );
 
   const { itemId } = params;
   if (!itemId) throw new Error("Could not find itemId");
@@ -132,10 +126,14 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     serialLife,
     toolLifeLedger
   ] = await Promise.all([
-    getMethodMaterialsByMakeMethod(client, fullMethod.data.id),
-    getMethodOperationsByMakeMethodId(client, fullMethod.data.id),
-    getTagsList(client, companyId, "operation"),
-    getItemManufacturing(client, itemId, companyId),
+    api.items.getMethodMaterialsByMakeMethod({
+      makeMethodId: fullMethod.data.id
+    }),
+    api.items.getMethodOperationsByMakeMethodId({
+      makeMethodId: fullMethod.data.id
+    }),
+    api.shared.getTagsList({ table: "operation" }),
+    api.items.getItemManufacturing({ id: itemId }),
     toolLifePolicy.data?.itemTrackingType === "Serial"
       ? getToolSerialLife(client, itemId, companyId)
       : Promise.resolve({ data: [], error: null }),
@@ -174,77 +172,44 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   };
 }
 
-export async function action({ request, params }: ActionFunctionArgs) {
-  assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    update: "parts"
+// The details form, and the manufacturing card (`intent=manufacturing`).
+const intentForm = z.object({ intent: zfd.text(z.string().optional()) });
+
+export async function action(args: ActionFunctionArgs) {
+  const input = await validator(intentForm).request(args, {
+    params: ["itemId"]
   });
+  if ("invalid" in input) return input.invalid;
+  const { itemId } = input.params;
+  const formData = input.formData ?? new FormData();
+  const { api } = await authorize(args.request);
 
-  const { itemId } = params;
-  if (!itemId) throw new Error("Could not find itemId");
-
-  const formData = await request.formData();
-  const intent = formData.get("intent");
-
-  if (intent === "manufacturing") {
+  if (input.data.intent === "manufacturing") {
     const validation = await validator(itemManufacturingValidator).validate(
       formData
     );
-
-    if (validation.error) {
-      logger.error(validation.error);
-      return validationError(validation.error);
-    }
-
-    const updateToolManufacturing = await upsertItemManufacturing(client, {
+    if (validation.error) return validationError(validation.error);
+    const result = await api.items.updateItemManufacturing({
       ...validation.data,
       itemId,
-      updatedBy: userId,
       customFields: setCustomFields(formData)
     });
-    if (updateToolManufacturing.error) {
-      throw redirect(
-        path.to.tool(itemId),
-        await flash(
-          request,
-          error(
-            updateToolManufacturing.error,
-            "Failed to update tool manufacturing"
-          )
-        )
-      );
-    }
-
-    throw redirect(
-      path.to.toolDetails(itemId),
-      await flash(request, success("Updated tool manufacturing"))
-    );
+    return respond(args.request, result).redirect(path.to.toolDetails(itemId), {
+      message: "Updated tool manufacturing",
+      onError: path.to.tool(itemId)
+    });
   }
 
   const validation = await validator(toolValidator).validate(formData);
-
-  if (validation.error) {
-    return validationError(validation.error);
-  }
-
-  const updateTool = await upsertTool(client, {
+  if (validation.error) return validationError(validation.error);
+  const result = await api.items.updateTool({
     ...validation.data,
     id: itemId,
-    companyId,
-    customFields: setCustomFields(formData),
-    updatedBy: userId
+    customFields: setCustomFields(formData)
   });
-  if (updateTool.error) {
-    throw redirect(
-      path.to.tool(itemId),
-      await flash(request, error(updateTool.error, "Failed to update tool"))
-    );
-  }
-
-  throw redirect(
-    path.to.tool(itemId),
-    await flash(request, success("Updated tool"))
-  );
+  return respond(args.request, result).redirect(path.to.tool(itemId), {
+    message: "Updated tool"
+  });
 }
 
 export default function ToolDetailsRoute() {
@@ -346,8 +311,11 @@ export default function ToolDetailsRoute() {
             toolData.toolSummary?.replenishmentSystem ?? ""
           ) && (
             <>
+              {/* Keyed by method version, not item: each list keeps per-version
+                  state (the work instructions it edits, unsaved lines), and
+                  switching versions must not carry it over. */}
               <BillOfProcess
-                key={`bop:${itemId}`}
+                key={`bop:${methodData.makeMethod.id}`}
                 makeMethod={methodData.makeMethod}
                 // @ts-expect-error
                 operations={methodData.methodOperations ?? []}
@@ -359,7 +327,7 @@ export default function ToolDetailsRoute() {
                 disabledReason={lockReason}
               />
               <BillOfMaterial
-                key={`bom:${itemId}`}
+                key={`bom:${methodData.makeMethod.id}`}
                 makeMethod={methodData.makeMethod}
                 // @ts-expect-error
                 materials={methodData.methodMaterials ?? []}
@@ -391,7 +359,9 @@ export default function ToolDetailsRoute() {
           </DeferredFiles>
 
           <CadModel
-            isReadOnly={!permissions.can("update", "parts") || !!draftLock}
+            isReadOnly={
+              !permissions.has({ "parts.tools": "Edit" }) || !!draftLock
+            }
             metadata={{ itemId }}
             modelUpload={toolData?.toolSummary ?? null}
             title={t`CAD Model`}

@@ -3,16 +3,12 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { VStack } from "@carbon/react";
-import { isUnaffectedByNavigation, redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
-import type {
-  ActionFunctionArgs,
-  LoaderFunctionArgs,
-  ShouldRevalidateFunction
-} from "react-router";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { data, useLoaderData } from "react-router";
 import {
   getTimeClockDevices,
@@ -20,9 +16,8 @@ import {
   reprocessTimeClockPunch,
   reprocessUnmappedTimeClockPunches,
   updateTimeClockDevice
-} from "~/modules/people";
+} from "~/modules/people/people.service";
 import { TimeclocksTable } from "~/modules/people/ui/Timeclocks";
-import { getCompanySettings } from "~/modules/settings";
 import type { Handle } from "~/utils/handle";
 import { path } from "~/utils/path";
 
@@ -31,17 +26,12 @@ export const handle: Handle = {
   to: path.to.peopleTimeclocks
 };
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args, { search: "all" })
-    ? false
-    : args.defaultShouldRevalidate;
-
 export async function loader({ request }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "people"
+  const { client, companyId, api } = await authorize(request, {
+    "people.timecards": "View"
   });
 
-  const companySettings = await getCompanySettings(client, companyId);
+  const companySettings = await api.settings.getCompanySettings({});
   if (!companySettings.data?.timeCardEnabled) {
     throw redirect(
       path.to.people,
@@ -79,8 +69,8 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
 export async function action({ request }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    update: "people"
+  const { client, companyId, userId } = await authorize(request, {
+    "people.timecards": "Edit"
   });
 
   const formData = await request.formData();

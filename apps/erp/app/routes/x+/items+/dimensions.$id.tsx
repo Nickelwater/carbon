@@ -3,38 +3,35 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, notFound, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
-import { useCloseRoute } from "@carbon/react";
-import { redirect } from "@carbon/utils";
+import { useRouteDialog } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { data, useLoaderData } from "react-router";
-import {
-  getMaterialDimension,
-  materialDimensionValidator,
-  upsertMaterialDimension
-} from "~/modules/items";
+import { materialDimensionValidator } from "~/modules/items/items.models";
+import { upsertMaterialDimension } from "~/modules/items/items.service";
 import MaterialDimensionForm from "~/modules/items/ui/MaterialDimensions/MaterialDimensionForm";
 import { getParams, path } from "~/utils/path";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client } = await requirePermissions(request, {
-    view: "parts",
-    role: "employee"
-  });
+  const { api } = await authorize(request, { "parts.dimensions": "View" });
 
   const { id } = params;
   if (!id) throw notFound("id not found");
 
-  const materialDimension = await getMaterialDimension(client, id);
+  const materialDimension = await api.items.getMaterialDimension({ id });
 
   if (materialDimension.data?.companyId === null) {
     throw redirect(
       path.to.materialDimensions,
       await flash(
         request,
-        error(new Error("Access denied"), "Cannot edit global material grade")
+        error(
+          new Error("Access denied"),
+          "Cannot edit global material dimension"
+        )
       )
     );
   }
@@ -46,8 +43,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId } = await requirePermissions(request, {
-    update: "parts"
+  const { client, companyId } = await authorize(request, {
+    "parts.dimensions": "Edit"
   });
 
   const { id } = params;
@@ -73,7 +70,10 @@ export async function action({ request, params }: ActionFunctionArgs) {
       {},
       await flash(
         request,
-        error(updateMaterialDimension.error, "Failed to update material grade")
+        error(
+          updateMaterialDimension.error,
+          "Failed to update material dimension"
+        )
       )
     );
   }
@@ -86,7 +86,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
 
 export default function EditMaterialDimensionsRoute() {
   const { materialDimension } = useLoaderData<typeof loader>();
-  const closeRoute = useCloseRoute();
+  const dialog = useRouteDialog();
 
   const initialValues = {
     id: materialDimension?.id ?? undefined,
@@ -98,7 +98,8 @@ export default function EditMaterialDimensionsRoute() {
     <MaterialDimensionForm
       key={initialValues.id}
       initialValues={initialValues}
-      onClose={() => closeRoute()}
+      open={dialog.open}
+      onClose={dialog.close}
     />
   );
 }

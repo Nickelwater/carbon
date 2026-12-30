@@ -26,7 +26,7 @@ import { motorAssembly } from "./assembly.ts";
 //   MAG- / BRG- / ENC- / TRM-BLK / FAN- / SEAL- / FST- / NPL- = Buy Parts
 //   MAT- = Materials
 //   TL-  = Tools
-//   SVC- = Services
+//   Services are keyed by name, not a prefix
 //   CN-  = Consumables
 // ---------------------------------------------------------------------------
 
@@ -255,16 +255,38 @@ export const TOOLS: ItemSpec[] = [
 
 export const SERVICES: ItemSpec[] = [
   {
-    readableId: "SVC-DYNO-CERT",
-    name: "Dynamometer Certification (external)",
+    // A service's readableId is its name.
+    readableId: "Dynamometer Certification",
+    name: "Dynamometer Certification",
     type: "Service",
+    thumbnail: "SVC-DYNO-CERT",
     replenishment: "Buy",
     standardCost: 1450,
     leadTime: 21
+  },
+  {
+    // Sold on the demo customer contract (sales.contracts); no bundled thumbnail.
+    readableId: "Motor Test Cell Setup",
+    name: "Motor Test Cell Setup",
+    type: "Service",
+    replenishment: "Buy",
+    description:
+      "Fixture build, instrumentation and correlation runs for a customer motor program.",
+    standardCost: 5200
+  },
+  {
+    // Sold on the demo customer contract (sales.contracts); no bundled thumbnail.
+    readableId: "Predictive Maintenance Monitoring",
+    name: "Predictive Maintenance Monitoring",
+    type: "Service",
+    replenishment: "Buy",
+    description:
+      "Vibration and thermal trend monitoring for installed drive motors.",
+    standardCost: 480
   }
 ];
 
-// Make parts — BOM/BOP built programmatically in the tier
+/** Make parts — BOM/BOP built programmatically in the tier */
 export const MAKE_PARTS: ItemSpec[] = [
   {
     readableId: "MTR-9000",
@@ -359,11 +381,13 @@ export const MAKE_PARTS: ItemSpec[] = [
   }
 ];
 
-// BOMs and BOPs, in the order they are inserted — components before the
-// assemblies that consume them.
-// Fractional per-unit quantities are kept to halves, quarters and eighths.
-// Extended quantity is float multiplication, so 0.05 x 3 renders as
-// 0.15000000000000002 on the shop floor — these values multiply out clean.
+/**
+ * BOMs and BOPs, in the order they are inserted — components before the
+ * assemblies that consume them.
+ * Fractional per-unit quantities are kept to halves, quarters and eighths.
+ * Extended quantity is float multiplication, so 0.05 x 3 renders as
+ * 0.15000000000000002 on the shop floor — these values multiply out clean.
+ */
 export const METHODS: MakeMethodSpec[] = [
   {
     readableId: "LAM-STK-STA",
@@ -729,7 +753,6 @@ export const METHODS: MakeMethodSpec[] = [
   }
 ];
 
-// Which supplier can supply what
 export const SUPPLIER_LINKS: SupplierLinkSpec[] = [
   {
     supplier: "Meridian Magnetics",
@@ -829,9 +852,11 @@ export const SUPPLIER_LINKS: SupplierLinkSpec[] = [
   }
 ];
 
-// MTR-4500 still names BRG-6206-C3 (60 on shelf A2-L1), so Consume First
-// keeps pulling the steel bearing until the shelf is empty, then swaps to
-// the hybrid ceramic.
+/**
+ * MTR-4500 still names BRG-6206-C3 (60 on shelf A2-L1), so Consume First
+ * keeps pulling the steel bearing until the shelf is empty, then swaps to
+ * the hybrid ceramic.
+ */
 export const SUPERSESSIONS: SupersessionSpec[] = [
   {
     predecessor: "BRG-6206-C3",
@@ -937,17 +962,18 @@ export const REVISION_LADDER: RevisionLadderSpec[] = [
   {
     item: "HSG-9000",
     obsoleteRevision: "A",
-    nextRevision: "B",
-    nextStatus: "Prototype"
+    nextRevision: "B"
   }
 ];
 
-// A sampling plan of its own makes the MES open an inspection lot, not a plain operation.
+/**
+ * A sampling plan of its own makes the MES open an inspection lot, not a plain operation.
+ */
 export const INSPECTION_PLANS: InspectionPlanSpec[] = [
   {
     key: "SHF-9000-JOURNAL",
     item: "SHF-9000",
-    drawingNumber: "TD-9000-SH Rev E",
+    name: "TD-9000-SH Rev E",
     aql: 1.0,
     features: [
       {

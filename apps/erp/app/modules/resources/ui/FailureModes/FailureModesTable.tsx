@@ -10,6 +10,7 @@ import { LuCircleAlert, LuPencil, LuShapes, LuTrash } from "react-icons/lu";
 import { useNavigate } from "react-router";
 import { Hyperlink, New, Table } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
+import type { InfiniteOptions } from "~/components/Table";
 import { usePermissions, useUrlParams } from "~/hooks";
 import { path } from "~/utils/path";
 import { maintenanceFailureModeType } from "../../resources.models";
@@ -18,9 +19,11 @@ import type { FailureMode } from "../../types";
 type FailureModesTableProps = {
   data: FailureMode[];
   count: number;
+  infinite: InfiniteOptions;
 };
 
-const FailureModesTable = memo(({ data, count }: FailureModesTableProps) => {
+const FailureModesTable = memo((props: FailureModesTableProps) => {
+  const { data, count, infinite } = props;
   const { t } = useLingui();
   const [params] = useUrlParams();
   const navigate = useNavigate();
@@ -37,6 +40,7 @@ const FailureModesTable = memo(({ data, count }: FailureModesTableProps) => {
           </Hyperlink>
         ),
         meta: {
+          mobile: "P1",
           icon: <LuCircleAlert />
         }
       },
@@ -45,6 +49,7 @@ const FailureModesTable = memo(({ data, count }: FailureModesTableProps) => {
         header: t`Type`,
         cell: ({ row }) => <Enumerable value={row.original.type} />,
         meta: {
+          mobile: "P3",
           icon: <LuShapes />,
           filter: {
             type: "static",
@@ -75,7 +80,7 @@ const FailureModesTable = memo(({ data, count }: FailureModesTableProps) => {
           <MenuItem
             shortcut={MENU_ITEM_SHORTCUTS.delete}
             destructive
-            disabled={!permissions.can("delete", "resources")}
+            disabled={!permissions.has({ "resources.failureModes": "Full" })}
             onClick={() => {
               navigate(
                 `${path.to.deleteFailureMode(row.id)}?${params.toString()}`
@@ -94,10 +99,11 @@ const FailureModesTable = memo(({ data, count }: FailureModesTableProps) => {
   return (
     <Table<FailureMode>
       data={data}
+      infinite={infinite}
       columns={columns}
       count={count}
       primaryAction={
-        permissions.can("create", "resources") && (
+        permissions.has({ "resources.failureModes": "Create" }) && (
           <New
             label={t`Failure Mode`}
             to={`${path.to.newFailureMode}?${params.toString()}`}

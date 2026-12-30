@@ -193,7 +193,7 @@ export function buildPunchGrid(args: {
 
 export function formatDurationMs(ms: number): string {
   if (ms <= 0) return "0:00";
-  const hours = Math.floor(ms / 3_600_000);
-  const minutes = Math.floor((ms % 3_600_000) / 60_000);
+  const hours = Math.trunc(ms / 3_600_000);
+  const minutes = Math.trunc((ms % 3_600_000) / 60_000);
   return `${hours}:${String(minutes).padStart(2, "0")}`;
 }

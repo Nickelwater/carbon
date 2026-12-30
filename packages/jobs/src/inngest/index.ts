@@ -5,10 +5,29 @@
 // Must load before any function module pulls in pdfjs (extract-document), whose
 // init runs `new DOMMatrix()` — undefined in the Node worker without this shim.
 import "@carbon/lib/shims";
-import { Edition } from "@carbon/utils";
+import { Edition } from "@carbon/utils/types";
 
 // Re-export the inngest client and helpers
 
+export { MAX_BULK_PROBLEMS } from "../table-jobs/bulk.ts";
+export type {
+  TableBulkAction,
+  TableBulkActionCarry,
+  TableBulkActionCounts,
+  TableBulkActionResult,
+  TableJobContext,
+  TableJobHandlers,
+  TableJobKind,
+  TableJobPage
+} from "../table-jobs/handlers.ts";
+export { setTableJobHandlers } from "../table-jobs/handlers.ts";
+export type { TableJobLock } from "../table-jobs/lock.ts";
+export { releaseTableJobLock, takeTableJobLock } from "../table-jobs/lock.ts";
+export { TABLE_JOB_PAGE_SIZE } from "../table-jobs/paging.ts";
+export {
+  tableExportStorageKey,
+  tempStagingStorage
+} from "../table-jobs/storage.ts";
 // Server-only on purpose: the app bundle imports `@carbon/jobs`, not this subpath.
 export type {
   DispatchContext,
@@ -19,7 +38,7 @@ export { setWorkflowDispatch } from "../workflows/actions/dispatcher.ts";
 export type { ManualRunResult } from "../workflows/engine/index.ts";
 export {
   executeManualWorkflowRun,
-  noAccess
+  ownerRefusal
 } from "../workflows/engine/index.ts";
 export { inngest } from "./client.ts";
 
@@ -28,6 +47,8 @@ import {
   embeddingFunction,
   embeddingQueueFunction,
   eventQueueFunction,
+  issueSyncFunction,
+  issueSyncPushFunction,
   searchFunction,
   syncFunction,
   webhookFunction,
@@ -44,7 +65,18 @@ import {
   jiraSyncFunction,
   linearSyncFunction,
   mountPublishFunction,
+  mountSweepFunction,
+  oeeDeviceSyncFunction,
+  oeeSweepFunction,
+  oeeSyncFunction,
   onshapeBackfillFunction,
+  onshapeDrawingSyncFunction,
+  onshapeElementSyncFunction,
+  onshapeFetchFunction,
+  onshapePanelAssetBatchFunction,
+  onshapePanelAssetExportFunction,
+  onshapePanelAssetsFunction,
+  onshapePanelSyncFunction,
   onshapeRevisionSyncFunction,
   paperlessPartsFunction,
   rampSweepFunction,
@@ -61,6 +93,7 @@ import {
 import {
   notifyFunction,
   sendEmailFunction,
+  sendPushFunction,
   sendSlackFunction
 } from "./functions/notifications";
 import {
@@ -68,12 +101,17 @@ import {
   cleanupFunction,
   dispatchFunction,
   generateMaintenanceForScheduleFunction,
+  idleTimersFunction,
   markScheduleStaleFunction,
   mrpFunction,
+  mrpRequestedFunction,
   nightlyReplanFunction,
   notificationDigestFunction,
   purgeInactiveCompaniesFunction,
+  recurringBillingFunction,
+  revenueRecognitionProposalFunction,
   scheduleReplanWaveFunction,
+  timesheetMissingTimeFunction,
   updateExchangeRatesFunction,
   weeklyFunction,
   workflowRunRetentionFunction
@@ -87,18 +125,25 @@ import {
   companyRestoreFinalizeFunction,
   companyRestoreFunction,
   companyRestoreRevertFunction,
-  evaluateInProcessInspectionsFunction,
   companyTemplateFinalizeFunction,
   companyTemplateFunction,
   companyTemplateRevertFunction,
+  evaluateInProcessInspectionsFunction,
+  indirectRatesFunction,
+  invoiceAutomateFunction,
+  kanbanLevelCheckFunction,
   modelCompactFunction,
   modelOptimizeFunction,
   modelThumbnailFunction,
   onboardFunction,
+  pmiInspectionPlanFunction,
   postTransactionFunction,
   printJobDeliverFunction,
   printJobFunction,
   recalculateFunction,
+  salesOrderDeliveryDateCheckFunction,
+  tableBulkActionFunction,
+  tableExportFunction,
   updatePermissionsFunction,
   userAdminFunction
 } from "./functions/tasks";
@@ -109,11 +154,12 @@ import {
   workflowSchedulerFunction
 } from "./functions/workflows";
 
-// Export all functions for serving via serve() or connect()
+/** Export all functions for serving via serve() or connect() */
 export const functions = [
   // Notifications
   notifyFunction,
   sendEmailFunction,
+  sendPushFunction,
   sendSlackFunction,
   // Event handlers
   auditFunction,
@@ -124,6 +170,8 @@ export const functions = [
   workflowFunction,
   embeddingFunction,
   embeddingQueueFunction,
+  issueSyncFunction,
+  issueSyncPushFunction,
   // Workflows
   workflowMomentFunction,
   workflowRunFunction,
@@ -140,11 +188,16 @@ export const functions = [
   companyTemplateFinalizeFunction,
   companyTemplateFunction,
   companyTemplateRevertFunction,
+  invoiceAutomateFunction,
+  kanbanLevelCheckFunction,
+  salesOrderDeliveryDateCheckFunction,
   modelCompactFunction,
   modelOptimizeFunction,
   modelThumbnailFunction,
+  pmiInspectionPlanFunction,
   updatePermissionsFunction,
   recalculateFunction,
+  indirectRatesFunction,
   userAdminFunction,
   postTransactionFunction,
   onboardFunction,
@@ -152,12 +205,15 @@ export const functions = [
   printJobDeliverFunction,
   evaluateInProcessInspectionsFunction,
   changelogDispatchFunction,
+  tableExportFunction,
+  tableBulkActionFunction,
   // Scheduled
   cleanupFunction,
   dispatchFunction,
   generateMaintenanceForScheduleFunction,
   auditArchiveFunction,
   mrpFunction,
+  mrpRequestedFunction,
   markScheduleStaleFunction,
   nightlyReplanFunction,
   scheduleReplanWaveFunction,
@@ -169,6 +225,10 @@ export const functions = [
     ? [purgeInactiveCompaniesFunction]
     : []),
   workflowRunRetentionFunction,
+  timesheetMissingTimeFunction,
+  idleTimersFunction,
+  revenueRecognitionProposalFunction,
+  recurringBillingFunction,
   // Integrations
   jiraSyncFunction,
   linearSyncFunction,
@@ -180,10 +240,21 @@ export const functions = [
   accountingReconciliationFunction,
   accountingPullSweepFunction,
   mountPublishFunction,
+  mountSweepFunction,
   onshapeBackfillFunction,
+  onshapeDrawingSyncFunction,
+  onshapeElementSyncFunction,
+  onshapeFetchFunction,
+  onshapePanelAssetBatchFunction,
+  onshapePanelAssetExportFunction,
+  onshapePanelAssetsFunction,
+  onshapePanelSyncFunction,
   onshapeRevisionSyncFunction,
   rampSyncFunction,
   rampSweepFunction,
+  oeeDeviceSyncFunction,
+  oeeSweepFunction,
+  oeeSyncFunction,
   syncExternalAccountingFunction,
   slackDocumentCreatedFunction,
   slackDocumentStatusUpdateFunction,

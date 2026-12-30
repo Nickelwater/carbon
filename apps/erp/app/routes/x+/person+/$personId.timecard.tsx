@@ -3,8 +3,9 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
+import { getCompanyTimeZone } from "@carbon/database";
 import { validator } from "@carbon/form";
 import {
   Badge,
@@ -16,7 +17,8 @@ import {
   HStack
 } from "@carbon/react";
 import { getPayPeriodContaining, shiftPayPeriod } from "@carbon/timeclock";
-import { datetime, redirect } from "@carbon/utils";
+import { datetime } from "@carbon/utils/datetime";
+import { redirect } from "@carbon/utils/redirect";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { LuChevronLeft, LuChevronRight, LuPlay } from "react-icons/lu";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
@@ -24,39 +26,39 @@ import {
   data,
   Link,
   useLoaderData,
+  useNavigation,
   useParams,
   useSearchParams
 } from "react-router";
 import { DateTime } from "~/components";
 import {
-  clockIn,
   clockInValidator,
-  clockOut,
   clockOutValidator,
-  createTimeCardPunch,
   createTimeCardPunchValidator,
-  deleteTimeCardPunch,
   deleteTimeCardPunchValidator,
-  getOpenClockEntry,
-  getTimeCardPunches,
-  updateTimeCardPunch,
   updateTimeCardPunchValidator
-} from "~/modules/people";
+} from "~/modules/people/people.models";
+import {
+  clockIn,
+  clockOut,
+  createTimeCardPunch,
+  deleteTimeCardPunch,
+  getTimeCardPunches,
+  updateTimeCardPunch
+} from "~/modules/people/people.service";
 import { periodBoundsToInstants } from "~/modules/people/ui/Timecards/buildPunchGrid";
 import TimecardPunchGrid from "~/modules/people/ui/Timecards/TimecardPunchGrid";
-import { getCompanySettings } from "~/modules/settings";
-import { getCompanyTimeZone } from "~/modules/shared/timezone.server";
 import { path } from "~/utils/path";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "people"
+  const { client, companyId, api } = await authorize(request, {
+    "people.timecards": "View"
   });
 
   const { personId } = params;
   if (!personId) throw new Error("Could not find personId");
 
-  const companySettings = await getCompanySettings(client, companyId);
+  const companySettings = await api.settings.getCompanySettings({});
   if (!companySettings.data?.timeCardEnabled) {
     throw redirect(path.to.personDetails(personId));
   }
@@ -82,15 +84,18 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       startIso: from,
       endIso: to
     }),
-    getOpenClockEntry(client, personId, companyId)
+    api.people.getOpenClockEntry({ employeeId: personId })
   ]);
 
-  if (punches.error) {
+  if (punches.error || openEntry.error) {
     throw redirect(
       path.to.personDetails(personId),
       await flash(
         request,
-        error(punches.error, "Failed to load timecard punches")
+        error(
+          punches.error ?? openEntry.error,
+          "Failed to load timecard punches"
+        )
       )
     );
   }
@@ -106,8 +111,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    view: "people"
+  const { client, companyId, userId } = await authorize(request, {
+    "people.timecards": "View"
   });
 
   const { personId } = params;
@@ -116,7 +121,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
   const formData = await request.formData();
   const intent = formData.get("intent");
 
-  if (intent === "clockIn") {
+  if (intent === "in") {
     const validation = await validator(clockInValidator).validate(formData);
     if (validation.error) return data({}, { status: 400 });
     const employeeId = validation.data.employeeId || personId;
@@ -134,7 +139,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
     return data({}, await flash(request, success("Clocked in")));
   }
 
-  if (intent === "clockOut") {
+  if (intent === "out") {
     const validation = await validator(clockOutValidator).validate(formData);
     if (validation.error) return data({}, { status: 400 });
     const employeeId = validation.data.employeeId || personId;
@@ -224,6 +229,7 @@ export default function PersonTimecardRoute() {
   const { personId } = useParams();
   const [searchParams] = useSearchParams();
   const { t } = useLingui();
+  const navigation = useNavigation();
 
   const periodLink = (offset: number) => {
     const params = new URLSearchParams(searchParams);
@@ -241,15 +247,25 @@ export default function PersonTimecardRoute() {
           <HStack>
             {openEntry ? (
               <form method="post">
-                <input type="hidden" name="intent" value="clockOut" />
-                <Button variant="destructive" type="submit">
+                <input type="hidden" name="intent" value="out" />
+                <Button
+                  variant="destructive"
+                  type="submit"
+                  isDisabled={navigation.state !== "idle"}
+                  isLoading={navigation.state !== "idle"}
+                >
                   <Trans>Clock Out</Trans>
                 </Button>
               </form>
             ) : (
               <form method="post">
-                <input type="hidden" name="intent" value="clockIn" />
-                <Button leftIcon={<LuPlay />} type="submit">
+                <input type="hidden" name="intent" value="in" />
+                <Button
+                  leftIcon={<LuPlay />}
+                  type="submit"
+                  isDisabled={navigation.state !== "idle"}
+                  isLoading={navigation.state !== "idle"}
+                >
                   <Trans>Clock In</Trans>
                 </Button>
               </form>

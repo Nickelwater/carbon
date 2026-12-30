@@ -3,18 +3,23 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
+import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
-import { redirect } from "@carbon/utils";
+import { cancelPendingApprovals } from "@carbon/ee/approvals/document.server";
+import { getLogger } from "@carbon/logger";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs } from "react-router";
 import { data } from "react-router";
-import { deleteChangeNotice } from "~/modules/items";
+import { deleteChangeNotice } from "~/modules/items/items.service";
 import { getDatabaseClient } from "~/services/database.server";
 import { path } from "~/utils/path";
 
+const logger = getLogger("erp", "change-notice-delete");
+
 export async function action({ request, params }: ActionFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    delete: "parts"
+  const { client, companyId, userId } = await authorize(request, {
+    "parts.changeNotices": "Full"
   });
 
   const { id } = params;
@@ -34,6 +39,22 @@ export async function action({ request, params }: ActionFunctionArgs) {
         error(mutation.error, "Failed to delete change notice")
       )
     );
+  }
+
+  // approvalRequest.documentId has no FK, so the request would outlive the
+  // notice in approvers' lists.
+  const cancelled = await cancelPendingApprovals(getCarbonServiceRole(), {
+    documentType: "changeOrder",
+    documentIds: [id],
+    companyId,
+    userId
+  });
+  if (cancelled.error) {
+    logger.error("Failed to cancel change notice approval requests", {
+      companyId,
+      changeNoticeId: id,
+      error: cancelled.error
+    });
   }
 
   throw redirect(

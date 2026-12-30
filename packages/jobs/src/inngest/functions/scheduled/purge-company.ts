@@ -5,14 +5,10 @@
 import type { getCarbonServiceRole } from "@carbon/auth/client.server";
 import type { KyselyDatabase } from "@carbon/database/client";
 import { getCompanyPrivateBucket, isStorageNotFound } from "@carbon/files";
-import { chunkArray } from "@carbon/utils";
+import { chunkArray } from "@carbon/utils/arrays";
 import { type Kysely, sql } from "kysely";
 import { listBucketFilesRecursive } from "../../../backups/storage";
-import {
-  type Catalog,
-  STORAGE_BUCKET,
-  wipeScopedData
-} from "../tasks/company-backup";
+import { type Catalog, wipeScopedData } from "../tasks/company-backup";
 
 /**
  * Delete one company and everything it owns, inside the caller's transaction.
@@ -102,10 +98,64 @@ export async function removeCompanySecrets(
   );
 }
 
+// Tables named after a company (`searchIndex_<id>`, `auditLog_<id>`), which the
+// table catalog cannot list.
+const COMPANY_TABLE_PREFIXES = ["searchIndex_", "auditLog_"] as const;
+
 /**
- * A company's files: its own storage bucket, and pre-bucket-migration files
- * under `<companyId>/` in the shared private bucket. Returns the failures; each
- * part is attempted regardless.
+ * A company's own tables. Run inside the purge transaction, so they go with
+ * the rows or not at all. Dropped over the direct connection because it owns
+ * them: the service role does not, and its `drop_company_search_index` call
+ * was refused for every purged company, leaving the table behind.
+ */
+export async function dropCompanyTables(
+  trx: Kysely<KyselyDatabase>,
+  companyId: string
+): Promise<void> {
+  for (const prefix of COMPANY_TABLE_PREFIXES) {
+    await sql`DROP TABLE IF EXISTS ${sql.id("public", prefix + companyId)} CASCADE`.execute(
+      trx
+    );
+  }
+}
+
+/**
+ * Drop company tables whose company no longer exists, and return their names.
+ * One statement per table, so each drop takes and releases its own locks.
+ */
+export async function dropOrphanCompanyTables(
+  db: Kysely<KyselyDatabase>,
+  limit: number
+): Promise<string[]> {
+  // starts_with, not LIKE: `_` is a LIKE wildcard. The rest of the name must
+  // look like a company id (xid or base58), so a table that only shares the
+  // prefix is never dropped.
+  const { rows } = await sql<{ name: string }>`
+    SELECT c.relname AS name
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN unnest(${[...COMPANY_TABLE_PREFIXES]}::text[]) AS p(prefix)
+      ON starts_with(c.relname, p.prefix)
+    WHERE n.nspname = 'public'
+      AND c.relkind = 'r'
+      AND substr(c.relname, length(p.prefix) + 1) ~ '^[A-Za-z0-9]{20,}$'
+      AND NOT EXISTS (
+        SELECT 1 FROM "company" co WHERE p.prefix || co.id = c.relname
+      )
+    ORDER BY c.relname
+    LIMIT ${limit}`.execute(db);
+
+  for (const { name } of rows) {
+    await sql`DROP TABLE IF EXISTS ${sql.id("public", name)} CASCADE`.execute(
+      db
+    );
+  }
+  return rows.map((row) => row.name);
+}
+
+/**
+ * A company's files: its own storage bucket, drained and then deleted. Returns
+ * the error that stopped it, or null once the bucket is gone.
  *
  * Run BEFORE the purge transaction, never inside it. Storage deletes its object
  * rows on its own connection, and `delete_orphaned_documents` then deletes the
@@ -120,9 +170,7 @@ export async function removeCompanySecrets(
 export async function removeCompanyFiles(
   serviceRole: ReturnType<typeof getCarbonServiceRole>,
   companyId: string
-): Promise<{ part: string; error: unknown }[]> {
-  const failures: { part: string; error: unknown }[] = [];
-
+): Promise<unknown> {
   // Drained by listing, not `emptyBucket`: that only queues the deletes, so the
   // `deleteBucket` after it is refused as "not empty" for any bucket with files.
   // A bucket already gone (an earlier attempt removed it, then failed) is done.
@@ -131,19 +179,12 @@ export async function removeCompanyFiles(
   if (!bucketError) {
     bucketError = (await serviceRole.storage.deleteBucket(bucket)).error;
   }
-  if (bucketError && !(await isBucketGone(bucketError))) {
-    failures.push({ part: "company bucket", error: bucketError });
-  }
-
-  const legacyError = await drainFolder(serviceRole, STORAGE_BUCKET, companyId);
-  if (legacyError) {
-    failures.push({ part: "legacy private files", error: legacyError });
-  }
-
-  return failures;
+  if (bucketError && !(await isBucketGone(bucketError))) return bucketError;
+  return null;
 }
 
-const isBucketGone = async (error: unknown) =>
+/** A bucket already gone (an earlier attempt removed it, then failed) is done. */
+export const isBucketGone = async (error: unknown) =>
   (await isStorageNotFound(error)) ||
   /not found/i.test((error as { message?: string }).message ?? "");
 

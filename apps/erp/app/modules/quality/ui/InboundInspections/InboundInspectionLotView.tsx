@@ -67,9 +67,9 @@ export type InProcessDependencyRow = {
   } | null;
 };
 
+import { getReadableIdWithRevision } from "@carbon/utils/items";
 import { useItems } from "~/stores/items";
 import { path } from "~/utils/path";
-import { getReadableIdWithRevision } from "@carbon/utils";
 import {
   batchSamplesRemaining,
   isBatchInspectionLot
@@ -124,7 +124,7 @@ export default function InboundInspectionLotView({
   const { t } = useLingui();
   const navigate = useNavigate();
   const permissions = usePermissions();
-  const canUpdate = permissions.can("update", "quality");
+  const canUpdate = permissions.has({ "quality.inspections": "Edit" });
   const [items] = useItems();
   const dependencyFetcher = useFetcher();
 
@@ -845,7 +845,7 @@ function SampleMeasurementsDetail({
           const measurement = byFeatureId.get(row.featureId);
           return {
             key: row.featureId,
-            characteristic: row.characteristic,
+            characteristic: row.label,
             description: row.description,
             nominalValue: row.nominalValue,
             tolerancePlus: row.tolerancePlus,

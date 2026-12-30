@@ -3,6 +3,7 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import type { Database } from "@carbon/database";
+import { ITEM_TYPE_PAGES } from "@carbon/database/access";
 import { ValidatedForm } from "@carbon/form";
 import {
   Card,
@@ -38,7 +39,7 @@ import {
 import { itemTypeIdLabel } from "~/components/Form/itemTypeLabel";
 import { ReplenishmentSystemIcon } from "~/components/Icons";
 import { usePermissions } from "~/hooks";
-import type { ItemType } from "~/modules/shared";
+import type { ItemType } from "~/modules/shared/types";
 import { path } from "~/utils/path";
 import {
   itemReplenishmentSystems,
@@ -185,7 +186,9 @@ const ItemForm = ({ initialValues, type }: ItemFormProps) => {
           </div>
         </CardContent>
         <CardFooter>
-          <Submit isDisabled={!permissions.can("update", "parts")}>
+          <Submit
+            isDisabled={!permissions.has({ [ITEM_TYPE_PAGES[type]]: "Edit" })}
+          >
             <Trans>Save</Trans>
           </Submit>
         </CardFooter>
@@ -208,6 +211,23 @@ export function getLinkToItemDetails(type: ItemType, id: string) {
       return path.to.consumableDetails(id);
     case "Service":
       return path.to.serviceDetails(id);
+    default:
+      throw new Error("Invalid type");
+  }
+}
+
+export function getLinkToItemPurchasing(type: ItemType, id: string) {
+  switch (type) {
+    case "Part":
+      return path.to.partPurchasing(id);
+    case "Material":
+      return path.to.materialPurchasing(id);
+    case "Tool":
+      return path.to.toolPurchasing(id);
+    case "Consumable":
+      return path.to.consumablePurchasing(id);
+    case "Service":
+      return path.to.servicePurchasing(id);
     default:
       throw new Error("Invalid type");
   }

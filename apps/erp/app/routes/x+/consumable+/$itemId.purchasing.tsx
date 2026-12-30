@@ -3,48 +3,34 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
 import { VStack } from "@carbon/react";
-import { isUnaffectedByNavigation, redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
 import { Suspense } from "react";
-import type {
-  ActionFunctionArgs,
-  LoaderFunctionArgs,
-  ShouldRevalidateFunction
-} from "react-router";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Await, useLoaderData, useParams } from "react-router";
 import { useRouteData } from "~/hooks";
-import { getBatchProperties } from "~/modules/inventory";
+import { getBatchProperties } from "~/modules/inventory/inventory.service";
 import BatchPropertiesConfig from "~/modules/inventory/ui/Batches/BatchPropertiesConfig";
-import type { SupplierPart } from "~/modules/items";
-import {
-  getItemReplenishment,
-  itemPurchasingValidator,
-  upsertItemPurchasing
-} from "~/modules/items";
+import { itemPurchasingValidator } from "~/modules/items/items.models";
+import { upsertItemPurchasing } from "~/modules/items/items.service";
+import type { SupplierPart } from "~/modules/items/types";
 import { ItemPurchasingForm, SupplierParts } from "~/modules/items/ui/Item";
 import { path } from "~/utils/path";
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args, { params: ["itemId"] })
-    ? false
-    : args.defaultShouldRevalidate;
-
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "parts"
+  const { client, companyId, api } = await authorize(request, {
+    "parts.consumables": "View"
   });
 
   const { itemId } = params;
   if (!itemId) throw new Error("Could not find itemId");
 
-  const consumablePurchasingResult = await getItemReplenishment(
-    client,
-    itemId,
-    companyId
-  );
+  const consumablePurchasingResult = await api.items.getItemReplenishment({
+    itemId
+  });
 
   if (consumablePurchasingResult.error) {
     throw redirect(
@@ -67,8 +53,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    update: "parts"
+  const { client, companyId, userId } = await authorize(request, {
+    "parts.consumables": "Edit"
   });
 
   const { itemId } = params;

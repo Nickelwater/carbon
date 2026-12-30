@@ -28,29 +28,37 @@ import { Hyperlink, Table } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
 import { useLocations } from "~/components/Form/Location";
 import { ConfirmDelete } from "~/components/Modals";
+import Money from "~/components/Money";
+import type { InfiniteOptions } from "~/components/Table";
 import { usePermissions, useUser } from "~/hooks";
-import { useCurrencyFormatter } from "~/hooks/useCurrencyFormatter";
 import { path } from "~/utils/path";
-import { fixedAssetStatuses } from "../../accounting.models";
+import {
+  type fixedAssetStatuses,
+  visibleFixedAssetStatuses
+} from "../../accounting.models";
 import type { FixedAssetListItem } from "../../types";
 import FixedAssetStatus from "./FixedAssetStatus";
 
 type FixedAssetsTableProps = {
   data: FixedAssetListItem[];
   count: number;
+  infinite: InfiniteOptions;
   assetClasses: { id: string; name: string }[];
   primaryAction?: ReactNode;
 };
 
 const FixedAssetsTable = memo(
-  ({ data, count, assetClasses, primaryAction }: FixedAssetsTableProps) => {
+  ({
+    data,
+    count,
+    assetClasses,
+    primaryAction,
+    infinite
+  }: FixedAssetsTableProps) => {
     const { t } = useLingui();
     const navigate = useNavigate();
     const permissions = usePermissions();
     const { company } = useUser();
-    const currencyFormatter = useCurrencyFormatter({
-      currency: company.baseCurrencyCode
-    });
     const locations = useLocations();
     const [selectedAsset, setSelectedAsset] =
       useState<FixedAssetListItem | null>(null);
@@ -67,6 +75,7 @@ const FixedAssetsTable = memo(
             </Hyperlink>
           ),
           meta: {
+            mobile: "P1",
             icon: <LuBookMarked />
           }
         },
@@ -74,6 +83,7 @@ const FixedAssetsTable = memo(
           accessorKey: "name",
           header: t`Name`,
           meta: {
+            mobile: "P3",
             icon: <LuBuilding2 />
           }
         },
@@ -95,9 +105,10 @@ const FixedAssetsTable = memo(
             />
           ),
           meta: {
+            mobile: "P2",
             filter: {
               type: "static",
-              options: fixedAssetStatuses.map((v) => ({
+              options: visibleFixedAssetStatuses.map((v) => ({
                 label: <FixedAssetStatus status={v} />,
                 value: v
               }))
@@ -150,8 +161,12 @@ const FixedAssetsTable = memo(
         {
           accessorKey: "acquisitionCost",
           header: t`Acquisition Cost`,
-          cell: ({ row }) =>
-            currencyFormatter.format(Number(row.original.acquisitionCost)),
+          cell: ({ row }) => (
+            <Money
+              value={Number(row.original.acquisitionCost)}
+              currency={company.baseCurrencyCode}
+            />
+          ),
           meta: {
             icon: <LuCircleDollarSign />
           }
@@ -163,14 +178,15 @@ const FixedAssetsTable = memo(
             const nbv =
               Number(row.original.acquisitionCost) -
               Number(row.original.accumulatedDepreciation);
-            return currencyFormatter.format(nbv);
+            return <Money value={nbv} currency={company.baseCurrencyCode} />;
           },
           meta: {
+            mobile: "P2",
             icon: <LuCircleDollarSign />
           }
         }
       ],
-      [assetClasses, currencyFormatter, locations, t]
+      [assetClasses, locations, t, company.baseCurrencyCode]
     );
 
     const renderContextMenu = useCallback(
@@ -182,7 +198,7 @@ const FixedAssetsTable = memo(
               shortcut={
                 isDraft ? MENU_ITEM_SHORTCUTS.edit : MENU_ITEM_SHORTCUTS.view
               }
-              disabled={!permissions.can("view", "accounting")}
+              disabled={!permissions.has({ "accounting.assets": "View" })}
               onClick={() => navigate(path.to.fixedAsset(row.id))}
             >
               <MenuIcon icon={<LuPencil />} />
@@ -191,7 +207,7 @@ const FixedAssetsTable = memo(
             {isDraft && (
               <MenuItem
                 shortcut={MENU_ITEM_SHORTCUTS.delete}
-                disabled={!permissions.can("delete", "accounting")}
+                disabled={!permissions.has({ "accounting.assets": "Full" })}
                 destructive
                 onClick={() => {
                   setSelectedAsset(row);
@@ -211,12 +227,15 @@ const FixedAssetsTable = memo(
     return (
       <>
         <Table<FixedAssetListItem>
+          infinite={infinite}
           data={data}
           columns={columns}
           count={count}
           primaryAction={primaryAction}
           renderContextMenu={renderContextMenu}
           title={t`Fixed Assets`}
+          table="fixedAsset"
+          withSavedView
         />
         {selectedAsset && (
           <ConfirmDelete
@@ -226,11 +245,9 @@ const FixedAssetsTable = memo(
             text={t`Are you sure you want to delete ${selectedAsset.fixedAssetId}? This cannot be undone.`}
             onCancel={() => {
               deleteModal.onClose();
-              setSelectedAsset(null);
             }}
             onSubmit={() => {
               deleteModal.onClose();
-              setSelectedAsset(null);
             }}
           />
         )}

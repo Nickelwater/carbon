@@ -30,6 +30,7 @@ import { useNavigate } from "react-router";
 import { DateTime, Hyperlink, New, Table } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
 import { useLocations } from "~/components/Form/Location";
+import type { InfiniteOptions } from "~/components/Table";
 import { usePermissions, useUrlParams } from "~/hooks";
 import { path } from "~/utils/path";
 import {
@@ -42,12 +43,19 @@ import MaintenancePriority from "../Maintenance/MaintenancePriority";
 type MaintenanceSchedulesTableProps = {
   data: MaintenanceSchedule[];
   count: number;
+  infinite: InfiniteOptions;
   locations: { id: string; name: string }[];
   locationId: string | null;
 };
 
 const MaintenanceSchedulesTable = memo(
-  ({ data, count, locations, locationId }: MaintenanceSchedulesTableProps) => {
+  ({
+    data,
+    count,
+    infinite,
+    locations,
+    locationId
+  }: MaintenanceSchedulesTableProps) => {
     const { t } = useLingui();
     const [params] = useUrlParams();
     const navigate = useNavigate();
@@ -104,13 +112,15 @@ const MaintenanceSchedulesTable = memo(
           header: t`Schedule Name`,
           cell: ({ row }) => (
             <Hyperlink to={row.original.id!}>{row.original.name}</Hyperlink>
-          )
+          ),
+          meta: { mobile: "P1" }
         },
         {
           accessorKey: "workCenterName",
           header: t`Work Center`,
           cell: ({ row }) => <Enumerable value={row.original.workCenterName} />,
           meta: {
+            mobile: "P3",
             icon: <LuBuilding />
           }
         },
@@ -231,6 +241,7 @@ const MaintenanceSchedulesTable = memo(
               "-"
             ),
           meta: {
+            mobile: "P2",
             icon: <LuCalendar />
           }
         }
@@ -255,7 +266,7 @@ const MaintenanceSchedulesTable = memo(
             <MenuItem
               shortcut={MENU_ITEM_SHORTCUTS.delete}
               destructive
-              disabled={!permissions.can("delete", "production")}
+              disabled={!permissions.has({ "resources.schedules": "Full" })}
               onClick={() => {
                 navigate(
                   `${path.to.deleteMaintenanceSchedule(row.id!)}?${params.toString()}`
@@ -274,6 +285,7 @@ const MaintenanceSchedulesTable = memo(
     return (
       <Table<MaintenanceSchedule>
         data={data}
+        infinite={infinite}
         columns={columns}
         count={count}
         primaryAction={
@@ -281,6 +293,7 @@ const MaintenanceSchedulesTable = memo(
             {locationId && (
               <Combobox
                 asButton
+                aria-label={t`Location`}
                 size="sm"
                 value={locationId}
                 options={locationOptions}
@@ -290,7 +303,7 @@ const MaintenanceSchedulesTable = memo(
                 }}
               />
             )}
-            {permissions.can("create", "production") && (
+            {permissions.has({ "resources.schedules": "Create" }) && (
               <New
                 label={t`Scheduled Maintenance`}
                 to={`${path.to.newMaintenanceSchedule}?${params.toString()}`}

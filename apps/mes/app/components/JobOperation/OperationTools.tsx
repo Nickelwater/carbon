@@ -16,10 +16,9 @@ import {
   Th,
   Tr,
   useDisclosure,
-  useMode,
   VStack
 } from "@carbon/react";
-import { isToolLifeLow } from "@carbon/utils";
+import { isToolLifeLow } from "@carbon/utils/tool-life";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useEffect, useState } from "react";
 import { LuChevronLeft, LuWrench } from "react-icons/lu";
@@ -38,10 +37,11 @@ type OperationToolsProps = {
 
 export function OperationTools({ operation, job, tools }: OperationToolsProps) {
   const { t } = useLingui();
-  const mode = useMode();
   const revalidator = useRevalidator();
   const toolIssueModal = useDisclosure();
-  const [selectedToolId, setSelectedToolId] = useState<string | null>(tools[0]?.id ?? null);
+  const [selectedToolId, setSelectedToolId] = useState<string | null>(
+    tools[0]?.id ?? null
+  );
   const [selectedToolToIssue, setSelectedToolToIssue] =
     useState<JobOperationToolWithLife | null>(null);
 
@@ -277,7 +277,9 @@ export function OperationTools({ operation, job, tools }: OperationToolsProps) {
                   <CardContent className="flex min-h-0 flex-1 flex-col p-0">
                     {selectedTool.modelPath ? (
                       <div className="min-h-[50dvh] flex-1 lg:min-h-0">
-                        <div className="text-sm text-muted-foreground">Model preview unavailable</div>
+                        <div className="text-sm text-muted-foreground">
+                          Model preview unavailable
+                        </div>
                       </div>
                     ) : (
                       <div className="text-muted-foreground flex min-h-[12rem] flex-1 items-center justify-center p-6 text-center text-sm">

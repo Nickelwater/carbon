@@ -19,6 +19,7 @@ import {
   verifyBotProtection
 } from "@carbon/auth/auth.server";
 import { flash, getAuthSession } from "@carbon/auth/session.server";
+import { markSignInBrowser } from "@carbon/auth/sign-in-browser.server";
 import { getUserByEmail } from "@carbon/auth/users.server";
 import { Hidden, Input, Submit, ValidatedForm, validator } from "@carbon/form";
 import { Ratelimit, redis } from "@carbon/kv";
@@ -33,7 +34,8 @@ import {
   useBotProtection,
   VStack
 } from "@carbon/react";
-import { getClientIp, redirect } from "@carbon/utils";
+import { getClientIp } from "@carbon/utils/headers";
+import { redirect } from "@carbon/utils/redirect";
 import { LuCircleAlert } from "react-icons/lu";
 import type {
   ActionFunctionArgs,
@@ -66,7 +68,7 @@ export async function action({ request }: ActionFunctionArgs) {
   const ip = getClientIp(request) ?? "127.0.0.1";
   const ratelimit = new Ratelimit({
     redis,
-    limiter: Ratelimit.slidingWindow(RATE_LIMIT, "1 h"),
+    limiter: Ratelimit.slidingWindow(RATE_LIMIT, "5 m"),
     analytics: true
   });
   const { success } = await ratelimit.limit(ip);
@@ -115,11 +117,15 @@ export async function action({ request }: ActionFunctionArgs) {
   } else {
     return data(
       error(user, "User record not found"),
-      await flash(request, error(user.error, "User record not found"))
+      await flash(request, error(null, "User record not found"))
     );
   }
 
-  return { success: true };
+  // This browser asked: the email's link completes only here.
+  return data(
+    { success: true as const },
+    { headers: { "Set-Cookie": await markSignInBrowser() } }
+  );
 }
 
 export default function LoginRoute() {
@@ -276,6 +282,7 @@ export default function LoginRoute() {
 function GoogleIcon(props: React.SVGProps<SVGSVGElement>) {
   return (
     <svg
+      aria-hidden="true"
       height="16"
       strokeLinejoin="round"
       viewBox="0 0 16 16"
@@ -305,6 +312,7 @@ function GoogleIcon(props: React.SVGProps<SVGSVGElement>) {
 function OutlookIcon(props: React.SVGProps<SVGSVGElement>) {
   return (
     <svg
+      aria-hidden="true"
       xmlns="http://www.w3.org/2000/svg"
       height="24"
       width="24"

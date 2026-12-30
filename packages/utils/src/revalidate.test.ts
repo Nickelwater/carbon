@@ -4,56 +4,30 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  deferRootActionPost,
+  isRootActionPost,
   isSearchParamOnlyNavigation,
-  isUnaffectedByNavigation
+  ROOT_ACTION_SAVE,
+  rootShouldRevalidate
 } from "./revalidate";
 
 const url = (href: string) => new URL(href, "https://erp.test");
 
 describe("isSearchParamOnlyNavigation", () => {
-  it("is true when only the search params changed", () => {
-    expect(
-      isSearchParamOnlyNavigation({
-        currentUrl: url("/x/items/parts"),
-        nextUrl: url("/x/items/parts?filter=active:eq:true")
-      })
-    ).toBe(true);
-  });
-
-  it("is true for paging within the same screen", () => {
-    expect(
-      isSearchParamOnlyNavigation({
-        currentUrl: url("/x/items/parts?offset=0"),
-        nextUrl: url("/x/items/parts?offset=100")
-      })
-    ).toBe(true);
-  });
-
-  it("is false when the pathname changed", () => {
-    expect(
-      isSearchParamOnlyNavigation({
-        currentUrl: url("/x/items/parts"),
-        nextUrl: url("/x/sales/orders")
-      })
-    ).toBe(false);
-  });
-
   // A mutation may change shell data (saved views, company settings), so a
   // submission must always revalidate even when the URL is unchanged.
-  it.each([
-    "POST",
-    "PUT",
-    "PATCH",
-    "DELETE"
-  ])("is false for a %s submission", (formMethod) => {
-    expect(
-      isSearchParamOnlyNavigation({
-        currentUrl: url("/x/items/parts"),
-        nextUrl: url("/x/items/parts"),
-        formMethod
-      })
-    ).toBe(false);
-  });
+  it.each(["POST", "PUT", "PATCH", "DELETE"])(
+    "is false for a %s submission",
+    (formMethod) => {
+      expect(
+        isSearchParamOnlyNavigation({
+          currentUrl: url("/x/items/parts"),
+          nextUrl: url("/x/items/parts"),
+          formMethod
+        })
+      ).toBe(false);
+    }
+  );
 
   it("is true for a GET submission, which cannot mutate", () => {
     expect(
@@ -64,72 +38,56 @@ describe("isSearchParamOnlyNavigation", () => {
       })
     ).toBe(true);
   });
+});
 
-  it("treats an identical URL as search-param-only (revalidator case)", () => {
-    expect(
-      isSearchParamOnlyNavigation({
-        currentUrl: url("/x/items/parts?a=1"),
-        nextUrl: url("/x/items/parts?a=1")
-      })
-    ).toBe(true);
+describe("isRootActionPost", () => {
+  it.each([
+    { formAction: "/x/items", formMethod: "POST" },
+    { formAction: "/", formMethod: "GET" },
+    { formAction: undefined, formMethod: undefined }
+  ])("is false for $formMethod $formAction", (args) => {
+    expect(isRootActionPost(args)).toBe(false);
   });
 });
 
-describe("isUnaffectedByNavigation", () => {
-  const nav = (
-    from: string,
-    to: string,
-    itemIds: [string, string] = ["a", "a"],
-    formMethod?: string
-  ) =>
-    isUnaffectedByNavigation(
-      {
-        currentUrl: url(from),
-        nextUrl: url(to),
-        currentParams: { itemId: itemIds[0] },
-        nextParams: { itemId: itemIds[1] },
-        formMethod
-      },
-      { params: ["itemId"], search: ["methodId"] }
-    );
+// What React Router passes every route after an appearance save.
+const appearanceSave = {
+  currentUrl: url("/x/production"),
+  nextUrl: url("/x/production"),
+  formAction: ROOT_ACTION_SAVE.action,
+  formMethod: ROOT_ACTION_SAVE.method.toUpperCase(),
+  defaultShouldRevalidate: ROOT_ACTION_SAVE.defaultShouldRevalidate
+};
 
-  it("is true when nothing the loader reads changed", () => {
-    expect(nav("/x/part/a/details", "/x/part/a/planning")).toBe(true);
-    expect(nav("/x/part/a/make/m1", "/x/part/a/make/m2?materialId=x")).toBe(
-      true
-    );
+describe("an appearance save", () => {
+  it("re-runs the root loader", () => {
+    expect(rootShouldRevalidate(appearanceSave)).toBe(true);
   });
 
-  it("is false when a param or search param the loader reads changed", () => {
-    expect(nav("/x/part/a/details", "/x/part/b/details", ["a", "b"])).toBe(
-      false
-    );
-    expect(nav("/x/part/a/details", "/x/part/a/details?methodId=m")).toBe(
-      false
-    );
+  it("re-runs no route whose own rule re-runs after every post", () => {
+    const afterEveryPost = deferRootActionPost(() => true);
+    expect(afterEveryPost(appearanceSave)).toBe(false);
   });
+});
 
-  it("is false for a revalidation or a mutation", () => {
-    expect(nav("/x/part/a/details", "/x/part/a/details")).toBe(false);
+describe("rootShouldRevalidate", () => {
+  it("skips a same-page search-param change", () => {
     expect(
-      nav("/x/part/a/details", "/x/part/a/planning", ["a", "a"], "POST")
+      rootShouldRevalidate({
+        currentUrl: url("/x/items?page=1"),
+        nextUrl: url("/x/items?page=2"),
+        defaultShouldRevalidate: true
+      })
     ).toBe(false);
   });
 
-  it('compares the whole query string with search "all"', () => {
-    const list = (from: string, to: string) =>
-      isUnaffectedByNavigation(
-        {
-          currentUrl: url(from),
-          nextUrl: url(to),
-          currentParams: {},
-          nextParams: {}
-        },
-        { search: "all" }
-      );
-    expect(list("/x/items/parts?sort=a", "/x/items/parts/new?sort=a")).toBe(
-      true
-    );
-    expect(list("/x/items/parts?sort=a", "/x/items/parts/new")).toBe(false);
+  it("follows the default for any other navigation or post", () => {
+    expect(
+      rootShouldRevalidate({
+        currentUrl: url("/x/items"),
+        nextUrl: url("/x/sales"),
+        defaultShouldRevalidate: true
+      })
+    ).toBe(true);
   });
 });

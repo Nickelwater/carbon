@@ -1,4 +1,4 @@
-import { labelSizes } from "@carbon/utils";
+import { labelSizes } from "@carbon/utils/labels";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { describe, expect, it } from "vitest";
 import ShippingLabelPDF from "../pdf/ShippingLabelPDF";

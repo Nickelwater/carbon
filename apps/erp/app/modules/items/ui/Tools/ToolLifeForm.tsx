@@ -23,7 +23,7 @@ import {
   useDisclosure,
   VStack
 } from "@carbon/react";
-import { isToolLifeLow } from "@carbon/utils";
+import { isToolLifeLow } from "@carbon/utils/tool-life";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMemo } from "react";
 import { useFetcher } from "react-router";
@@ -103,7 +103,7 @@ export default function ToolLifeForm({
     [ledger]
   );
   const isSerial = policy.itemTrackingType === "Serial";
-  const canEdit = permissions.can("update", "parts");
+  const canEdit = permissions.has({ "parts.tools": "Edit" });
 
   const { trigger: policyHistoryTrigger, drawer: policyHistoryDrawer } =
     useAuditLog({

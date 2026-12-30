@@ -13,7 +13,7 @@ import {
   PopoverTrigger,
   useMode
 } from "@carbon/react";
-import data from "@emoji-mart/data";
+import { getTestId } from "@carbon/testing";
 import { lazy, Suspense, useState } from "react";
 import { LuSmilePlus, LuTrash } from "react-icons/lu";
 
@@ -21,6 +21,10 @@ import { LuSmilePlus, LuTrash } from "react-icons/lu";
 // default import is `{ default: Picker }` and dev React warns "type is
 // invalid" the moment the element is created, even in a closed popover.
 const Picker = lazy(() => import("@emoji-mart/react"));
+// The emoji set (~3 MB of JSON) loads when the picker first opens, not with
+// the page: the picker calls this itself.
+const loadEmojiData = () =>
+  import("@emoji-mart/data").then((module) => module.default);
 
 type EmojiPickerProps = {
   name: string;
@@ -51,7 +55,7 @@ const EmojiPicker = ({ name }: EmojiPickerProps) => {
   };
 
   return (
-    <FormControl>
+    <FormControl data-testid={getTestId("field", name)}>
       <input type="hidden" name={name} value={value ?? ""} />
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
@@ -77,7 +81,7 @@ const EmojiPicker = ({ name }: EmojiPickerProps) => {
         >
           <Suspense>
             <Picker
-              data={data}
+              data={loadEmojiData}
               onEmojiSelect={onEmojiSelect}
               theme={pickerTheme}
               previewPosition="none"

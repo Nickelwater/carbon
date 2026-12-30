@@ -2,46 +2,40 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { assertIsPost, error, notFound } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { error, notFound } from "@carbon/auth";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
-import {
-  dedupeViolations,
-  evaluateSalesRuleLines,
-  isBlocked,
-  resolveSalesOrderShipTo
-} from "@carbon/ee/rules.server";
-import { validationError, validator } from "@carbon/form";
+import { getSalesOrderLinePartNumber } from "@carbon/documents/utils";
+import { validator } from "@carbon/form";
 import { getLogger } from "@carbon/logger";
 import type { JSONContent } from "@carbon/react";
-import { Card, CardHeader, CardTitle } from "@carbon/react";
-import { redirect } from "@carbon/utils";
+import { Card, CardHeader, CardTitle, RecordOutlet } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Fragment, Suspense } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { Await, Outlet, useLoaderData, useParams } from "react-router";
+import { Await, useLoaderData, useParams } from "react-router";
 import { CadModel, DeferredFiles } from "~/components";
 import { usePermissions, useRouteData } from "~/hooks";
-import { getItemReplenishment } from "~/modules/items";
-import { getJobsBySalesOrderLine } from "~/modules/production";
+import { getItemReplenishment } from "~/modules/items/items.service";
+import { getJobsBySalesOrderLine } from "~/modules/production/production.service";
+import {
+  isSalesOrderLocked,
+  salesOrderLineValidator
+} from "~/modules/sales/sales.models";
+import {
+  getOpportunityLineDocuments,
+  getSalesOrderLine,
+  getSalesOrderLineShipments
+} from "~/modules/sales/sales.service";
 import type {
   Customer,
   Opportunity,
   PriceTraceStep,
   SalesOrder,
   SalesOrderLineType
-} from "~/modules/sales";
-import {
-  getOpportunityLineDocuments,
-  getSalesOrder,
-  getSalesOrderLine,
-  getSalesOrderLineShipments,
-  isSalesOrderLocked,
-  salesOrderLineValidator,
-  upsertSalesOrderLine
-} from "~/modules/sales";
-import { recordSalesRuleOutcome } from "~/modules/sales/sales.server";
+} from "~/modules/sales/types";
 import {
   OpportunityLineDocuments,
   OpportunityLineNotes
@@ -53,16 +47,16 @@ import {
 import { ContractCustomerPartLabel } from "~/modules/sales/ui/SalesOrder/ContractCustomerPartLabel";
 import { SalesOrderLineShipments } from "~/modules/sales/ui/SalesOrder/SalesOrderLineShipments";
 import { getCustomFields, setCustomFields } from "~/utils/form";
-import { requireUnlocked } from "~/utils/lockedGuard.server";
 import { path } from "~/utils/path";
 
 const logger = getLogger("erp", "sales-order-line-details");
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { companyId } = await requirePermissions(request, {
-    view: "sales",
-    bypassRls: true
-  });
+  const { companyId } = await authorize(
+    request,
+    { "sales.salesOrders": "View" },
+    { bypassRls: true }
+  );
 
   const { orderId, lineId } = params;
   if (!orderId) throw notFound("orderId not found");
@@ -110,131 +104,24 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   };
 }
 
-export async function action({ request, params }: ActionFunctionArgs) {
-  assertIsPost(request);
-  const { orderId, lineId } = params;
-  if (!orderId) throw new Error("Could not find orderId");
-  if (!lineId) throw new Error("Could not find lineId");
-
-  const { client: viewClient } = await requirePermissions(request, {
-    view: "sales"
+export async function action(args: ActionFunctionArgs) {
+  const input = await validator(salesOrderLineValidator).request(args, {
+    params: ["orderId", "lineId"]
   });
-
-  const salesOrder = await getSalesOrder(viewClient, orderId);
-  await requireUnlocked({
-    request,
-    isLocked: isSalesOrderLocked(salesOrder.data?.status),
-    redirectTo: path.to.salesOrderLine(orderId, lineId),
-    message: "Cannot modify a locked sales order. Reopen it first."
-  });
-
-  const { client, companyId, userId } = await requirePermissions(request, {
-    create: "sales"
-  });
-
-  const formData = await request.formData();
-  const validation = await validator(salesOrderLineValidator).validate(
-    formData
-  );
-
-  if (validation.error) {
-    return validationError(validation.error);
-  }
-
-  // biome-ignore lint/correctness/noUnusedVariables: suppressed due to migration
-  const { id, ...d } = validation.data;
-
-  if (d.salesOrderLineType === "Comment") {
-    d.accountId = undefined;
-    d.assetId = undefined;
-    d.itemId = undefined;
-  } else if (d.salesOrderLineType === "Fixed Asset") {
-    d.accountId = undefined;
-    d.itemId = undefined;
-  } else {
-    d.accountId = undefined;
-    d.assetId = undefined;
-  }
-
-  // Sales-rule enforcement — only for lines that reference an item (Comment
-  // and Fixed Asset lines carry no itemId). Blocked submissions return
-  // violations for the form's violation modal; acknowledged warns pass
-  // through on re-submit.
-  let acknowledgedViolations: ReturnType<typeof dedupeViolations> = [];
-  let acknowledgedRuleNames: Record<string, string> = {};
-  if (d.itemId) {
-    const acknowledged = formData.get("acknowledged") === "true";
-    const serviceRole = getCarbonServiceRole();
-    // Drop shipments deliver to the drop-ship location, not the header's —
-    // evaluating the header alone would clear an order that ships elsewhere.
-    const shipTo = await resolveSalesOrderShipTo(
-      serviceRole,
-      orderId,
-      companyId
-    );
-    const { violations, ruleNames } = await evaluateSalesRuleLines({
-      client: serviceRole,
-      companyId,
-      userId,
-      surface: "salesOrderLine",
-      lines: [{ lineId, itemId: d.itemId, quantity: d.saleQuantity ?? 1 }],
-      customerId: shipTo.customerId,
-      customerLocationId: shipTo.customerLocationId
-    });
-    const deduped = dedupeViolations(violations);
-    if (deduped.length > 0) {
-      if (isBlocked(deduped, acknowledged)) {
-        await recordSalesRuleOutcome(serviceRole, {
-          companyId,
-          userId,
-          documentType: "salesOrder",
-          documentId: orderId,
-          documentLineId: lineId,
-          itemId: d.itemId ?? null,
-          outcome: "blocked",
-          violations: deduped,
-          ruleNames
-        });
-        return { error: null, data: null, violations: deduped, ruleNames };
-      }
-      acknowledgedViolations = deduped;
-      acknowledgedRuleNames = ruleNames;
-    }
-  }
-
-  const updateSalesOrderLine = await upsertSalesOrderLine(client, {
+  if ("invalid" in input) return input.invalid;
+  const { orderId, lineId } = input.params;
+  const formData = input.formData ?? new FormData();
+  const { api } = await authorize(args.request);
+  const result = await api.sales.updateSalesOrderLine({
+    ...input.data,
     id: lineId,
-    ...d,
-    updatedBy: userId,
-    customFields: setCustomFields(formData)
+    salesOrderId: orderId,
+    customFields: setCustomFields(formData),
+    acknowledged: formData.get("acknowledged") === "true"
   });
-
-  if (updateSalesOrderLine.error) {
-    throw redirect(
-      path.to.salesOrderLine(orderId, lineId),
-      await flash(
-        request,
-        error(updateSalesOrderLine.error, "Failed to update sales order line")
-      )
-    );
-  }
-
-  // Acknowledged proceed: record only after the write committed — evidence
-  // (and its notification) must describe a change that actually landed.
-  if (acknowledgedViolations.length > 0) {
-    await recordSalesRuleOutcome(getCarbonServiceRole(), {
-      companyId,
-      userId,
-      documentType: "salesOrder",
-      documentId: orderId,
-      documentLineId: lineId,
-      itemId: d.itemId ?? null,
-      outcome: "acknowledged",
-      violations: acknowledgedViolations,
-      ruleNames: acknowledgedRuleNames
-    });
-  }
-
+  // An error is toasted; the violation modal reads `violations`.
+  if (!result.data) return result;
+  if ("violations" in result.data) return result.data;
   throw redirect(path.to.salesOrderLine(orderId, lineId));
 }
 
@@ -279,12 +166,16 @@ export default function EditSalesOrderLineRoute() {
     methodType: line?.methodType ?? "Make to Order",
     nonTaxableAddOnCost: line?.nonTaxableAddOnCost ?? 0,
     promisedDate: line?.promisedDate ?? undefined,
+    requestedDate: line?.requestedDate ?? undefined,
+    serviceStartDate: line?.serviceStartDate ?? "",
+    serviceEndDate: line?.serviceEndDate ?? "",
     saleQuantity: line?.saleQuantity ?? 1,
     setupPrice: line?.setupPrice ?? 0,
     storageUnitId: line?.storageUnitId ?? "",
     unitOfMeasureCode: line?.unitOfMeasureCode ?? "",
     unitPrice: line?.unitPrice ?? 0,
     taxPercent: line?.taxPercent ?? 0,
+    taxCodeId: line?.taxCodeId ?? undefined,
     shippingCost: line?.shippingCost ?? 0,
     configuration:
       (line?.configuration as Record<string, unknown> | null) ?? null,
@@ -300,6 +191,7 @@ export default function EditSalesOrderLineRoute() {
         key={initialValues.id}
         // @ts-expect-error
         initialValues={initialValues}
+        partNumber={getSalesOrderLinePartNumber(line)}
       />
 
       <OpportunityLineNotes
@@ -382,7 +274,9 @@ export default function EditSalesOrderLineRoute() {
         )}
       </DeferredFiles>
       <CadModel
-        isReadOnly={isReadOnly || !permissions.can("update", "sales")}
+        isReadOnly={
+          isReadOnly || !permissions.has({ "sales.salesOrders": "Edit" })
+        }
         metadata={{
           salesOrderLineId: line?.id ?? undefined,
           itemId: line?.itemId ?? undefined
@@ -393,7 +287,7 @@ export default function EditSalesOrderLineRoute() {
         viewerClassName="aspect-square min-h-[420px] max-h-[70vh]"
       />
 
-      <Outlet />
+      <RecordOutlet />
     </Fragment>
   );
 }

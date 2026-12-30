@@ -3,14 +3,38 @@
 // (packages/ee/LICENSE). Not AGPL. Running, modifying, or copying it beyond those terms requires a commercial license.
 
 import type { Database } from "@carbon/database";
-import type { Kysely, KyselyDatabase } from "@carbon/database/client";
+import { isAdminType } from "@carbon/database/access";
+import {
+  type Kysely,
+  type KyselyDatabase,
+  withTransaction
+} from "@carbon/database/client";
+import {
+  approvalRequestStatus,
+  changeOrderStatus,
+  MoveRefusedError,
+  projectChangeRequestStatus,
+  purchaseOrderStatus,
+  qualityDocumentStatus,
+  supplierSupplierStatus
+} from "@carbon/database/lifecycle";
 import { trackWorkEvent } from "@carbon/lib/telemetry";
 import { getLogger } from "@carbon/logger";
-import { getPurchaseOrderStatus, sanitize } from "@carbon/utils";
+import { isInternalEmail } from "@carbon/utils/const";
+import { isOwnSignaturePath } from "@carbon/utils/signature";
+import { getPurchaseOrderStatus } from "@carbon/utils/status";
+import { sanitize } from "@carbon/utils/supabase";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireEntitlement } from "../entitlements.server";
 import { companyHasFeature } from "../plan.server";
-import type { approvalDocumentType } from "./models";
+import {
+  adminApprovalApproverIds,
+  adminApprovedDocumentTypes,
+  type approvalDocumentType,
+  type RuleApprover,
+  type RuleApproverField,
+  ruleApproverFieldErrors
+} from "./models";
 import type {
   ApprovalFilters,
   ApprovalRequestForApproveCheck,
@@ -29,6 +53,95 @@ type GenericQueryFilters = {
 };
 
 const logger = getLogger("ee", "approvals");
+
+/** Admin-approved types delete or change records the ERP owns: the ERP decides them. */
+const ADMIN_APPROVED_DECISION_ERROR =
+  "This request is approved or rejected on its document, not here";
+
+/**
+ * The approvers of `adminApprovedDocumentTypes`, as user ids (one user when
+ * `userId` is given): employees whose type is the company's Admin type, by the
+ * access system's own rule (`isAdminType`). Force delete adds one condition of
+ * its own that page access does not have: the employee must be active.
+ */
+async function readCompanyAdminIds(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  userId?: string
+) {
+  let query = client
+    .from("employee")
+    .select(
+      "id, employeeType!employee_employeeTypeId_fkey(systemType, companyId)"
+    )
+    .eq("companyId", companyId)
+    .eq("active", true);
+  if (userId) query = query.eq("id", userId);
+  const employees = await query;
+  if (employees.error) return { ids: [], error: employees.error };
+  return {
+    ids: employees.data
+      .filter((e) => e.employeeType && isAdminType(e.employeeType, companyId))
+      .map((e) => e.id),
+    error: null
+  };
+}
+
+/** Whether the user approves `adminApprovedDocumentTypes` (`readCompanyAdminIds`). */
+export async function isCompanyAdmin(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  userId: string
+): Promise<boolean> {
+  const { ids, error } = await readCompanyAdminIds(client, companyId, userId);
+  return !error && ids.length > 0;
+}
+
+/** Every approver of `adminApprovedDocumentTypes` in the company (`readCompanyAdminIds`). */
+export async function getAdminApprovers(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  userId?: string
+): Promise<{
+  approverIds: string[];
+  names: Map<string, string>;
+  isAdmin: boolean;
+}> {
+  const admins = await readCompanyAdminIds(client, companyId);
+  if (admins.error) throw admins.error;
+  const isAdmin = !!userId && admins.ids.includes(userId);
+  const names = new Map<string, string>();
+  if (admins.ids.length === 0) return { approverIds: [], names, isAdmin };
+  const users = await client
+    .from("user")
+    .select("id, email, fullName")
+    .in("id", admins.ids);
+  if (users.error) throw users.error;
+  for (const u of users.data) {
+    if (!isInternalEmail(u.email)) names.set(u.id, u.fullName ?? u.email);
+  }
+  return { approverIds: [...names.keys()], names, isAdmin };
+}
+
+async function canApproveAdminRequest(
+  client: SupabaseClient<Database>,
+  companyId: string,
+  requestedBy: string | undefined,
+  approverId: string | null | undefined,
+  userId: string
+): Promise<boolean> {
+  if (!requestedBy) return false;
+  try {
+    const { approverIds } = await getAdminApprovers(client, companyId);
+    return adminApprovalApproverIds(
+      approverIds,
+      requestedBy,
+      approverId
+    ).includes(userId);
+  } catch {
+    return false;
+  }
+}
 
 export async function approveRequest(
   db: Kysely<KyselyDatabase>,
@@ -58,7 +171,38 @@ export async function approveRequest(
   // Kysely bypasses RLS: every document write below is also pinned to the
   // request's own company so a foreign id can never be approved into state.
   const { documentType, documentId, companyId } = approvalRequest;
+  if (adminApprovedDocumentTypes.includes(documentType)) {
+    return { error: { message: ADMIN_APPROVED_DECISION_ERROR }, data: null };
+  }
   const now = new Date().toISOString();
+
+  // The approver's signature on file now is the one the document prints from
+  // here on, whatever they change it to later.
+  const approver = await db
+    .selectFrom("user")
+    .select("signaturePath")
+    .where("id", "=", userId)
+    .executeTakeFirst();
+  const onFile = approver?.signaturePath;
+  const signaturePath = isOwnSignaturePath(userId, onFile) ? onFile : null;
+
+  if (documentType === "purchaseOrder" && !signaturePath) {
+    const settings = await db
+      .selectFrom("companySettings")
+      .select("requirePurchaseOrderApprovalSignature")
+      .where("id", "=", companyId)
+      .executeTakeFirst();
+    if (settings?.requirePurchaseOrderApprovalSignature) {
+      return {
+        error: {
+          code: "signature-required" as const,
+          message:
+            "Add your signature in Account → Profile before you approve purchase orders"
+        },
+        data: null
+      };
+    }
+  }
 
   try {
     const result = await db.transaction().execute(async (trx) => {
@@ -70,12 +214,24 @@ export async function approveRequest(
           decisionBy: userId,
           decisionAt: now,
           decisionNotes: notes || null,
+          decisionSignaturePath: signaturePath,
           updatedBy: userId,
           updatedAt: now
         })
         .where("id", "=", id)
+        .where(
+          "status",
+          "in",
+          approvalRequestStatus.from("Approved", ["Pending"])
+        )
         .returning(["id", "documentType", "documentId"])
-        .executeTakeFirstOrThrow();
+        .executeTakeFirst();
+
+      if (!updatedApproval) {
+        throw new MoveRefusedError(
+          approvalRequestStatus.refusal(null, "Approved")
+        );
+      }
 
       // 2. Update document status based on type
       if (documentType === "purchaseOrder") {
@@ -93,7 +249,6 @@ export async function approveRequest(
 
         const { status: calculatedStatus } = getPurchaseOrderStatus(lines);
 
-        // Update PO status (only if currently "Needs Approval")
         const poUpdate = await trx
           .updateTable("purchaseOrder")
           .set({
@@ -103,13 +258,17 @@ export async function approveRequest(
           })
           .where("id", "=", documentId)
           .where("companyId", "=", companyId)
-          .where("status", "=", "Needs Approval")
+          .where(
+            "status",
+            "in",
+            purchaseOrderStatus.from(calculatedStatus, ["Needs Approval"])
+          )
           .returning(["id"])
           .executeTakeFirst();
 
         if (!poUpdate) {
-          throw new Error(
-            "Failed to update purchase order status - it may no longer be in 'Needs Approval' state"
+          throw new MoveRefusedError(
+            purchaseOrderStatus.refusal(null, calculatedStatus)
           );
         }
       } else if (documentType === "qualityDocument") {
@@ -122,11 +281,14 @@ export async function approveRequest(
           })
           .where("id", "=", documentId)
           .where("companyId", "=", companyId)
+          .where("status", "in", qualityDocumentStatus.from("Active"))
           .returning(["id"])
           .executeTakeFirst();
 
         if (!qdUpdate) {
-          throw new Error("Failed to update quality document status");
+          throw new MoveRefusedError(
+            qualityDocumentStatus.refusal(null, "Active")
+          );
         }
       } else if (documentType === "supplier") {
         const supplierUpdate = await trx
@@ -138,11 +300,67 @@ export async function approveRequest(
           })
           .where("id", "=", documentId)
           .where("companyId", "=", companyId)
+          .where("supplierStatus", "in", supplierSupplierStatus.from("Active"))
           .returning(["id"])
           .executeTakeFirst();
 
         if (!supplierUpdate) {
-          throw new Error("Failed to update supplier status");
+          throw new MoveRefusedError(
+            supplierSupplierStatus.refusal(null, "Active")
+          );
+        }
+      } else if (documentType === "projectChangeRequest") {
+        // Only the status moves here. The ERP route applies the change
+        // request after this returns; project logic stays out of ee.
+        const changeRequestUpdate = await trx
+          .updateTable("projectChangeRequest")
+          .set({
+            status: "Approved",
+            decidedBy: userId,
+            decidedAt: now,
+            decisionNotes: notes || null,
+            updatedBy: userId,
+            updatedAt: now
+          })
+          .where("id", "=", documentId)
+          .where("companyId", "=", companyId)
+          .where(
+            "status",
+            "in",
+            projectChangeRequestStatus.from("Approved", ["In Review"])
+          )
+          .returning(["id"])
+          .executeTakeFirst();
+
+        if (!changeRequestUpdate) {
+          throw new MoveRefusedError(
+            projectChangeRequestStatus.refusal(null, "Approved")
+          );
+        }
+      } else if (documentType === "changeOrder") {
+        // Approval is the gate on Engineering Complete -> Implementation, so
+        // approving performs that transition (only from the gated stage).
+        const changeOrderUpdate = await trx
+          .updateTable("changeOrder")
+          .set({
+            status: "Implementation",
+            updatedBy: userId,
+            updatedAt: now
+          })
+          .where("id", "=", documentId)
+          .where("companyId", "=", companyId)
+          .where(
+            "status",
+            "in",
+            changeOrderStatus.from("Implementation", ["Engineering Complete"])
+          )
+          .returning(["id"])
+          .executeTakeFirst();
+
+        if (!changeOrderUpdate) {
+          throw new MoveRefusedError(
+            changeOrderStatus.refusal(null, "Implementation")
+          );
         }
       }
 
@@ -185,6 +403,15 @@ export async function canApproveRequest(
   approvalRequest: ApprovalRequestForApproveCheck,
   userId: string
 ): Promise<boolean> {
+  if (adminApprovedDocumentTypes.includes(approvalRequest.documentType)) {
+    return canApproveAdminRequest(
+      client,
+      approvalRequest.companyId,
+      approvalRequest.requestedBy,
+      approvalRequest.approverId,
+      userId
+    );
+  }
   const rules = await getApprovalRulesForApprover(
     client,
     approvalRequest.documentType,
@@ -243,6 +470,15 @@ export async function canApproveRequestInWindow(
   approvalRequest: ApprovalRequestForApproveCheck,
   userId: string
 ): Promise<boolean> {
+  if (adminApprovedDocumentTypes.includes(approvalRequest.documentType)) {
+    return canApproveAdminRequest(
+      client,
+      approvalRequest.companyId,
+      approvalRequest.requestedBy,
+      approvalRequest.approverId,
+      userId
+    );
+  }
   const rule = await getApprovalRuleByAmount(
     client,
     approvalRequest.documentType,
@@ -313,7 +549,7 @@ export async function cancelApprovalRequest(
     };
   }
 
-  return client
+  const cancelled = await client
     .from("approvalRequest")
     .update({
       status: "Cancelled",
@@ -321,8 +557,17 @@ export async function cancelApprovalRequest(
       updatedAt: new Date().toISOString()
     })
     .eq("id", id)
+    .in("status", approvalRequestStatus.from("Cancelled", ["Pending"]))
     .select("id")
-    .single();
+    .maybeSingle();
+
+  if (!cancelled.error && !cancelled.data) {
+    return {
+      error: { message: approvalRequestStatus.refusal(null, "Cancelled") },
+      data: null
+    };
+  }
+  return cancelled;
 }
 
 export async function canViewApprovalRequest(
@@ -339,7 +584,9 @@ export async function canViewApprovalRequest(
     {
       amount: approvalRequest.amount,
       documentType: approvalRequest.documentType,
-      companyId: approvalRequest.companyId
+      companyId: approvalRequest.companyId,
+      requestedBy: approvalRequest.requestedBy,
+      approverId: approvalRequest.approverId
     },
     userId
   );
@@ -468,10 +715,9 @@ export async function getApproverUserIdsForRule(
       : { data: [] as string[], error: null };
 
   if (fromGroups.error) {
-    logger.error(
-      "getApproverUserIdsForRule: users_for_groups failed",
-      fromGroups.error
-    );
+    logger.error("getApproverUserIdsForRule: users_for_groups failed", {
+      error: fromGroups.error
+    });
     return defaultId ? [defaultId] : [];
   }
 
@@ -644,7 +890,9 @@ export async function getApprovalsForUser(
       {
         amount: approval.amount,
         documentType: approval.documentType,
-        companyId: approval.companyId
+        companyId: approval.companyId,
+        requestedBy: approval.requestedBy,
+        approverId: approval.approverId
       },
       userId
     );
@@ -715,6 +963,66 @@ export async function getLatestApprovalRequestForDocument(
   };
 }
 
+/**
+ * Who approved a document and when, for printing on it. Reads the latest
+ * request that was not cancelled, so a later Pending or Rejected request
+ * clears an earlier approval. Takes the service role: approvalRequest has no
+ * RLS policies.
+ */
+export async function getDocumentApproval(
+  serviceRole: SupabaseClient<Database>,
+  documentType: (typeof approvalDocumentType)[number],
+  documentId: string,
+  companyId: string
+): Promise<{
+  approvedBy: string | null;
+  approvedById: string | null;
+  approvedAt: string;
+  /** The approver's signature file in the `signatures` bucket, if any. */
+  signaturePath: string | null;
+} | null> {
+  const latest = await serviceRole
+    .from("approvalRequest")
+    .select(
+      "status, decisionAt, decisionBy, decisionSignaturePath, decider:user!approvalRequest_decisionBy_fkey(fullName)"
+    )
+    .eq("documentType", documentType)
+    .eq("documentId", documentId)
+    .eq("companyId", companyId)
+    .neq("status", "Cancelled")
+    // A rejected edit (it kept the version it changed) leaves the document on
+    // the approval before it, so it does not replace that approval.
+    .or("status.neq.Rejected,hasPriorVersion.eq.false")
+    .order("requestedAt", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (latest.error) {
+    logger.error("Failed to read the document approval", {
+      documentType,
+      documentId,
+      error: latest.error
+    });
+    return null;
+  }
+
+  if (latest.data?.status !== "Approved" || !latest.data.decisionAt) {
+    return null;
+  }
+
+  return {
+    approvedBy: latest.data.decider?.fullName ?? null,
+    approvedById: latest.data.decisionBy,
+    approvedAt: latest.data.decisionAt,
+    signaturePath: isOwnSignaturePath(
+      latest.data.decisionBy,
+      latest.data.decisionSignaturePath
+    )
+      ? latest.data.decisionSignaturePath
+      : null
+  };
+}
+
 export async function getPendingApprovalsForApprover(
   client: SupabaseClient<Database>,
   userId: string,
@@ -762,7 +1070,9 @@ export async function getPendingApprovalsForApprover(
     const approvalCheck = {
       amount: approval.amount,
       documentType: approval.documentType,
-      companyId: approval.companyId
+      companyId: approval.companyId,
+      requestedBy: approval.requestedBy,
+      approverId: approval.approverId
     };
     const canApprove = approvalRulesEnabled
       ? await canApproveRequestInWindow(client, approvalCheck, userId)
@@ -793,7 +1103,48 @@ export async function hasPendingApproval(
     .eq("status", "Pending")
     .limit(1);
 
-  return (result.data?.length ?? 0) > 0;
+  // Fail closed: "false" would unlock edits and skip the approval gate.
+  if (result.error) {
+    logger.error("Failed to check for a pending approval request", {
+      documentType,
+      documentId,
+      error: result.error
+    });
+    throw new Error("Failed to read approval requests");
+  }
+
+  return result.data.length > 0;
+}
+
+/** The documents among `documentIds` that have a pending approval request. */
+export async function pendingApprovalDocumentIds(
+  client: SupabaseClient<Database>,
+  args: {
+    documentType: (typeof approvalDocumentType)[number];
+    documentIds: string[];
+    companyId: string;
+  }
+): Promise<Set<string>> {
+  if (args.documentIds.length === 0) return new Set();
+  const result = await client
+    .from("approvalRequest")
+    .select("documentId")
+    .eq("documentType", args.documentType)
+    .in("documentId", args.documentIds)
+    .eq("companyId", args.companyId)
+    .eq("status", "Pending");
+
+  // Fail closed, as hasPendingApproval does.
+  if (result.error) {
+    logger.error("Failed to check for pending approval requests", {
+      documentType: args.documentType,
+      companyId: args.companyId,
+      error: result.error
+    });
+    throw new Error("Failed to read approval requests");
+  }
+
+  return new Set(result.data.map((row) => row.documentId));
 }
 
 export async function isApprovalRequired(
@@ -816,6 +1167,11 @@ export async function isApprovalRequired(
   return config.data.enabled;
 }
 
+/**
+ * Rejects a pending request and sets its document's rejected status. Joins
+ * the transaction `db` already is, so a caller can undo what the request was
+ * for in the same commit.
+ */
 export async function rejectRequest(
   db: Kysely<KyselyDatabase>,
   id: string,
@@ -842,10 +1198,13 @@ export async function rejectRequest(
 
   // Pinned to the request's own company — see approveRequest.
   const { documentType, documentId, companyId } = approvalRequest;
+  if (adminApprovedDocumentTypes.includes(documentType)) {
+    return { error: { message: ADMIN_APPROVED_DECISION_ERROR }, data: null };
+  }
   const now = new Date().toISOString();
 
   try {
-    const result = await db.transaction().execute(async (trx) => {
+    const result = await withTransaction(db, async (trx) => {
       // 1. Update approval request to "Rejected"
       const updatedApproval = await trx
         .updateTable("approvalRequest")
@@ -858,8 +1217,19 @@ export async function rejectRequest(
           updatedAt: now
         })
         .where("id", "=", id)
+        .where(
+          "status",
+          "in",
+          approvalRequestStatus.from("Rejected", ["Pending"])
+        )
         .returning(["id", "documentType", "documentId"])
-        .executeTakeFirstOrThrow();
+        .executeTakeFirst();
+
+      if (!updatedApproval) {
+        throw new MoveRefusedError(
+          approvalRequestStatus.refusal(null, "Rejected")
+        );
+      }
 
       // 2. Update document status based on type
       if (documentType === "purchaseOrder") {
@@ -872,17 +1242,22 @@ export async function rejectRequest(
           })
           .where("id", "=", documentId)
           .where("companyId", "=", companyId)
-          .where("status", "=", "Needs Approval")
+          .where(
+            "status",
+            "in",
+            purchaseOrderStatus.from("Rejected", ["Needs Approval"])
+          )
           .returning(["id"])
           .executeTakeFirst();
 
         if (!poUpdate) {
-          throw new Error(
-            "Failed to update purchase order status - it may no longer be in 'Needs Approval' state"
+          throw new MoveRefusedError(
+            purchaseOrderStatus.refusal(null, "Rejected")
           );
         }
       }
-      // Note: qualityDocument rejection doesn't change status (stays Draft)
+      // Note: qualityDocument rejection doesn't change status (stays Draft),
+      // and neither does changeOrder (stays Engineering Complete)
 
       if (documentType === "supplier") {
         const supplierUpdate = await trx
@@ -894,11 +1269,46 @@ export async function rejectRequest(
           })
           .where("id", "=", documentId)
           .where("companyId", "=", companyId)
+          .where(
+            "supplierStatus",
+            "in",
+            supplierSupplierStatus.from("Rejected")
+          )
           .returning(["id"])
           .executeTakeFirst();
 
         if (!supplierUpdate) {
-          throw new Error("Failed to update supplier status");
+          throw new MoveRefusedError(
+            supplierSupplierStatus.refusal(null, "Rejected")
+          );
+        }
+      }
+
+      if (documentType === "projectChangeRequest") {
+        const changeRequestUpdate = await trx
+          .updateTable("projectChangeRequest")
+          .set({
+            status: "Rejected",
+            decidedBy: userId,
+            decidedAt: now,
+            decisionNotes: notes || null,
+            updatedBy: userId,
+            updatedAt: now
+          })
+          .where("id", "=", documentId)
+          .where("companyId", "=", companyId)
+          .where(
+            "status",
+            "in",
+            projectChangeRequestStatus.from("Rejected", ["In Review"])
+          )
+          .returning(["id"])
+          .executeTakeFirst();
+
+        if (!changeRequestUpdate) {
+          throw new MoveRefusedError(
+            projectChangeRequestStatus.refusal(null, "Rejected")
+          );
         }
       }
 
@@ -918,18 +1328,24 @@ export async function rejectRequest(
   }
 }
 
+type RuleApproverRefusal = {
+  message: string;
+  fieldErrors: Partial<Record<RuleApproverField, string>>;
+};
+
 // Approvers are user or group ids from the form, and the callers write with the
-// service role: prove each one is a member / group of the rule's company, or a
-// rule could name another tenant's users as approvers of this company's
-// documents. `approverGroupIds` mixes groups and individuals.
-async function approversBelongToCompany(
+// service role: prove each group is the rule's company's, and each person one
+// of its employees who can approve today (`canApproveByRule`). Otherwise a rule
+// could name another tenant's users, or a request could wait on someone who
+// cannot sign in. `approverGroupIds` mixes groups and individuals.
+async function refuseRuleApprovers(
   client: SupabaseClient<Database>,
   companyId: string,
   rule: {
     approverGroupIds?: string[] | null;
     defaultApproverId?: string | null;
   }
-): Promise<boolean> {
+): Promise<RuleApproverRefusal | null> {
   const approverIds = [...new Set(rule.approverGroupIds ?? [])];
   const userIds = [
     ...new Set(
@@ -938,9 +1354,9 @@ async function approversBelongToCompany(
       )
     )
   ];
-  if (userIds.length === 0) return true;
+  if (userIds.length === 0) return null;
 
-  const [groups, employees] = await Promise.all([
+  const [groups, employees, users] = await Promise.all([
     approverIds.length > 0
       ? client
           .from("group")
@@ -950,20 +1366,55 @@ async function approversBelongToCompany(
       : Promise.resolve({ data: [] as { id: string }[], error: null }),
     client
       .from("employee")
-      .select("id")
+      .select("id, active")
       .in("id", userIds)
-      .eq("companyId", companyId)
+      .eq("companyId", companyId),
+    client
+      .from("user")
+      .select("id, fullName, email, active, isConsoleOperator")
+      .in("id", userIds)
   ]);
-  if (groups.error || employees.error) return false;
+  const readError = groups.error ?? employees.error ?? users.error;
+  if (readError) {
+    logger.error("Failed to read an approval rule's approvers", {
+      companyId,
+      error: readError
+    });
+    return { message: "Failed to check the approvers", fieldErrors: {} };
+  }
 
-  const groupIds = new Set((groups.data ?? []).map((g) => g.id));
-  const employeeIds = new Set((employees.data ?? []).map((e) => e.id));
-  return (
-    approverIds.every((id) => groupIds.has(id) || employeeIds.has(id)) &&
-    (!rule.defaultApproverId || employeeIds.has(rule.defaultApproverId))
+  const usersById = new Map((users.data ?? []).map((u) => [u.id, u]));
+  const people = new Map<string, RuleApprover>();
+  for (const employee of employees.data ?? []) {
+    const user = usersById.get(employee.id);
+    people.set(employee.id, {
+      name: user?.fullName || user?.email || employee.id,
+      active: employee.active && user?.active === true,
+      isConsoleOperator: user?.isConsoleOperator ?? false
+    });
+  }
+
+  const fieldErrors = ruleApproverFieldErrors(
+    rule,
+    new Set((groups.data ?? []).map((g) => g.id)),
+    people
   );
+  if (Object.keys(fieldErrors).length === 0) return null;
+  logger.warning("Approval rule names approvers who cannot approve", {
+    companyId,
+    fieldErrors
+  });
+  return { message: Object.values(fieldErrors).join(". "), fieldErrors };
 }
 
+/**
+ * Creates or updates an approval rule.
+ *
+ * @returns The saved rule's id, or an error. A `RuleApproverRefusal` error
+ * names the approver fields to correct: someone outside the company, a
+ * pending invitee, a deactivated person or a Console Operator account.
+ * @throws EntitlementError when the company's plan has no approval rules.
+ */
 export async function upsertApprovalRule(
   client: SupabaseClient<Database>,
   rule: UpsertApprovalRuleInput
@@ -984,15 +1435,12 @@ export async function upsertApprovalRule(
 
     await requireEntitlement(client, existing.data.companyId, "APPROVAL_RULES");
 
-    if (
-      !(await approversBelongToCompany(client, existing.data.companyId, rule))
-    ) {
-      logger.error("Approval rule names approvers outside the company", {
-        companyId: existing.data.companyId,
-        ruleId: rule.id
-      });
-      return { data: null, error: { message: "Approver not found" } };
-    }
+    const refusal = await refuseRuleApprovers(
+      client,
+      existing.data.companyId,
+      rule
+    );
+    if (refusal) return { data: null, error: refusal };
 
     return client
       .from("approvalRule")
@@ -1005,12 +1453,8 @@ export async function upsertApprovalRule(
 
   await requireEntitlement(client, rule.companyId, "APPROVAL_RULES");
 
-  if (!(await approversBelongToCompany(client, rule.companyId, rule))) {
-    logger.error("Approval rule names approvers outside the company", {
-      companyId: rule.companyId
-    });
-    return { data: null, error: { message: "Approver not found" } };
-  }
+  const refusal = await refuseRuleApprovers(client, rule.companyId, rule);
+  if (refusal) return { data: null, error: refusal };
 
   return client.from("approvalRule").insert([rule]).select("id").single();
 }

@@ -15,6 +15,7 @@ import {
   VStack
 } from "@carbon/react";
 import { Editor } from "@carbon/react/Editor";
+import { getTestId } from "@carbon/testing";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 import { BsExclamationSquareFill } from "react-icons/bs";
@@ -79,8 +80,8 @@ const MaintenanceDispatchForm = ({
   const isLocked = isMaintenanceDispatchLocked(routeData?.dispatch?.status);
 
   const isDisabled = isEditing
-    ? !permissions.can("update", "resources")
-    : !permissions.can("create", "resources");
+    ? !permissions.has({ "resources.dispatches": "Edit" })
+    : !permissions.has({ "resources.dispatches": "Create" });
 
   const [content, setContent] = useState<JSONContent>(
     initialValues?.content
@@ -100,6 +101,7 @@ const MaintenanceDispatchForm = ({
   return (
     <Card>
       <ValidatedForm
+        data-testid={getTestId("form", "maintenanceDispatch")}
         validator={maintenanceDispatchValidator}
         method="post"
         action={path.to.newMaintenanceDispatch}
@@ -107,7 +109,7 @@ const MaintenanceDispatchForm = ({
         isDisabled={isEditing && isLocked}
       >
         <CardHeader>
-          <CardTitle>
+          <CardTitle aria-level={isEditing ? undefined : 1}>
             {isEditing ? (
               <Trans>Edit Maintenance Dispatch</Trans>
             ) : (
@@ -134,6 +136,7 @@ const MaintenanceDispatchForm = ({
                   <Trans>Description</Trans>
                 </Label>
                 <Editor
+                  label={t`Description`}
                   autoFocus={!isEditing}
                   initialValue={content}
                   onUpload={onUploadImage}
@@ -205,7 +208,7 @@ const MaintenanceDispatchForm = ({
 
               <Boolean
                 bordered
-                className="col-span-2"
+                className="col-span-2 max-md:col-span-1"
                 name="takesWorkCenterOffline"
                 label={t`Takes work center offline`}
                 description={t`While this dispatch is open, the work center is unavailable to the schedule (until the planned end time, or until the dispatch is completed).`}

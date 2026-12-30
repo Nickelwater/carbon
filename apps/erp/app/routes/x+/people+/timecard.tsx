@@ -3,42 +3,45 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
+import { getCompanyTimeZone } from "@carbon/database";
 import { validator } from "@carbon/form";
-import { Button, HStack, IconButton, Input, VStack } from "@carbon/react";
+import {
+  Button,
+  HStack,
+  IconButton,
+  Input,
+  RecordOutlet,
+  VStack
+} from "@carbon/react";
 import { getPayPeriodContaining, shiftPayPeriod } from "@carbon/timeclock";
-import { datetime, isUnaffectedByNavigation, redirect } from "@carbon/utils";
+import { datetime } from "@carbon/utils/datetime";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMemo, useState } from "react";
 import { LuChevronLeft, LuChevronRight } from "react-icons/lu";
-import type {
-  ActionFunctionArgs,
-  LoaderFunctionArgs,
-  ShouldRevalidateFunction
-} from "react-router";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import {
   data,
-  Outlet,
   useLoaderData,
   useNavigate,
   useSearchParams
 } from "react-router";
 import {
-  createTimeCardPunch,
   createTimeCardPunchValidator,
-  deleteTimeCardPunch,
   deleteTimeCardPunchValidator,
-  getTimeCardPunches,
-  updateTimeCardPunch,
   updateTimeCardPunchValidator
-} from "~/modules/people";
+} from "~/modules/people/people.models";
+import {
+  createTimeCardPunch,
+  deleteTimeCardPunch,
+  getTimeCardPunches,
+  updateTimeCardPunch
+} from "~/modules/people/people.service";
 import { periodBoundsToInstants } from "~/modules/people/ui/Timecards/buildPunchGrid";
 import TimecardPunchGrid from "~/modules/people/ui/Timecards/TimecardPunchGrid";
-import { getCompanySettings } from "~/modules/settings";
-import { getCompanyTimeZone } from "~/modules/shared/timezone.server";
-import { getEmployees } from "~/modules/users/users.service";
 import type { Handle } from "~/utils/handle";
 import { path } from "~/utils/path";
 
@@ -47,17 +50,12 @@ export const handle: Handle = {
   to: path.to.peopleTimecard
 };
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args, { search: "all" })
-    ? false
-    : args.defaultShouldRevalidate;
-
 export async function loader({ request }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "people"
+  const { client, companyId, api } = await authorize(request, {
+    "people.timecards": "View"
   });
 
-  const companySettings = await getCompanySettings(client, companyId);
+  const companySettings = await api.settings.getCompanySettings({});
   if (!companySettings.data?.timeCardEnabled) {
     throw redirect(
       path.to.people,
@@ -65,7 +63,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
         request,
         error(
           null,
-          "Timecards are not enabled. To enable this feature, go to Settings → People to enable Timecards."
+          "Timecards are not enabled. To enable this feature, go to Settings → Time to enable Timecards."
         )
       )
     );
@@ -89,13 +87,19 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const period = shiftPayPeriod(base, periodOffset, length);
   const { from, to } = periodBoundsToInstants(period.start, period.end, tz);
 
-  const employees = await getEmployees(client, companyId, {
+  const employees = await api.users.getEmployees({
     search: search || null,
     limit: 200,
     offset: 0
   });
+  if (employees.error) {
+    throw redirect(
+      path.to.people,
+      await flash(request, error(employees.error, "Failed to load employees"))
+    );
+  }
 
-  const list = (employees.data ?? []).filter(
+  const list = (employees.data?.rows ?? []).filter(
     (e): e is typeof e & { id: string } => typeof e.id === "string" && !!e.id
   );
   const selectedId =
@@ -135,8 +139,8 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
 export async function action({ request }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    update: "people"
+  const { client, companyId, userId } = await authorize(request, {
+    "people.timecards": "Edit"
   });
 
   const formData = await request.formData();
@@ -235,19 +239,14 @@ export async function action({ request }: ActionFunctionArgs) {
 }
 
 export default function TimecardsRoute() {
-  const {
-    employees,
-    selectedEmployeeId,
-    punches,
-    period,
-    periodOffset,
-    search,
-    tz
-  } = useLoaderData<typeof loader>();
+  const { employees, selectedEmployeeId, punches, period, periodOffset, tz } =
+    useLoaderData<typeof loader>();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { t } = useLingui();
-  const [query, setQuery] = useState(search);
+  const submittedQuery = searchParams.get("q") ?? "";
+  const [draftQuery, setDraftQuery] = useState<string | null>(null);
+  const query = draftQuery ?? submittedQuery;
 
   const selected = useMemo(
     () => employees.find((e) => e.id === selectedEmployeeId) ?? null,
@@ -298,12 +297,13 @@ export default function TimecardsRoute() {
           <Input
             value={query}
             placeholder={t`Search employees`}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => setDraftQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 const params = new URLSearchParams(searchParams);
                 if (query) params.set("q", query);
                 else params.delete("q");
+                setDraftQuery(null);
                 setSearchParams(params);
               }
             }}
@@ -374,7 +374,7 @@ export default function TimecardsRoute() {
           )}
         </main>
       </div>
-      <Outlet />
+      <RecordOutlet />
     </VStack>
   );
 }

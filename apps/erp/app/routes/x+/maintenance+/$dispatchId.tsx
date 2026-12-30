@@ -3,27 +3,19 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { storage } from "@carbon/files";
 import type { JSONContent } from "@carbon/react";
-import { VStack } from "@carbon/react";
-import { isUnaffectedByNavigation, redirect } from "@carbon/utils";
+import { RecordOutlet, VStack } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
-import type {
-  LoaderFunctionArgs,
-  ShouldRevalidateFunction
-} from "react-router";
-import { Outlet, useLoaderData, useParams } from "react-router";
+import { useLingui } from "@lingui/react/macro";
+import type { LoaderFunctionArgs, MetaFunction } from "react-router";
+import { useLoaderData, useParams } from "react-router";
 import { PanelProvider, ResizablePanels } from "~/components/Layout/Panels";
 import RiskRegisterCard from "~/modules/quality/ui/RiskRegister/RiskRegisterCard";
-import {
-  getFailureModesList,
-  getMaintenanceDispatch,
-  getMaintenanceDispatchComments,
-  getMaintenanceDispatchEvents,
-  getMaintenanceDispatchItems
-} from "~/modules/resources";
+import type { getMaintenanceDispatch } from "~/modules/resources/resources.service";
 import { MaintenanceDispatchExplorer } from "~/modules/resources/ui/Maintenance/MaintenanceDispatchExplorer";
 import MaintenanceDispatchHeader from "~/modules/resources/ui/Maintenance/MaintenanceDispatchHeader";
 import {
@@ -32,6 +24,7 @@ import {
 } from "~/modules/resources/ui/Maintenance/MaintenanceDispatchNotes";
 import MaintenanceDispatchProperties from "~/modules/resources/ui/Maintenance/MaintenanceDispatchProperties";
 import { detailBreadcrumb, type Handle } from "~/utils/handle";
+import { recordMeta } from "~/utils/meta";
 import { path } from "~/utils/path";
 
 export const handle: Handle = {
@@ -41,8 +34,7 @@ export const handle: Handle = {
   breadcrumb: detailBreadcrumb(
     { breadcrumb: msg`Maintenance`, to: path.to.maintenanceDispatches },
     (data) => data?.dispatch?.maintenanceDispatchId
-  ),
-  module: "resources"
+  )
 };
 
 async function getMaintenanceDispatchFiles(
@@ -56,25 +48,23 @@ async function getMaintenanceDispatchFiles(
   return result.data ?? [];
 }
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args, { params: ["dispatchId"] })
-    ? false
-    : args.defaultShouldRevalidate;
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  recordMeta(data?.dispatch?.maintenanceDispatchId, "Maintenance Dispatch");
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "resources"
+  const { client, companyId, api } = await authorize(request, {
+    "resources.dispatches": "View"
   });
 
   const { dispatchId } = params;
   if (!dispatchId) throw new Error("Could not find dispatchId");
 
   const [dispatch, events, items, comments, failureModes] = await Promise.all([
-    getMaintenanceDispatch(client, dispatchId),
-    getMaintenanceDispatchEvents(client, dispatchId),
-    getMaintenanceDispatchItems(client, dispatchId),
-    getMaintenanceDispatchComments(client, dispatchId),
-    getFailureModesList(client, companyId)
+    api.resources.getMaintenanceDispatch({ dispatchId }),
+    api.resources.getMaintenanceDispatchEvents({ dispatchId }),
+    api.resources.getMaintenanceDispatchItems({ dispatchId }),
+    api.resources.getMaintenanceDispatchComments({ dispatchId }),
+    api.resources.getFailureModesList({})
   ]);
 
   if (dispatch.error) {
@@ -98,6 +88,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 }
 
 export default function MaintenanceDispatchRoute() {
+  const { t } = useLingui();
   const { dispatchId } = useParams();
   const { dispatch, events, items, files } = useLoaderData<typeof loader>();
 
@@ -112,6 +103,7 @@ export default function MaintenanceDispatchRoute() {
         <div className="flex h-[calc(100dvh-var(--topbar-height)-var(--header-height)-var(--content-inset))] overflow-hidden w-full">
           <div className="flex flex-grow overflow-hidden">
             <ResizablePanels
+              explorerLabel={t`Items`}
               explorer={
                 <MaintenanceDispatchExplorer items={items} events={events} />
               }
@@ -134,7 +126,7 @@ export default function MaintenanceDispatchRoute() {
                         source="Work Center"
                       />
                     )}
-                    <Outlet />
+                    <RecordOutlet />
                   </VStack>
                 </div>
               }

@@ -10,7 +10,7 @@ import {
   Select,
   ValidatedForm
 } from "@carbon/form";
-import { useAction } from "@carbon/query";
+import { toastServiceError, useAction } from "@carbon/query";
 import {
   Button,
   Copy,
@@ -19,7 +19,6 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
-  toast,
   VStack
 } from "@carbon/react";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -79,12 +78,9 @@ const IssueProperties = () => {
 
   const fetcher = useAction<typeof action>({
     onError: (data) => {
-      if (data?.error) {
-        toast.error(data.error.message);
-      }
+      toastServiceError(data);
     }
   });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   const onUpdate = useCallback(
     (
       field:
@@ -116,10 +112,10 @@ const IssueProperties = () => {
       });
     },
 
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
     [id]
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   const onUpdateTags = useCallback(
     (value: string[]) => {
       const formData = new FormData();
@@ -136,10 +132,10 @@ const IssueProperties = () => {
       });
     },
 
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
     [id]
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   const onUpdateCustomFields = useCallback(
     (value: string) => {
       const formData = new FormData();
@@ -154,11 +150,12 @@ const IssueProperties = () => {
       });
     },
 
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
     [id]
   );
 
   const disableStructureUpdate =
-    !permissions.can("delete", "quality") || isStarted || isLocked;
+    !permissions.has({ "quality.issues": "Full" }) || isStarted || isLocked;
 
   return (
     <VStack
@@ -262,7 +259,7 @@ const IssueProperties = () => {
           table="nonConformance"
           size="sm"
           value={assignee ?? ""}
-          isReadOnly={!permissions.can("update", "quality")}
+          isReadOnly={!permissions.has({ "quality.issues": "Edit" })}
         />
       </VStack>
 
@@ -426,6 +423,7 @@ const IssueProperties = () => {
           label={t`Approval Requirements`}
           name="approvalRequirements"
           inline
+          value={routeData?.nonConformance?.approvalRequirements ?? []}
           onChange={(value) => {
             onUpdate(
               "approvalRequirements",
@@ -448,7 +446,9 @@ const IssueProperties = () => {
           name="openDate"
           label={t`Open Date`}
           inline
-          isDisabled={!permissions.can("update", "quality") || isLocked}
+          isDisabled={
+            !permissions.has({ "quality.issues": "Edit" }) || isLocked
+          }
           onChange={(date) => {
             onUpdate("openDate", date);
           }}
@@ -478,7 +478,9 @@ const IssueProperties = () => {
           name="dueDate"
           label={t`Due Date`}
           inline
-          isDisabled={!permissions.can("update", "quality") || isLocked}
+          isDisabled={
+            !permissions.has({ "quality.issues": "Edit" }) || isLocked
+          }
           onChange={(date) => {
             onUpdate("dueDate", date);
           }}
@@ -498,7 +500,9 @@ const IssueProperties = () => {
           name="closeDate"
           label={t`Close Date`}
           inline
-          isDisabled={!permissions.can("update", "quality") || isLocked}
+          isDisabled={
+            !permissions.has({ "quality.issues": "Edit" }) || isLocked
+          }
           onChange={(date) => {
             onUpdate("closeDate", date);
           }}

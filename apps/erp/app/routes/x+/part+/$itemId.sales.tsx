@@ -3,42 +3,40 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import {
   getSalesRuleAssignmentsForItem,
   getSalesRulesList
 } from "@carbon/ee/rules";
 import { validationError, validator } from "@carbon/form";
-import { VStack } from "@carbon/react";
-import { isUnaffectedByNavigation, redirect } from "@carbon/utils";
-import type {
-  ActionFunctionArgs,
-  LoaderFunctionArgs,
-  ShouldRevalidateFunction
-} from "react-router";
+import { RecordOutlet, VStack } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
+import { useRouteData } from "~/hooks";
+import { itemUnitSalePriceValidator } from "~/modules/items/items.models";
+import { upsertItemUnitSalePrice } from "~/modules/items/items.service";
+import type { PartSummary } from "~/modules/items/types";
 import {
-  getItemCustomerParts,
-  getItemUnitSalePrice,
-  itemUnitSalePriceValidator,
-  upsertItemUnitSalePrice
-} from "~/modules/items";
-import { ItemSalePriceForm } from "~/modules/items/ui/Item";
+  CustomerRentalRates,
+  ItemRentalRateForm,
+  ItemSalePriceForm
+} from "~/modules/items/ui/Item";
 import CustomerParts from "~/modules/items/ui/Item/CustomerParts";
+import { itemRentalRateValidator } from "~/modules/sales/sales.models";
+import {
+  getCustomerItemRentalRates,
+  getItemRentalRate,
+  upsertItemRentalRate
+} from "~/modules/sales/sales.service";
 import { SalesRuleAssignmentsList } from "~/modules/sales/ui/SalesRules";
 import { getCustomFields, setCustomFields } from "~/utils/form";
 import { path } from "~/utils/path";
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args, { params: ["itemId"] })
-    ? false
-    : args.defaultShouldRevalidate;
-
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "parts",
-    role: "employee"
+  const { client, companyId, api } = await authorize(request, {
+    "parts.parts": "View"
   });
 
   const { itemId } = params;
@@ -47,13 +45,26 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const [
     partUnitSalePrice,
     customerParts,
+    company,
     salesRuleAssignments,
     salesRuleLibrary
   ] = await Promise.all([
-    getItemUnitSalePrice(client, itemId, companyId),
-    getItemCustomerParts(client, itemId, companyId),
+    api.items.getItemUnitSalePrice({ id: itemId }),
+    api.items.getItemCustomerParts({ itemId }),
+    api.settings.getCompany({}),
     getSalesRuleAssignmentsForItem(client, { itemId, companyId }),
     getSalesRulesList(client, companyId)
+  ]);
+
+  // The rate ladder is kept per currency; the item page edits the company's
+  // base-currency ladder. A user without sales access reads no row (RLS), which
+  // renders as an empty ladder.
+  const baseCurrencyCode = company.data?.baseCurrencyCode ?? "";
+  const [rentalRate, customerRentalRates] = await Promise.all([
+    baseCurrencyCode
+      ? getItemRentalRate(client, itemId, companyId, baseCurrencyCode)
+      : null,
+    getCustomerItemRentalRates(client, itemId, companyId)
   ]);
 
   if (partUnitSalePrice.error) {
@@ -69,6 +80,9 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   return {
     partUnitSalePrice: partUnitSalePrice.data,
     customerParts: customerParts.data,
+    rentalRate: rentalRate?.data ?? null,
+    customerRentalRates: customerRentalRates.data ?? [],
+    baseCurrencyCode,
     salesRuleAssignments: salesRuleAssignments.data ?? [],
     salesRuleLibrary: salesRuleLibrary.data ?? [],
     itemId
@@ -77,14 +91,49 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, userId } = await requirePermissions(request, {
-    update: "parts"
+  const { client, companyId, userId } = await authorize(request, {
+    "parts.parts": "Edit"
   });
 
   const { itemId } = params;
   if (!itemId) throw new Error("Could not find itemId");
 
   const formData = await request.formData();
+
+  if (formData.get("intent") === "rentalRate") {
+    // itemRentalRate is a sales table (its RLS asks for the sales
+    // permissions), and the upsert may insert or update.
+    await authorize(request, { "sales.rentalAgreements": "Edit" });
+    const rentalValidation = await validator(itemRentalRateValidator).validate(
+      formData
+    );
+    if (rentalValidation.error) {
+      return validationError(rentalValidation.error);
+    }
+
+    const { id: _id, ...rate } = rentalValidation.data;
+    const upsertRentalRate = await upsertItemRentalRate(client, {
+      ...rate,
+      itemId,
+      companyId,
+      userId
+    });
+    if (upsertRentalRate.error) {
+      throw redirect(
+        path.to.partSales(itemId),
+        await flash(
+          request,
+          error(upsertRentalRate.error, "Failed to update rental rates")
+        )
+      );
+    }
+
+    throw redirect(
+      path.to.partSales(itemId),
+      await flash(request, success("Updated rental rates"))
+    );
+  }
+
   const validation = await validator(itemUnitSalePriceValidator).validate(
     formData
   );
@@ -95,6 +144,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
 
   const updatePartUnitSalePrice = await upsertItemUnitSalePrice(client, {
     ...validation.data,
+    companyId,
     itemId,
     updatedBy: userId,
     customFields: setCustomFields(formData)
@@ -119,13 +169,24 @@ export default function PartSalesRoute() {
   const {
     customerParts,
     partUnitSalePrice,
+    rentalRate,
+    customerRentalRates,
+    baseCurrencyCode,
     salesRuleAssignments,
     salesRuleLibrary,
     itemId
   } = useLoaderData<typeof loader>();
 
+  // v1 fleet units are serialized, so only a serial-tracked item can be rented.
+  const partData = useRouteData<{ partSummary: PartSummary }>(
+    path.to.part(itemId)
+  );
+  const isSerialTracked = partData?.partSummary?.itemTrackingType === "Serial";
+
   const initialValues = {
     ...partUnitSalePrice,
+    laborWarrantyMonths: partUnitSalePrice?.laborWarrantyMonths ?? undefined,
+    partsWarrantyMonths: partUnitSalePrice?.partsWarrantyMonths ?? undefined,
     salesUnitOfMeasureCode: partUnitSalePrice?.salesUnitOfMeasureCode ?? "",
     ...getCustomFields(partUnitSalePrice.customFields),
     itemId: itemId
@@ -136,7 +197,24 @@ export default function PartSalesRoute() {
       <ItemSalePriceForm
         key={initialValues.itemId}
         initialValues={initialValues}
+        isSerialTracked={isSerialTracked}
       />
+      {isSerialTracked && baseCurrencyCode ? (
+        <ItemRentalRateForm
+          key={`${itemId}-rental`}
+          initialValues={{
+            id: rentalRate?.id ?? undefined,
+            itemId,
+            currencyCode: baseCurrencyCode,
+            dayRate: rentalRate?.dayRate ?? undefined,
+            weekRate: rentalRate?.weekRate ?? undefined,
+            monthRate: rentalRate?.monthRate ?? undefined
+          }}
+        />
+      ) : null}
+      {isSerialTracked && baseCurrencyCode ? (
+        <CustomerRentalRates itemId={itemId} rates={customerRentalRates} />
+      ) : null}
       {customerParts ? (
         <CustomerParts customerParts={customerParts} itemId={itemId} />
       ) : null}
@@ -145,6 +223,8 @@ export default function PartSalesRoute() {
         assignments={salesRuleAssignments as never}
         library={salesRuleLibrary as never}
       />
+      {/* The drawers of the customer part and rental rate child routes. */}
+      <RecordOutlet />
     </VStack>
   );
 }

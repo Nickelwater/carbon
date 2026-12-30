@@ -3,20 +3,17 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
-import { Button, VStack } from "@carbon/react";
-import { isUnaffectedByNavigation, redirect } from "@carbon/utils";
+import { Button, RecordOutlet, VStack } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { LuCalendarPlus } from "react-icons/lu";
-import type {
-  LoaderFunctionArgs,
-  ShouldRevalidateFunction
-} from "react-router";
-import { Outlet, useLoaderData, useNavigate } from "react-router";
+import type { LoaderFunctionArgs } from "react-router";
+import { useLoaderData, useNavigate } from "react-router";
 import { usePermissions } from "~/hooks";
-import { getAccountingPeriods } from "~/modules/accounting";
+import { getAccountingPeriods } from "~/modules/accounting/accounting.service";
 import { PeriodsTable } from "~/modules/accounting/ui/Periods";
 import type { Handle } from "~/utils/handle";
 import { path } from "~/utils/path";
@@ -26,13 +23,9 @@ export const handle: Handle = {
   to: path.to.accountingPeriods
 };
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args) ? false : args.defaultShouldRevalidate;
-
 export async function loader({ request }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "accounting",
-    role: "employee"
+  const { client, companyId } = await authorize(request, {
+    "accounting.accountingPeriods": "View"
   });
 
   const periods = await getAccountingPeriods(client, companyId);
@@ -60,7 +53,7 @@ export default function AccountingPeriodsRoute() {
         data={periods}
         count={count}
         primaryAction={
-          permissions.can("create", "accounting") ? (
+          permissions.has({ "accounting.accountingPeriods": "Create" }) ? (
             <Button
               leftIcon={<LuCalendarPlus />}
               variant="primary"
@@ -71,7 +64,7 @@ export default function AccountingPeriodsRoute() {
           ) : undefined
         }
       />
-      <Outlet />
+      <RecordOutlet />
     </VStack>
   );
 }

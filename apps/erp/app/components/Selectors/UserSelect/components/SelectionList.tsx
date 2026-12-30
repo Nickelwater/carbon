@@ -62,7 +62,6 @@ const SelectionList = () => {
                 <HStack className="w-full">
                   <Checkbox
                     id={`${instanceId}:${id}:checkbox`}
-                    data-testid={id}
                     isChecked={item.isChecked}
                     onCheckedChange={() => onToggleChecked(item)}
                   />
@@ -75,9 +74,10 @@ const SelectionList = () => {
                       name={item.fullName ?? undefined}
                       path={item.avatarUrl}
                       size="sm"
+                      decorative
                     />
                   ) : (
-                    <Avatar name={item.name} path={null} size="sm" />
+                    <Avatar name={item.name} path={null} size="sm" decorative />
                   )}
 
                   <div className="flex items-center flex-grow">

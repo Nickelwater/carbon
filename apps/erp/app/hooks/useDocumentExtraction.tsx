@@ -8,8 +8,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   DocumentExtractionType,
   ExtractedDocumentData
-} from "~/modules/documents";
-import { parseExtractedData } from "~/modules/documents";
+} from "~/modules/documents/documents.models";
+import { parseExtractedData } from "~/modules/documents/documents.models";
 import { useUser } from "./useUser";
 
 type ExtractionStatus = "pending" | "processing" | "completed" | "failed";
@@ -108,9 +108,9 @@ export function useDocumentExtraction(
   }, [clearPoll]);
 
   // Subscribe to realtime changes
-  // biome-ignore lint/correctness/useExhaustiveDependencies: load once per extraction (also starts polling if in-progress)
   useEffect(() => {
     fetchInitial();
+    // oxlint-disable-next-line react/exhaustive-deps -- load once per extraction (also starts polling if in-progress)
   }, [extractionId, company.id]);
 
   useChangedRows<{

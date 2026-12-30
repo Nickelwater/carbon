@@ -2,44 +2,53 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
+import { dataOrThrow } from "@carbon/api/carbon.server";
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import { createMappingService } from "@carbon/ee/accounting";
-import { VStack } from "@carbon/react";
-import { isUnaffectedByNavigation, redirect } from "@carbon/utils";
+import { getExpectedLiquidation } from "@carbon/ee/contract-financing.server";
+import { getLogger } from "@carbon/logger";
+import { RecordOutlet, VStack } from "@carbon/react";
+import { STRIPE_CONNECT_INTEGRATION } from "@carbon/stripe/send-sales-invoice.server";
+import { DEFAULT_PAYMENT_TERM } from "@carbon/utils/calculate-due-date";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
 import type {
   ActionFunctionArgs,
   LoaderFunctionArgs,
-  ShouldRevalidateFunction
+  MetaFunction
 } from "react-router";
-import { Outlet, useParams } from "react-router";
+import { useLoaderData, useParams } from "react-router";
+import { DocumentForceDeleteBanner } from "~/components/ForceDelete/DocumentForceDelete";
 import { PanelProvider, ResizablePanels } from "~/components/Layout";
-import { getCurrencyByCode } from "~/modules/accounting";
+import { getCurrencyByCode } from "~/modules/accounting/accounting.service";
 import {
-  getCompanyHasOpenCredits,
-  getSalesInvoice,
+  getDocumentForceDeleteData,
   getSalesInvoiceDocuments,
-  getSalesInvoiceLineDisplayDetails,
-  getSalesInvoiceLines,
-  getSalesInvoiceShipment
-} from "~/modules/invoicing";
-import { STRIPE_CONNECT_INTEGRATION } from "~/modules/invoicing/stripe-customer.server";
+  getSalesInvoiceLineDisplayDetails
+} from "~/modules/invoicing/invoicing.service";
 import SalesInvoiceExplorer from "~/modules/invoicing/ui/SalesInvoice/SalesInvoiceExplorer";
 import SalesInvoiceHeader from "~/modules/invoicing/ui/SalesInvoice/SalesInvoiceHeader";
 import SalesInvoiceProperties from "~/modules/invoicing/ui/SalesInvoice/SalesInvoiceProperties";
-import { getCustomer, getOpportunity } from "~/modules/sales/sales.service";
-import { getCompanySettings } from "~/modules/settings";
+import {
+  getCustomer,
+  getOpportunity,
+  resolveSalesDocumentTaxes
+} from "~/modules/sales/sales.service";
+import { getCompanySettings } from "~/modules/settings/settings.service";
 import { getDatabaseClient } from "~/services/database.server";
 import { detailBreadcrumb, type Handle } from "~/utils/handle";
+import { recordMeta } from "~/utils/meta";
 import { path, requestReferrer } from "~/utils/path";
 
 export const handle: Handle = {
   realtime: [
     { table: "salesInvoice", column: "id", param: "invoiceId" },
     { table: "salesInvoiceLine", column: "invoiceId", param: "invoiceId" },
+    // The Shipping section: the post summary shows its cost.
+    { table: "salesInvoiceShipment", column: "id", param: "invoiceId" },
     // What is applied to this invoice, and the payments behind it: voiding a
     // payment changes the payment row only.
     {
@@ -52,31 +61,35 @@ export const handle: Handle = {
   breadcrumb: detailBreadcrumb(
     { breadcrumb: msg`Sales Invoices`, to: path.to.invoicingSales },
     (data) => data?.salesInvoice?.invoiceId
-  ),
-  module: "invoicing"
+  )
 };
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args, { params: ["invoiceId"] })
-    ? false
-    : args.defaultShouldRevalidate;
+const logger = getLogger("erp", "sales-invoice");
+
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  recordMeta(data?.salesInvoice?.invoiceId, "Sales Invoice");
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId, companyGroupId } = await requirePermissions(
+  const { client, companyId, companyGroupId, userId, api } = await authorize(
     request,
-    {
-      view: "invoicing"
-    }
+    { "invoicing.salesInvoices": "View" }
   );
 
   const { invoiceId } = params;
   if (!invoiceId) throw new Error("Could not find invoiceId");
 
-  const [salesInvoice, salesInvoiceLines, salesInvoiceShipment] =
+  const [salesInvoice, salesInvoiceLines, salesInvoiceShipment, forceDelete] =
     await Promise.all([
-      getSalesInvoice(client, invoiceId),
-      getSalesInvoiceLines(client, invoiceId),
-      getSalesInvoiceShipment(client, invoiceId)
+      api.invoicing.getSalesInvoice({ salesInvoiceId: invoiceId }),
+      api.invoicing.getSalesInvoiceLines({ salesInvoiceId: invoiceId }),
+      api.invoicing.getSalesInvoiceShipment({ salesInvoiceId: invoiceId }),
+      // The Admin force-delete override (`force-delete+`).
+      getDocumentForceDeleteData(getCarbonServiceRole(), getDatabaseClient(), {
+        companyId,
+        userId,
+        documentType: "salesInvoice",
+        documentId: invoiceId
+      })
     ]);
 
   if (salesInvoice.error) {
@@ -90,24 +103,45 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   }
 
   const serviceRole = getCarbonServiceRole();
-  const [customer, opportunity, companySettings, orgHasCredits, currency] =
-    await Promise.all([
-      salesInvoice.data?.customerId
-        ? getCustomer(client, salesInvoice.data.customerId)
-        : null,
-      salesInvoice.data?.opportunityId
-        ? getOpportunity(client, salesInvoice.data.opportunityId)
-        : null,
-      getCompanySettings(serviceRole, companyId),
-      getCompanyHasOpenCredits(client, companyId, "sales"),
-      salesInvoice.data?.currencyCode
-        ? getCurrencyByCode(
-            serviceRole,
-            companyGroupId,
-            salesInvoice.data.currencyCode
-          )
-        : null
-    ]);
+  const [
+    customer,
+    opportunity,
+    companySettings,
+    orgHasCredits,
+    currency,
+    tax,
+    paymentTerm
+  ] = await Promise.all([
+    salesInvoice.data?.customerId
+      ? getCustomer(client, salesInvoice.data.customerId)
+      : null,
+    salesInvoice.data?.opportunityId
+      ? getOpportunity(client, salesInvoice.data.opportunityId)
+      : null,
+    getCompanySettings(serviceRole, companyId),
+    api.invoicing.getCompanyHasOpenCredits({ side: "sales" }).then(dataOrThrow),
+    salesInvoice.data?.currencyCode
+      ? getCurrencyByCode(
+          serviceRole,
+          companyGroupId,
+          salesInvoice.data.currencyCode
+        )
+      : null,
+    resolveSalesDocumentTaxes(client, companyId, {
+      document: "salesInvoice",
+      documentId: invoiceId
+    }),
+    // The post dialog calculates the due date as its Invoice Date changes.
+    // A user who can post the invoice can see its term.
+    salesInvoice.data?.status === "Draft" && salesInvoice.data.paymentTermId
+      ? serviceRole
+          .from("paymentTerm")
+          .select("daysDue, calculationMethod")
+          .eq("companyId", companyId)
+          .eq("id", salesInvoice.data.paymentTermId)
+          .maybeSingle()
+      : null
+  ]);
 
   const defaultCc = customer?.data?.defaultCc?.length
     ? customer.data.defaultCc
@@ -143,23 +177,62 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     }
   }
 
+  // A delivery invoice of a financed contract: the liquidation the
+  // government will take from it. Degrades to null without the feature.
+  let expectedLiquidation: number | null = null;
+  if (
+    salesInvoice.data?.status &&
+    !["Draft", "Voided", "Paid"].includes(salesInvoice.data.status)
+  ) {
+    try {
+      const liquidation = await getExpectedLiquidation(
+        client,
+        getDatabaseClient(),
+        { companyId, salesInvoiceId: invoiceId }
+      );
+      expectedLiquidation = liquidation?.amount ?? null;
+    } catch (err) {
+      logger.error("Failed to read the expected liquidation", {
+        companyId,
+        invoiceId,
+        error: err
+      });
+    }
+  }
+
   return {
     salesInvoice: salesInvoice.data,
+    paymentTerm: paymentTerm?.error
+      ? null
+      : (paymentTerm?.data ?? DEFAULT_PAYMENT_TERM),
+    expectedLiquidation,
     currency: currency?.data ?? null,
     salesInvoiceLines: salesInvoiceLines.data ?? [],
     invoiceLineDisplayDetails,
     salesInvoiceShipment: salesInvoiceShipment.data,
-    files: getSalesInvoiceDocuments(
-      client,
-      companyId,
-      salesInvoice.data?.opportunityId!,
-      linkedSalesOrderIds
-    ),
+    files: salesInvoice.data?.opportunityId
+      ? getSalesInvoiceDocuments(
+          client,
+          companyId,
+          salesInvoice.data.opportunityId,
+          linkedSalesOrderIds
+        )
+      : Promise.resolve([]),
     opportunity: opportunity?.data ?? null,
     customer: customer?.data ?? null,
     defaultCc,
     orgHasCredits,
-    stripeInvoiceUrl
+    stripeInvoiceUrl,
+    // The tax a new line opens with (customer, ship-to, no item).
+    resolvedTax: tax.data
+      ? {
+          taxCodeId: tax.data.document.taxCodeId,
+          taxPercent: tax.data.document.taxPercent
+        }
+      : null,
+    // The date the line forms read a picked code's rate on.
+    taxDate: tax.data?.date ?? null,
+    ...forceDelete
   };
 }
 
@@ -171,6 +244,7 @@ export default function SalesInvoiceRoute() {
   const params = useParams();
   const { invoiceId } = params;
   if (!invoiceId) throw new Error("Could not find invoiceId");
+  const data = useLoaderData<typeof loader>();
 
   return (
     <PanelProvider>
@@ -183,7 +257,14 @@ export default function SalesInvoiceRoute() {
               content={
                 <div className="bg-card h-[calc(100dvh-var(--topbar-height)-var(--header-height)-var(--content-inset))] overflow-y-auto scrollbar-thin scrollbar-track-transparent scrollbar-thumb-accent w-full">
                   <VStack spacing={4} className="p-4">
-                    <Outlet />
+                    <DocumentForceDeleteBanner
+                      documentType="salesInvoice"
+                      documentId={invoiceId}
+                      readableId={data.salesInvoice.invoiceId ?? invoiceId}
+                      status={data.salesInvoice.status ?? "Draft"}
+                      forceDelete={data}
+                    />
+                    <RecordOutlet />
                   </VStack>
                 </div>
               }

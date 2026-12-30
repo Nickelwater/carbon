@@ -3,6 +3,7 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { ValidatedForm } from "@carbon/form";
+import { toastServiceError, useAction } from "@carbon/query";
 import {
   Button,
   HStack,
@@ -16,21 +17,21 @@ import {
   toast,
   VStack
 } from "@carbon/react";
+import { getTestId } from "@carbon/testing";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { PostgrestResponse } from "@supabase/supabase-js";
-import { useEffect } from "react";
-import { useFetcher } from "react-router";
 import type { z } from "zod";
 import {
   CustomFormFields,
   Hidden,
   Input,
+  Number,
   Submit,
   Timezone
 } from "~/components/Form";
 import AddressAutocomplete from "~/components/Form/AddressAutocomplete";
 import { usePermissions } from "~/hooks";
-import { locationValidator } from "~/modules/resources";
+import { locationValidator } from "~/modules/resources/resources.models";
 import { path } from "~/utils/path";
 
 type LocationFormProps = {
@@ -48,23 +49,25 @@ const LocationForm = ({
 }: LocationFormProps) => {
   const { t } = useLingui();
   const permissions = usePermissions();
-  const fetcher = useFetcher<PostgrestResponse<{ id: string }>>();
 
-  useEffect(() => {
-    if (type !== "modal") return;
-
-    if (fetcher.state === "loading" && fetcher.data?.data) {
+  // Only a modal reacts here: the page form's route handles its own result.
+  // A modal closed by hand mid-save already ran onClose: skip it and the toast.
+  const fetcher = useAction<PostgrestResponse<{ id: string }>>({
+    onSuccess: () => {
+      if (type !== "modal" || !open) return;
       onClose?.();
       toast.success(t`Created location`);
-    } else if (fetcher.state === "idle" && fetcher.data?.error) {
-      toast.error(t`Failed to create location: ${fetcher.data.error.message}`);
+    },
+    onError: (data) => {
+      if (type !== "modal" || !open) return;
+      toastServiceError(data);
     }
-  }, [fetcher.data, fetcher.state, onClose, type, t]);
+  });
 
   const isEditing = initialValues.id !== undefined;
   const isDisabled = isEditing
-    ? !permissions.can("update", "resources")
-    : !permissions.can("create", "resources");
+    ? !permissions.has({ "resources.locations": "Edit" })
+    : !permissions.has({ "resources.locations": "Create" });
 
   return (
     <ModalDrawerProvider type={type}>
@@ -76,6 +79,7 @@ const LocationForm = ({
       >
         <ModalDrawerContent>
           <ValidatedForm
+            data-testid={getTestId("form", "location")}
             validator={locationValidator}
             method="post"
             action={
@@ -107,6 +111,12 @@ const LocationForm = ({
                   name="timezone"
                   label={t`Timezone`}
                   termId="location-timezone"
+                />
+                <Number
+                  name="planningTimeFenceDays"
+                  label={t`Planning time fence (days)`}
+                  termId="planning-time-fence"
+                  minValue={0}
                 />
                 {/* <Number name="latitude" label="Latitude" minValue={-90} maxValue={90} />
               <Number name="longitude" label="Longitude" minVale={-180} maxValue={180} /> */}

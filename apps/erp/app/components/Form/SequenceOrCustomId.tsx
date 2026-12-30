@@ -16,6 +16,7 @@ import {
   Input,
   LabelWithHelp
 } from "@carbon/react";
+import { getTestId } from "@carbon/testing";
 import { useLingui } from "@lingui/react/macro";
 import { forwardRef, useState } from "react";
 import { LuToggleLeft, LuToggleRight } from "react-icons/lu";
@@ -58,7 +59,7 @@ const SequenceOrCustomId = forwardRef<
     const resolvedIsOptional = isOptional ?? fieldIsOptional ?? false;
 
     return (
-      <FormControl isInvalid={!!error}>
+      <FormControl data-testid={getTestId("field", name)} isInvalid={!!error}>
         {label && (
           <FormLabel htmlFor={name} isOptional={resolvedIsOptional}>
             <LabelWithHelp termId={termId}>{label}</LabelWithHelp>
@@ -79,16 +80,18 @@ const SequenceOrCustomId = forwardRef<
             <Button
               size="md"
               variant="outline"
-              className="flex-grow bg-transparent text-muted-foreground justify-start pr-4 h-10 w-full hover:scale-100 focus-visible:scale-100"
+              className="flex-grow bg-transparent text-muted-foreground justify-start pr-4 h-10 w-full hover:scale-100 focus-visible:scale-100 max-md:h-11 max-md:text-base"
             >
               {placeholder}
             </Button>
           )}
           <IconButton
-            aria-label={t`Toggle`}
+            aria-label={t`Use custom ID`}
+            aria-pressed={isCustom}
             className={cn(
               "bg-card absolute right-0 top-0",
-              "flex-shrink-0 h-10 w-10 px-3 rounded-l-none before:rounded-l-none border-none -ml-px shadow-button-base"
+              "flex-shrink-0 h-10 w-10 px-3 rounded-l-none before:rounded-l-none border-none -ml-px shadow-button-base",
+              "max-md:h-11 max-md:w-11"
             )}
             icon={isCustom ? <LuToggleLeft /> : <LuToggleRight />}
             variant="secondary"

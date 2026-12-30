@@ -4,7 +4,7 @@
 
 import type { Json } from "@carbon/database";
 import { DatePicker, InputControlled, ValidatedForm } from "@carbon/form";
-import { useAction } from "@carbon/query";
+import { toastServiceError, useAction } from "@carbon/query";
 import {
   Button,
   Copy,
@@ -14,32 +14,24 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
-  toast,
   VStack
 } from "@carbon/react";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useCallback } from "react";
-import {
-  LuCopy,
-  LuInfo,
-  LuKeySquare,
-  LuLink,
-  LuRefreshCcw
-} from "react-icons/lu";
+import { LuCopy, LuKeySquare, LuLink, LuRefreshCcw } from "react-icons/lu";
 import { useFetcher, useParams } from "react-router";
 import { z } from "zod";
 import { zfd } from "zod-form-data";
 import {
   Assignee,
-  DateTime,
   EmployeeAvatar,
+  ExchangeRateUpdatedAt,
   useOptimisticAssignment
 } from "~/components";
 import {
   Currency,
   Customer,
   CustomerContact,
-  CustomerLocation,
   Employee,
   Location
 } from "~/components/Form";
@@ -63,15 +55,12 @@ const SalesOrderProperties = () => {
 
   const fetcher = useAction<typeof action>({
     onError: (data) => {
-      if (data?.error) {
-        toast.error(data.error.message);
-      }
+      toastServiceError(data);
     }
   });
   const { company } = useUser();
   const exchangeRateFetcher = useFetcher<typeof exchangeRateAction>();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   const onUpdate = useCallback(
     (
       field: keyof SalesOrder | "receiptRequestedDate" | "receiptPromisedDate",
@@ -91,10 +80,10 @@ const SalesOrderProperties = () => {
       });
     },
 
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
     [orderId, routeData?.salesOrder]
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   const onUpdateCustomFields = useCallback(
     (value: string) => {
       const formData = new FormData();
@@ -109,6 +98,7 @@ const SalesOrderProperties = () => {
       });
     },
 
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
     [orderId]
   );
 
@@ -122,12 +112,14 @@ const SalesOrderProperties = () => {
       ? optimisticAssignment
       : routeData?.salesOrder?.assignee;
 
-  const canUpdate = permissions.can("update", "sales");
+  const canUpdate = permissions.has({ "sales.salesOrders": "Edit" });
   const isLocked = isSalesOrderLocked(routeData?.salesOrder?.status);
   const isDisabled = !canUpdate || isLocked;
 
   return (
     <VStack
+      role="region"
+      aria-label={t`Properties`}
       spacing={4}
       className="w-96 bg-background/30 h-full overflow-y-auto scrollbar-thin scrollbar-track-transparent scrollbar-thumb-accent border-l border-border px-4 py-2 text-sm"
     >
@@ -233,28 +225,6 @@ const SalesOrderProperties = () => {
           inline
           onBlur={(e) => {
             onUpdate("customerReference", e.target.value);
-          }}
-        />
-      </ValidatedForm>
-
-      <ValidatedForm
-        defaultValues={{
-          customerLocationId: routeData?.salesOrder?.customerLocationId ?? ""
-        }}
-        validator={z.object({
-          customerLocationId: zfd.text(z.string().optional())
-        })}
-        className="w-full"
-      >
-        <CustomerLocation
-          name="customerLocationId"
-          customer={routeData?.salesOrder?.customerId ?? ""}
-          inline
-          isReadOnly={isDisabled}
-          onChange={(customerLocation) => {
-            if (customerLocation?.id) {
-              onUpdate("customerLocationId", customerLocation.id);
-            }
           }}
         />
       </ValidatedForm>
@@ -384,7 +354,6 @@ const SalesOrderProperties = () => {
               onUpdate("locationId", value.value);
             }
           }}
-          termId="sales-order"
         />
       </ValidatedForm>
 
@@ -439,13 +408,9 @@ const SalesOrderProperties = () => {
                 Exchange Rate
               </span>
               {routeData?.salesOrder?.exchangeRateUpdatedAt && (
-                <DateTime
+                <ExchangeRateUpdatedAt
                   value={routeData?.salesOrder?.exchangeRateUpdatedAt}
-                  variant="absolute"
-                  side="bottom"
-                >
-                  <LuInfo className="h-4 w-4 text-muted-foreground" />
-                </DateTime>
+                />
               )}
             </HStack>
             <HStack className="w-full justify-between">

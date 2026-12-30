@@ -3,7 +3,7 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { getAppUrl, SUPABASE_URL } from "@carbon/auth";
-import { requestReferrer } from "@carbon/utils";
+import { requestReferrer } from "@carbon/utils/headers";
 import { generatePath } from "react-router";
 
 const x = "/x"; // from ~/routes/x+ folder
@@ -13,12 +13,12 @@ const ERP_URL = getAppUrl();
 export const path = {
   to: {
     authenticatedRoot: x,
-    accountSettings: `${ERP_URL}/x/account`,
     callback: "/callback",
     companySwitch: (companyId: string) =>
       generatePath(`${x}/company/switch/${companyId}`),
     dashboard: `${ERP_URL}/x`,
-
+    // The ERP's API routes, through the proxy (`x+/proxy.$.tsx`).
+    erpApi: `${x}/proxy/api`,
     health: "/health",
     login: "/login",
     logout: "/logout",

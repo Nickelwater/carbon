@@ -9,7 +9,7 @@ import type {
   NodeDetail
 } from "@carbon/ee/workflows";
 import { Subheading } from "@carbon/react";
-import { OPERATOR_LABELS } from "@carbon/utils";
+import { OPERATOR_LABELS } from "@carbon/utils/rules";
 import { Trans } from "@lingui/react/macro";
 import { LuCheck, LuX } from "react-icons/lu";
 import { humanizeField } from "../Builder/nodes/meta";
@@ -89,7 +89,7 @@ export function ConditionDetail({
   const d = detail as Record<string, unknown>;
   if (d.kind !== "condition") return null;
 
-  const paths = d.paths as NodeDetail["paths"];
+  const paths = d.paths as Extract<NodeDetail, { kind: "condition" }>["paths"];
   if (!Array.isArray(paths) || paths.length === 0) return null;
 
   return (

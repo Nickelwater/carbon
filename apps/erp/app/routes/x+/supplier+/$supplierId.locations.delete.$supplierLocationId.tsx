@@ -3,26 +3,24 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
-import { redirect } from "@carbon/utils";
+import { getDatabaseErrorMessage } from "@carbon/utils/errors";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs } from "react-router";
-import { deleteSupplierLocation } from "~/modules/purchasing";
+import { deleteSupplierLocation } from "~/modules/purchasing/purchasing.service";
 import { path } from "~/utils/path";
 
 export async function action({ request, params }: ActionFunctionArgs) {
-  const { client } = await requirePermissions(request, {
-    delete: "purchasing"
+  const { client } = await authorize(request, {
+    "purchasing.suppliers": "Full"
   });
 
   const { supplierId, supplierLocationId } = params;
   if (!supplierId || !supplierLocationId) {
     throw redirect(
       path.to.suppliers,
-      await flash(
-        request,
-        error(params, "Failed to get a supplier location id")
-      )
+      await flash(request, error(null, "Failed to get a supplier location id"))
     );
   }
 
@@ -32,10 +30,11 @@ export async function action({ request, params }: ActionFunctionArgs) {
     supplierLocationId
   );
   if (deleteSupplierLocationError) {
-    const errorMessage =
-      deleteSupplierLocationError.code === "23503"
-        ? "Supplier location is used elsewhere, cannot delete"
-        : "Failed to delete supplier location";
+    const errorMessage = getDatabaseErrorMessage(
+      deleteSupplierLocationError,
+      "Failed to delete supplier location",
+      { referenced: "Supplier location is used elsewhere, cannot delete" }
+    );
     throw redirect(
       path.to.supplierLocations(supplierId),
       await flash(request, error(deleteSupplierLocationError, errorMessage))

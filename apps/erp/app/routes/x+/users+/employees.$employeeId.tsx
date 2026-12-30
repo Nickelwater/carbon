@@ -2,18 +2,13 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { assertIsPost, error, notFound } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { respond } from "@carbon/api/carbon.server";
+import { error, notFound } from "@carbon/auth";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
-import type { Json } from "@carbon/database";
-import {
-  makeCompanyPermissionsFromClaims,
-  makeCompanyPermissionsFromEmployeeType,
-  updateEmployee
-} from "@carbon/ee/permissions.server";
-import { requireFeature } from "@carbon/ee/plan.server";
-import { validationError, validator } from "@carbon/form";
+import { isAdminType } from "@carbon/database/access";
+import { validator } from "@carbon/form";
 import {
   Modal,
   ModalBody,
@@ -21,26 +16,19 @@ import {
   ModalHeader,
   ModalOverlay,
   ModalTitle,
-  useCloseRoute,
+  useRouteDialog,
   VStack
 } from "@carbon/react";
-import { getClientIp, redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
 import { Trans } from "@lingui/react/macro";
 import { LuShield } from "react-icons/lu";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { data, useLoaderData } from "react-router";
+import { useLoaderData } from "react-router";
 import { UpgradeOverlayUpgradeButton } from "~/components/UpgradeOverlay";
 import { usePlanGate } from "~/hooks/usePlanGate";
-import type { CompanyPermission } from "~/modules/users";
-import {
-  EmployeePermissionsForm,
-  employeeValidator,
-  getEmployee,
-  getEmployeeTypes,
-  getPermissionsByEmployeeType,
-  userPermissionsValidator
-} from "~/modules/users";
-import { getClaims } from "~/modules/users/users.server";
+import { EmployeePermissionsForm } from "~/modules/users/ui";
+import { employeeValidator } from "~/modules/users/users.models";
+import { getEmployee, getEmployeeTypes } from "~/modules/users/users.service";
 import { path } from "~/utils/path";
 
 // The per-user permissions editor is a modal over the accounts list; when the
@@ -48,12 +36,12 @@ import { path } from "~/utils/path";
 // full-page overlay), so closing it returns to the accounts list — which stays
 // fully usable (inviting people is a Community feature).
 function PermissionsUpgradeModal() {
-  const closeRoute = useCloseRoute();
+  const dialog = useRouteDialog();
   return (
     <Modal
-      open
+      open={dialog.open}
       onOpenChange={(open) => {
-        if (!open) closeRoute();
+        if (!open) dialog.close();
       }}
     >
       <ModalOverlay />
@@ -83,9 +71,8 @@ function PermissionsUpgradeModal() {
 }
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { companyId } = await requirePermissions(request, {
-    view: "users",
-    role: "employee"
+  const { companyId, api } = await authorize(request, {
+    "users.accounts": "View"
   });
 
   const { employeeId } = params;
@@ -93,120 +80,62 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
   const client = getCarbonServiceRole();
 
-  const [rawClaims, employee, employeeTypes] = await Promise.all([
-    getClaims(client, employeeId, companyId),
-    getEmployee(client, employeeId, companyId),
-    getEmployeeTypes(client, companyId)
-  ]);
+  const [employee, employeeTypes, grants, roleGrants, effectiveAccess] =
+    await Promise.all([
+      getEmployee(client, employeeId, companyId),
+      getEmployeeTypes(client, companyId),
+      api.users.getAccessGrants({
+        subjectType: "person",
+        subjectId: employeeId
+      }),
+      api.users.getRoleGrants({}),
+      api.users.getEffectiveAccess({ userId: employeeId })
+    ]);
 
-  if (rawClaims.error || employee.error || rawClaims.data === null) {
-    redirect(
+  if (employee.error || grants.error || roleGrants.error) {
+    throw redirect(
       path.to.employeeAccounts,
       await flash(
         request,
         error(
-          { rawClaims: rawClaims.error, employee: employee.error },
+          {
+            employee: employee.error,
+            grants: grants.error,
+            roleGrants: roleGrants.error
+          },
           "Failed to load employee"
         )
       )
     );
   }
-  const claims = makeCompanyPermissionsFromClaims(
-    rawClaims.data as Json[],
-    companyId
-  );
-
-  if (claims === null) {
-    redirect(
-      path.to.employeeAccounts,
-      await flash(request, error(null, "Failed to parse claims"))
-    );
-  }
-
-  const types = employeeTypes.data ?? [];
-  const permissionsByType = await Promise.all(
-    types.map((t) => getPermissionsByEmployeeType(client, t.id))
-  );
-  const employeeTypePermissions: Record<
-    string,
-    Record<string, CompanyPermission>
-  > = {};
-  types.forEach((t, i) => {
-    const result = permissionsByType[i];
-    const raw = makeCompanyPermissionsFromEmployeeType(
-      result.data ?? [],
-      companyId
-    );
-    const perms: Record<string, CompanyPermission> = {};
-    for (const [mod, entry] of Object.entries(raw)) {
-      perms[mod.toLowerCase()] = entry.permission;
-    }
-    employeeTypePermissions[t.id] = perms;
-  });
 
   return {
-    permissions: claims?.permissions,
     employee: employee.data,
-    employeeTypes: types,
-    employeeTypePermissions
+    employeeTypes: (employeeTypes.data ?? []).map((type) => ({
+      id: type.id,
+      name: type.name,
+      admin: isAdminType(type, companyId)
+    })),
+    grants: grants.data,
+    roleGrants: roleGrants.data,
+    effectiveAccess: effectiveAccess.data ?? []
   };
 }
 
-export async function action({ request }: ActionFunctionArgs) {
-  assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    update: "users"
+export async function action(args: ActionFunctionArgs) {
+  const input = await validator(employeeValidator).request(args);
+  if ("invalid" in input) return input.invalid;
+  const { api } = await authorize(args.request);
+  const result = await api.users.updateEmployeePermissions({
+    ...input.data
   });
-
-  await requireFeature({
-    request,
-    client,
-    companyId,
-    redirectTo: path.to.employeeAccounts,
-    feature: "PERMISSIONS"
+  return respond(args.request, result).redirect(path.to.employeeAccounts, {
+    message: "Permissions updated"
   });
-
-  const validation = await validator(employeeValidator).validate(
-    await request.formData()
-  );
-
-  if (validation.error) {
-    return validationError(validation.error);
-  }
-
-  const { id, employeeType, data: permissionData } = validation.data;
-  const permissions = JSON.parse(permissionData) as Record<
-    string,
-    CompanyPermission
-  >;
-
-  if (
-    !Object.values(permissions).every(
-      (permission) => userPermissionsValidator.safeParse(permission).success
-    )
-  ) {
-    return data(
-      {},
-      await flash(request, error(permissions, "Failed to parse permissions"))
-    );
-  }
-
-  const ip = getClientIp(request) ?? undefined;
-
-  const result = await updateEmployee(client, {
-    id,
-    employeeType,
-    permissions,
-    companyId,
-    actorId: userId,
-    ip
-  });
-
-  throw redirect(path.to.employeeAccounts, await flash(request, result));
 }
 
 export default function UsersEmployeeRoute() {
-  const { permissions, employee, employeeTypes, employeeTypePermissions } =
+  const { employee, employeeTypes, grants, roleGrants, effectiveAccess } =
     useLoaderData<typeof loader>();
   const { isGated } = usePlanGate({ feature: "PERMISSIONS" });
 
@@ -216,17 +145,21 @@ export default function UsersEmployeeRoute() {
 
   const initialValues = {
     id: employee?.id || "",
-    employeeType: employee?.employeeTypeId,
-    permissions: permissions || {}
+    employeeType: employee?.employeeTypeId ?? "",
+    grants
   };
 
   return (
     <EmployeePermissionsForm
       key={initialValues.id}
-      name={employee?.name || ""}
+      employee={{
+        name: employee?.name || "",
+        email: employee?.email ?? null,
+        avatarUrl: employee?.avatarUrl ?? null
+      }}
       employeeTypes={employeeTypes}
-      employeeTypePermissions={employeeTypePermissions}
-      // @ts-expect-error
+      roleGrants={roleGrants}
+      effectiveAccess={effectiveAccess}
       initialValues={initialValues}
     />
   );

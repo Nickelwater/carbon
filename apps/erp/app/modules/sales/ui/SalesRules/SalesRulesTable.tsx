@@ -14,7 +14,10 @@ import {
   MenuItem,
   Status
 } from "@carbon/react";
-import { SALES_RULE_SURFACES, type SalesRuleSurface } from "@carbon/utils";
+import {
+  SALES_RULE_SURFACES,
+  type SalesRuleSurface
+} from "@carbon/utils/rules";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -76,7 +79,7 @@ const SalesRulesTable = memo(({ data, count }: SalesRulesTableProps) => {
             <Enumerable value={row.original.name} />
           </Hyperlink>
         ),
-        meta: { icon: <LuShieldCheck /> }
+        meta: { icon: <LuShieldCheck />, mobile: "P1" }
       },
       {
         accessorKey: "severity",
@@ -90,7 +93,8 @@ const SalesRulesTable = memo(({ data, count }: SalesRulesTableProps) => {
             <Badge variant="yellow">
               <Trans>Warn</Trans>
             </Badge>
-          )
+          ),
+        meta: { mobile: "P3" }
       },
       {
         accessorKey: "surfaces",
@@ -123,7 +127,8 @@ const SalesRulesTable = memo(({ data, count }: SalesRulesTableProps) => {
             <Status color="gray">
               <Trans>Inactive</Trans>
             </Status>
-          )
+          ),
+        meta: { mobile: "P2" }
       },
       {
         accessorKey: "assignmentCount",
@@ -143,7 +148,7 @@ const SalesRulesTable = memo(({ data, count }: SalesRulesTableProps) => {
       <>
         <MenuItem
           shortcut={MENU_ITEM_SHORTCUTS.edit}
-          disabled={!permissions.can("update", "sales")}
+          disabled={!permissions.has({ "sales.salesRules": "Edit" })}
           onClick={() => {
             navigate(`${path.to.salesRule(row.id)}?${params.toString()}`);
           }}
@@ -153,7 +158,7 @@ const SalesRulesTable = memo(({ data, count }: SalesRulesTableProps) => {
         </MenuItem>
         <MenuItem
           shortcut={MENU_ITEM_SHORTCUTS.delete}
-          disabled={!permissions.can("delete", "sales")}
+          disabled={!permissions.has({ "sales.salesRules": "Full" })}
           destructive
           onClick={() => {
             navigate(`${path.to.deleteSalesRule(row.id)}?${params.toString()}`);
@@ -173,7 +178,7 @@ const SalesRulesTable = memo(({ data, count }: SalesRulesTableProps) => {
       columns={columns}
       count={count}
       primaryAction={
-        permissions.can("create", "sales") && (
+        permissions.has({ "sales.salesRules": "Create" }) && (
           <New
             label={t`Rule`}
             to={`${path.to.newSalesRule}?${params.toString()}`}

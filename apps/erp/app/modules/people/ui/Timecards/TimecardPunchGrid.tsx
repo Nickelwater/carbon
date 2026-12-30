@@ -130,7 +130,7 @@ const TimecardPunchGrid = ({
   const { locale } = useLocale();
   const permissions = usePermissions();
   const fetcher = useFetcher();
-  const editable = canEdit && permissions.can("update", "people");
+  const editable = canEdit && permissions.has({ "people.timecards": "Edit" });
 
   const { rows, weeks } = buildPunchGrid({
     punches,
@@ -233,7 +233,11 @@ const TimecardPunchGrid = ({
               placeholder={t`Optional`}
             />
           </label>
-          <Button type="submit">
+          <Button
+            type="submit"
+            isDisabled={fetcher.state !== "idle"}
+            isLoading={fetcher.state !== "idle"}
+          >
             {editing ? <Trans>Save punch</Trans> : <Trans>Add punch</Trans>}
           </Button>
           <Button type="button" variant="ghost" onClick={closeForm}>

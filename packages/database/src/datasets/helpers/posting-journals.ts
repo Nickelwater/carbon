@@ -10,6 +10,7 @@ import {
   buildSalesPostingLines,
   type SalesPostingAccount
 } from "../../sales-posting-amounts.ts";
+import { currencies } from "../../seed-data.ts";
 import { journalReference } from "../../utils.ts";
 import type { AccountClass } from "../types.ts";
 
@@ -332,12 +333,17 @@ export function paymentJournal(args: {
       sourceExchangeRate: 1
     })),
     newOnAccountBase: round(args.amount - applied),
+    // The seed's USD row, which bootstrap writes as the datasets' currency.
+    currencyDecimals: currencies.find((currency) => currency.code === "USD")!
+      .decimalPlaces,
     accounts: {
       controlAccountId: control,
       discountAccountId: null,
       writeOffAccountId: null,
       fxGainAccountId: null,
-      fxLossAccountId: null
+      fxLossAccountId: null,
+      // Every application stores no FX, so none leaves a rounding line.
+      roundingAccountId: null
     }
   });
   return {
@@ -537,4 +543,44 @@ export function consumeFifo(
   }
   if (toConsume > 0) total += toConsume * fallbackUnitCost;
   return total;
+}
+
+/** A time entry's journal line: which of the two accounts, and its amount. */
+export type ServiceJobTimeLine = {
+  account: "coverage" | "laborAbsorption";
+  description: string;
+  /** Both accounts are Expense: a debit is positive. */
+  amount: number;
+};
+
+/**
+ * post-service-job `post-time` (`buildServiceTimeCostGroups`) for one closed
+ * time entry: Dr the coverage account / Cr labor absorption at hours × the
+ * entry's cost rate. No lines when the entry costs nothing.
+ */
+export function serviceJobTimeJournal(args: {
+  serviceJobReadableId: string;
+  coverage: "Billable" | "Warranty" | "Contract";
+  unitCost: number;
+  hours: number;
+}): { description: string; lines: ServiceJobTimeLine[] } {
+  const cost = round(args.hours * args.unitCost);
+  const description = `Service Job Time ${args.serviceJobReadableId}`;
+  if (cost <= EPSILON) return { description, lines: [] };
+  return {
+    description,
+    lines: [
+      {
+        account: "coverage",
+        description:
+          args.coverage === "Warranty" ? "Warranty Expense" : "Cost of Service",
+        amount: debit("expense", cost)
+      },
+      {
+        account: "laborAbsorption",
+        description: "Labor Absorption",
+        amount: credit("expense", cost)
+      }
+    ]
+  };
 }

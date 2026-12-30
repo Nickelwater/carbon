@@ -476,7 +476,7 @@ export function startTimeclockGateway(env: TimeclockEnv) {
             | "getnewlog"
             | "getalllog";
           if (!message.result) {
-            log.warn("Collect log reply failed", {
+            log.warning("Collect log reply failed", {
               sn,
               ret,
               reason: message.reason

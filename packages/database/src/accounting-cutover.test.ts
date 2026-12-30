@@ -1,0 +1,540 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
+// including ports, remain AGPLv3; serving them over a network requires releasing their source.
+
+import { describe, expect, it } from "vitest";
+import {
+  applyCarbonToTrialBalance,
+  buildOpeningJournalLines,
+  dayBeforeCutover,
+  isIgnorableOpenItem,
+  MIGRATION_CLEARING_DESCRIPTION,
+  type MigrationClearingAccount,
+  migrationClearingByAccount,
+  migrationReconciliationBlockers,
+  type OpenItem,
+  type OpeningJournalLine,
+  planInventoryReset,
+  type RecostEvent,
+  type RecostLayer,
+  recostOutbound,
+  splitOpeningLayersByStripe,
+  type TrialBalanceLine,
+  unitCostAtCutover
+} from "./accounting-cutover.ts";
+
+const AR = "acct-ar";
+const AP = "acct-ap";
+const CASH = "acct-cash";
+const EQUITY = "acct-equity";
+const ACCUMULATED_DEPRECIATION = "acct-accumulated-depreciation";
+const CLEARING = "acct-clearing";
+const CLEARING_ACCOUNT: MigrationClearingAccount = {
+  accountId: CLEARING,
+  accountClass: "Equity"
+};
+
+function receivable(
+  documentId: string,
+  originalAmount: number,
+  settledBeforeCutover = 0
+): OpenItem {
+  return {
+    openItemType: "Receivable",
+    accountId: AR,
+    accountClass: "Asset",
+    amount: originalAmount - settledBeforeCutover,
+    originalAmount,
+    settledBeforeCutover,
+    documentType: "Invoice",
+    documentId,
+    documentLineReference: null,
+    description: "Accounts Receivable"
+  };
+}
+
+const classOf: Record<string, OpenItem["accountClass"]> = {
+  [AR]: "Asset",
+  [AP]: "Liability",
+  [CASH]: "Asset",
+  [EQUITY]: "Equity",
+  [ACCUMULATED_DEPRECIATION]: "Asset",
+  [CLEARING]: "Equity",
+  "acct-grni": "Liability"
+};
+
+/** Debits minus credits of a natural-balance-signed journal. */
+function imbalance(lines: OpeningJournalLine[]) {
+  return lines.reduce((sum, line) => {
+    const accountClass = classOf[line.accountId];
+    const debit =
+      accountClass === "Asset" || accountClass === "Expense"
+        ? line.amount
+        : -line.amount;
+    return sum + debit;
+  }, 0);
+}
+
+const controls = new Set([AR]);
+
+describe("buildOpeningJournalLines", () => {
+  it("keeps the original amount and books the part settled before the cutover on its own line", () => {
+    const lines = buildOpeningJournalLines(
+      [receivable("inv-1", 100, 40)],
+      [],
+      controls,
+      CLEARING_ACCOUNT
+    );
+
+    const arLines = lines.filter((line) => line.accountId === AR);
+    expect(arLines).toEqual([
+      expect.objectContaining({
+        amount: 100,
+        description: "Accounts Receivable",
+        documentId: "inv-1"
+      }),
+      expect.objectContaining({
+        amount: -40,
+        description: "Accounts Receivable (settled before cutover)",
+        documentId: "inv-1"
+      })
+    ]);
+    expect(arLines.reduce((sum, line) => sum + line.amount, 0)).toBe(60);
+  });
+
+  it("keys received-not-invoiced by reference: received on receipt:, cleared on purchase-invoice:", () => {
+    const GRNI = "acct-grni";
+    const lines = buildOpeningJournalLines(
+      [
+        {
+          openItemType: "Received Not Invoiced",
+          accountId: GRNI,
+          accountClass: "Liability",
+          amount: 60,
+          originalAmount: 100,
+          settledBeforeCutover: 40,
+          documentType: null,
+          documentId: null,
+          documentLineReference: "receipt:po-line-1",
+          description: "Goods Received Not Invoiced",
+          quantity: 10,
+          settled: {
+            documentLineReference: "purchase-invoice:po-line-1",
+            description: "GR/IR Clearing",
+            quantity: 4
+          }
+        }
+      ],
+      [],
+      new Set([GRNI]),
+      CLEARING_ACCOUNT
+    );
+
+    expect(lines).toEqual([
+      {
+        accountId: GRNI,
+        amount: 100,
+        description: "Goods Received Not Invoiced",
+        documentType: null,
+        documentId: null,
+        documentLineReference: "receipt:po-line-1",
+        quantity: 10
+      },
+      {
+        accountId: GRNI,
+        amount: -40,
+        description: "GR/IR Clearing",
+        documentType: null,
+        documentId: null,
+        documentLineReference: "purchase-invoice:po-line-1",
+        quantity: 4
+      },
+      {
+        accountId: CLEARING,
+        amount: -60,
+        description: MIGRATION_CLEARING_DESCRIPTION,
+        documentType: null,
+        documentId: null,
+        documentLineReference: GRNI,
+        quantity: null
+      }
+    ]);
+  });
+
+  it("opens an invoice-first accrual as an accrual debit on purchase-invoice:, offset on Migration Clearing", () => {
+    const GRNI = "acct-grni";
+    const lines = buildOpeningJournalLines(
+      [
+        {
+          openItemType: "Invoiced Not Received",
+          accountId: GRNI,
+          accountClass: "Liability",
+          amount: -45,
+          originalAmount: -45,
+          settledBeforeCutover: 0,
+          documentType: null,
+          documentId: null,
+          documentLineReference: "purchase-invoice:po-line-1",
+          description: "GR/IR Clearing",
+          quantity: 5,
+          accrual: true
+        }
+      ],
+      [],
+      new Set([GRNI]),
+      CLEARING_ACCOUNT
+    );
+
+    expect(lines).toEqual([
+      {
+        accountId: GRNI,
+        amount: -45,
+        description: "GR/IR Clearing",
+        documentType: null,
+        documentId: null,
+        documentLineReference: "purchase-invoice:po-line-1",
+        quantity: 5,
+        accrual: true
+      },
+      {
+        accountId: CLEARING,
+        amount: 45,
+        description: MIGRATION_CLEARING_DESCRIPTION,
+        documentType: null,
+        documentId: null,
+        documentLineReference: GRNI,
+        quantity: null
+      }
+    ]);
+    // Only the accrual line carries the flag; post-receipt reads it.
+    expect(lines[1]).not.toHaveProperty("accrual");
+  });
+
+  it("books a trial balance row on cash as a cash line and a clearing line, and none for a control row", () => {
+    const lines = buildOpeningJournalLines(
+      [],
+      [
+        { accountId: CASH, accountClass: "Asset", debit: 30, credit: 0 },
+        { accountId: AR, accountClass: "Asset", debit: 99, credit: 0 }
+      ],
+      controls,
+      CLEARING_ACCOUNT
+    );
+
+    expect(lines).toEqual([
+      expect.objectContaining({ accountId: CASH, amount: 30 }),
+      expect.objectContaining({
+        accountId: CLEARING,
+        amount: 30,
+        description: MIGRATION_CLEARING_DESCRIPTION
+      })
+    ]);
+    expect(imbalance(lines)).toBeCloseTo(0, 6);
+  });
+
+  it("refuses a Migration Clearing account that is not Equity", () => {
+    expect(() =>
+      buildOpeningJournalLines([receivable("inv-1", 100)], [], controls, {
+        accountId: CLEARING,
+        accountClass: "Liability"
+      })
+    ).toThrow(/Migration Clearing must be an Equity account/);
+  });
+
+  it("refuses an opening journal that does not balance", () => {
+    // The amount open disagrees with the original less the settled part, so
+    // the clearing line offsets 90 against a receivable line of 100.
+    const item = { ...receivable("inv-1", 100), amount: 90 };
+    expect(() =>
+      buildOpeningJournalLines([item], [], controls, CLEARING_ACCOUNT)
+    ).toThrow(/Opening journal does not balance/);
+  });
+});
+
+describe("isIgnorableOpenItem", () => {
+  const none = new Set<string>();
+
+  it("lets a receivable or payable invoice be ignored", () => {
+    expect(isIgnorableOpenItem(receivable("inv-1", 100), none)).toBe(true);
+    expect(
+      isIgnorableOpenItem(
+        {
+          ...receivable("pinv-1", 100),
+          openItemType: "Payable",
+          accountId: AP,
+          accountClass: "Liability"
+        },
+        none
+      )
+    ).toBe(true);
+  });
+
+  it("keeps a memo, and an invoice's deferred revenue, in the opening journal", () => {
+    expect(
+      isIgnorableOpenItem(
+        { ...receivable("memo-1", 100), documentType: "Memo" },
+        none
+      )
+    ).toBe(false);
+    expect(
+      isIgnorableOpenItem(
+        { ...receivable("inv-1", 100), openItemType: "Deferred Revenue" },
+        none
+      )
+    ).toBe(false);
+  });
+});
+
+describe("applyCarbonToTrialBalance", () => {
+  const RETAINED = "acct-retained";
+  const classed = (
+    lines: { accountId: string; debit: number; credit: number }[]
+  ) =>
+    lines.map((line) => ({
+      ...line,
+      accountClass:
+        line.accountId === RETAINED
+          ? ("Equity" as const)
+          : (classOf[line.accountId] ?? "Asset")
+    }));
+
+  it("sets each control account to Carbon's total and balances on retained earnings", () => {
+    const items = [receivable("inv-1", 100), receivable("inv-2", 20)];
+    const trialBalance: TrialBalanceLine[] = [
+      { accountId: AR, accountClass: "Asset", debit: 105, credit: 0 },
+      { accountId: CASH, accountClass: "Asset", debit: 50, credit: 0 },
+      { accountId: EQUITY, accountClass: "Equity", debit: 0, credit: 155 }
+    ];
+    const before = migrationClearingByAccount(items, trialBalance, controls);
+    expect(before.total).toBe(-15);
+
+    const applied = applyCarbonToTrialBalance(
+      trialBalance,
+      before.rows,
+      controls,
+      RETAINED
+    );
+
+    expect(applied).toEqual([
+      { accountId: CASH, debit: 50, credit: 0 },
+      { accountId: EQUITY, debit: 0, credit: 155 },
+      { accountId: AR, debit: 120, credit: 0 },
+      { accountId: RETAINED, debit: 0, credit: 15 }
+    ]);
+    const after = migrationClearingByAccount(items, classed(applied), controls);
+    expect(after.rows.every((row) => row.difference === 0)).toBe(true);
+    expect(after.total).toBe(0);
+  });
+
+  it("adds to a retained earnings row already there, and drops a control account Carbon has nothing on", () => {
+    const both = new Set([AP, AR]);
+    const payable: OpenItem = {
+      ...receivable("pinv-1", 300),
+      openItemType: "Payable",
+      accountId: AP,
+      accountClass: "Liability"
+    };
+    const trialBalance: TrialBalanceLine[] = [
+      { accountId: AR, accountClass: "Asset", debit: 40, credit: 0 },
+      { accountId: RETAINED, accountClass: "Equity", debit: 0, credit: 40 }
+    ];
+    const { rows } = migrationClearingByAccount([payable], trialBalance, both);
+
+    const applied = applyCarbonToTrialBalance(
+      trialBalance,
+      rows,
+      both,
+      RETAINED
+    );
+
+    expect(applied).toEqual([
+      { accountId: RETAINED, debit: 300, credit: 0 },
+      { accountId: AP, debit: 0, credit: 300 }
+    ]);
+    expect(
+      migrationClearingByAccount([payable], classed(applied), both).total
+    ).toBe(0);
+  });
+
+  it("refuses to balance on a control account", () => {
+    expect(() => applyCarbonToTrialBalance([], [], controls, AR)).toThrow(
+      /control account/
+    );
+  });
+});
+
+describe("planInventoryReset", () => {
+  it("refuses stock with no unit cost", () => {
+    expect(() =>
+      planInventoryReset([{ itemId: "item-a", quantity: 1 }], new Map())
+    ).toThrow(/no unit cost/);
+  });
+
+  it("opens one layer per item with stock", () => {
+    const openingLayers = planInventoryReset(
+      [
+        { itemId: "item-a", quantity: 4 },
+        { itemId: "item-b", quantity: 0 }
+      ],
+      new Map([
+        ["item-a", 2.5],
+        ["item-b", 9]
+      ])
+    );
+
+    expect(openingLayers).toEqual([
+      { itemId: "item-a", quantity: 4, cost: 10 }
+    ]);
+  });
+});
+
+describe("recostOutbound", () => {
+  const layer = (
+    id: string,
+    quantity: number,
+    cost: number,
+    children: RecostLayer["children"] = []
+  ): RecostEvent => ({
+    layer: {
+      id,
+      itemId: "item-a",
+      quantity,
+      cost,
+      remainingQuantity: quantity,
+      trackedEntityId: null,
+      children
+    }
+  });
+  const fifo = new Map([["item-a", "FIFO" as const]]);
+
+  it("relieves a serial unit from its own layer", () => {
+    const result = recostOutbound(
+      [
+        layer("opening", 2, 20),
+        {
+          layer: {
+            id: "unit-layer",
+            itemId: "item-a",
+            quantity: 1,
+            cost: 60,
+            remainingQuantity: 1,
+            trackedEntityId: "unit-1",
+            children: []
+          }
+        },
+        {
+          outbound: {
+            costLedgerId: "ship-1",
+            itemId: "item-a",
+            quantity: 1,
+            cost: 10,
+            trackedEntityIds: ["unit-1"]
+          }
+        }
+      ],
+      fifo,
+      new Map([["item-a", 0]])
+    );
+
+    expect(result.movements).toEqual([
+      { costLedgerId: "ship-1", newCost: 60, delta: 50 }
+    ]);
+    expect(result.remainingById.get("opening")).toBe(2);
+    expect(result.remainingById.get("unit-layer")).toBe(0);
+  });
+});
+
+describe("splitOpeningLayersByStripe", () => {
+  it("gives each project stripe its on-hand and common stock the rest", () => {
+    expect(
+      splitOpeningLayersByStripe(
+        [{ itemId: "item-a", quantity: 10, cost: 100 }],
+        [
+          { itemId: "item-a", projectId: "p2", quantity: 3 },
+          { itemId: "item-a", projectId: "p1", quantity: 2 }
+        ]
+      )
+    ).toEqual([
+      { itemId: "item-a", projectId: "p1", quantity: 2, cost: 20 },
+      { itemId: "item-a", projectId: "p2", quantity: 3, cost: 30 },
+      { itemId: "item-a", projectId: null, quantity: 5, cost: 50 }
+    ]);
+  });
+
+  it("puts the rounding residual on the last stripe when no common stock is left", () => {
+    // 3 units for 10.00: 1 + 2 at 3.33333 each.
+    const layers = splitOpeningLayersByStripe(
+      [{ itemId: "item-a", quantity: 3, cost: 10 }],
+      [
+        { itemId: "item-a", projectId: "p1", quantity: 1 },
+        { itemId: "item-a", projectId: "p2", quantity: 2 }
+      ]
+    );
+    expect(layers.map((layer) => layer.projectId)).toEqual(["p1", "p2"]);
+    expect(layers.reduce((sum, layer) => sum + layer.cost, 0)).toBeCloseTo(
+      10,
+      10
+    );
+  });
+});
+
+describe("unitCostAtCutover", () => {
+  // Oldest first: 4 at 10, then 4 at 20.
+  const layers = [
+    { quantity: 4, cost: 40 },
+    { quantity: 4, cost: 80 }
+  ];
+
+  it("values FIFO stock from the newest layers", () => {
+    // 5 on hand: 4 × 20 + 1 × 10.
+    expect(unitCostAtCutover(layers, 5, "FIFO", 0)).toBe(18);
+  });
+
+  it("values LIFO stock from the oldest layers", () => {
+    // 5 on hand: 4 × 10 + 1 × 20.
+    expect(unitCostAtCutover(layers, 5, "LIFO", 0)).toBe(12);
+  });
+
+  it("values the quantity no layer covers at the fallback cost", () => {
+    // 10 on hand: 80 + 40 + 2 × 15.
+    expect(unitCostAtCutover(layers, 10, "FIFO", 15)).toBe(15);
+  });
+});
+
+describe("cutover constants", () => {
+  it("dates the opening journal the day before the cutover", () => {
+    expect(dayBeforeCutover("2026-03-01")).toBe("2026-02-28");
+  });
+});
+
+it("requires advance balances to reconcile even when other differences offset them", () => {
+  const rows = [
+    { accountId: "prepayments", trialBalance: 100, carbon: 0, difference: 100 },
+    { accountId: AP, trialBalance: -100, carbon: 0, difference: -100 },
+    {
+      accountId: "historical-prepayments",
+      trialBalance: 50,
+      carbon: 40,
+      difference: 10
+    }
+  ];
+  expect(
+    migrationReconciliationBlockers(
+      rows,
+      new Set(["prepayments", "historical-prepayments"])
+    )
+  ).toEqual([rows[0], rows[2]]);
+  expect(
+    migrationReconciliationBlockers(
+      [
+        {
+          accountId: "prepayments",
+          trialBalance: 100,
+          carbon: 100,
+          difference: 0
+        }
+      ],
+      new Set(["prepayments"])
+    )
+  ).toEqual([]);
+});

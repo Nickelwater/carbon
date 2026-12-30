@@ -17,9 +17,9 @@ Add a gauge under Quality → Gauges. Each gauge belongs to a **gauge type** (Ca
   <Field name="gaugeRole" required>Either `Master` or `Standard`. A <Term id="master-gauge">Master gauge</Term> is the reference you calibrate other gauges against; a `Standard` gauge is one you use for routine checks. Required.</Field>
   <Field name="calibrationIntervalInMonths" type="number" required>How many months between calibrations. This drives the next-due date. Minimum 1; defaults to 6.</Field>
   <Field name="description">A free-text description of the instrument.</Field>
+  <Field name="manufacturer">The company that made the gauge. This is free text, so it does not have to be one of your suppliers.</Field>
   <Field name="modelNumber">The manufacturer's model number.</Field>
   <Field name="serialNumber">The instrument's serial number.</Field>
-  <Field name="supplierId">The supplier the gauge was acquired from.</Field>
   <Field name="dateAcquired">When you acquired the gauge.</Field>
   <Field name="lastCalibrationDate">When the gauge was last calibrated. Carbon sets this from the newest calibration record.</Field>
   <Field name="nextCalibrationDate">When the gauge is next due. Carbon recomputes this as *last calibration date + interval* each time you log a calibration.</Field>
@@ -70,7 +70,7 @@ A gauge carries a calibration status with three values, and Carbon sets it for y
   <Status name="Out-of-Calibration" terminal>The most recent calibration failed, the gauge is inactive, or the next-due date has passed. The gauge needs recalibrating.</Status>
 </StatusFlow>
 
-Calibration status is derived, not manually assigned. A passing result sets `In-Calibration`; a failing result sets `Out-of-Calibration`. Carbon also reports any inactive or overdue gauge as `Out-of-Calibration`, regardless of its stored result.
+Calibration status is derived, not manually assigned. A passing result sets `In-Calibration`, or `Out-of-Calibration` when its next-due date has already passed; a failing result sets `Out-of-Calibration`. Carbon also reports any inactive or overdue gauge as `Out-of-Calibration`, regardless of its stored result.
 
 <Callout type="warn" title="Overdue is computed, not stored">
 You never mark a gauge overdue. The out-of-calibration reading for a past-due or inactive gauge is derived at read time from the next-due date, so it flips on its own the day the schedule lapses. Bringing it back is a matter of logging a fresh passing calibration.

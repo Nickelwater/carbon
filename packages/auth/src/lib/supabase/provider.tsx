@@ -2,13 +2,15 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
+// Not the package's index: servers load this file through `@carbon/auth`, and
+// the index is every component.
 import {
   CarbonContext,
   type ICarbonStore,
-  setCarbonHmrStore,
-  useInterval
-} from "@carbon/react";
-import { isBrowser } from "@carbon/utils";
+  setCarbonHmrStore
+} from "@carbon/react/CarbonContext";
+import { useInterval } from "@carbon/react/useInterval";
+import { isBrowser } from "@carbon/utils/ssr";
 import type React from "react";
 import type { PropsWithChildren } from "react";
 import { useEffect, useRef } from "react";
@@ -19,7 +21,7 @@ import type { AuthSession } from "../../types";
 import { path } from "../../utils/path";
 import { createCarbonWithAuthGetter } from "./client";
 
-export { useCarbon } from "@carbon/react";
+export { useCarbon } from "@carbon/react/CarbonContext";
 
 export const CarbonProvider = ({
   children,
@@ -57,7 +59,6 @@ export const CarbonProvider = ({
   const initialLoad = useRef(true);
   const refresh = useFetcher<{}>();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   useEffect(() => {
     if (session.accessToken) {
       setAuthToken(session.accessToken);
@@ -68,6 +69,10 @@ export const CarbonProvider = ({
   // shell is told to re-run after a refresh. Without that, every loader on the
   // page re-ran each time the tab regained focus.
   const refreshIfDue = (canRefresh: boolean) => {
+    // Offline, the reload lands on the browser's error page and the refresh
+    // fails into the app's error screen. The "online" listener checks again.
+    if (!navigator.onLine) return;
+
     const expiresAt = session.expiresAt ?? 0;
     const now = Date.now() / 1000;
 
@@ -76,7 +81,6 @@ export const CarbonProvider = ({
       return;
     }
 
-    // refresh ten minutes before expiry
     if (canRefresh && expiresAt - 60 * 10 < now) {
       refresh.submit(null, {
         method: "post",
@@ -88,14 +92,15 @@ export const CarbonProvider = ({
 
   // Timers are throttled in a background tab, so a tab that comes back may be
   // past the point where the interval below would have refreshed it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshIfDue reads the latest session
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") refreshIfDue(true);
     };
+    const handleOnline = () => refreshIfDue(true);
 
     if (isBrowser) {
       document.addEventListener("visibilitychange", handleVisibilityChange);
+      window.addEventListener("online", handleOnline);
     }
 
     return () => {
@@ -104,8 +109,10 @@ export const CarbonProvider = ({
           "visibilitychange",
           handleVisibilityChange
         );
+        window.removeEventListener("online", handleOnline);
       }
     };
+    // oxlint-disable-next-line react/exhaustive-deps -- refreshIfDue reads the latest session
   }, [refresh, session.expiresAt]);
 
   useInterval(() => {

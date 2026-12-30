@@ -29,9 +29,12 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
-import type { KyselyDatabase } from "@carbon/database/client";
+import {
+  getPostgresClient,
+  type KyselyDatabase
+} from "@carbon/database/client";
 import { now } from "@internationalized/date";
-import { Kysely, PostgresDialect, sql } from "kysely";
+import { type Kysely, sql } from "kysely";
 import pg from "pg";
 import type { Catalog, Manifest } from "../backups/schema";
 import {
@@ -77,7 +80,7 @@ function connect(): { db: Kysely<KyselyDatabase>; pool: pg.Pool } {
   }
   const pool = new pg.Pool({ connectionString, max: 1 });
   return {
-    db: new Kysely<KyselyDatabase>({ dialect: new PostgresDialect({ pool }) }),
+    db: getPostgresClient(pool),
     pool
   };
 }
@@ -182,6 +185,10 @@ function reportBlocking(
 // without GIT_WORK_TREE, so git takes the current directory (packages/jobs) as
 // the worktree top and `git add` would stage the file at the wrong path.
 function git(args: string[]): string {
+  // Always from the repo root. A git hook exports GIT_DIR without GIT_WORK_TREE,
+  // and git then takes the CURRENT directory as the work tree — so `git add` of
+  // the absolute manifest path, run from packages/jobs by `pnpm --filter`,
+  // indexed it as a root-level `manifests/schema.json` on every migration commit.
   return execFileSync("git", args, {
     cwd: REPO_ROOT,
     encoding: "utf8",
@@ -223,9 +230,9 @@ function writeSchemaFile(catalog: Catalog): void {
   mkdirSync(dirname(SCHEMA_FILE), { recursive: true });
   writeFileSync(SCHEMA_FILE, `${JSON.stringify(manifest, null, 2)}\n`);
   // lint-staged has already run by the time the pre-commit hook stages this file,
-  // so format it here or it never sees Biome at all.
+  // so format it here or it never sees oxfmt at all.
   try {
-    execFileSync("pnpm", ["exec", "biome", "format", "--write", SCHEMA_FILE], {
+    execFileSync("pnpm", ["exec", "oxfmt", SCHEMA_FILE], {
       stdio: "pipe"
     });
   } catch {

@@ -6,6 +6,7 @@
 
 import { useCarbon } from "@carbon/auth";
 import type { Database } from "@carbon/database";
+import { pageOfTable } from "@carbon/database/access";
 import { Combobox, CreatableCombobox, useFormContext } from "@carbon/form";
 import { useAction } from "@carbon/query";
 import {
@@ -19,7 +20,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
   toast,
-  useDisclosure
+  useDisclosure,
+  MoneyText
 } from "@carbon/react";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { PostgrestResponse, SupabaseClient } from "@supabase/supabase-js";
@@ -41,13 +43,13 @@ import {
   useUser
 } from "~/hooks";
 import PaymentTermForm from "~/modules/accounting/ui/PaymentTerms/PaymentTermForm";
-import { ShippingMethodForm } from "~/modules/inventory";
+import ShippingMethodForm from "~/modules/inventory/ui/ShippingMethods/ShippingMethodForm";
 import type {
   CreatableForm,
   CreatableLookup,
   importSchemas
-} from "~/modules/shared";
-import { creatableFormPermissions, fieldMappings } from "~/modules/shared";
+} from "~/modules/shared/shared.models";
+import { fieldMappings } from "~/modules/shared/shared.models";
 import type { action } from "~/routes/api+/ai+/csv+/$table.columns";
 import type { ListItem } from "~/types";
 import { path } from "~/utils/path";
@@ -58,6 +60,7 @@ import {
   matchCsvValue,
   toMatchableOption
 } from "./enumMatch";
+import { isEnumStepAsked } from "./enumSteps";
 import { useCreateLookup } from "./useCreateLookup";
 import { useCsvContext } from "./useCsvContext";
 
@@ -67,6 +70,7 @@ type EnumData =
       description: string;
       creatableLookup?: CreatableLookup;
       creatableForm?: CreatableForm;
+      askWhenMapped?: string;
       options: readonly string[];
     }
   | {
@@ -74,6 +78,7 @@ type EnumData =
       description: string;
       creatableLookup?: CreatableLookup;
       creatableForm?: CreatableForm;
+      askWhenMapped?: string;
       fetcher: (
         client: SupabaseClient<Database>,
         companyId: string
@@ -81,20 +86,21 @@ type EnumData =
     };
 
 export function FieldMapping({
-  formId,
   table,
   onReset
 }: {
-  formId: string;
   table: keyof typeof importSchemas;
   onReset: () => void;
 }) {
   const { t } = useLingui();
   const initialized = useRef(false);
-  const { validate } = useFormContext(formId);
+  // Until the columns are matched there is no mapping to check: Next waits.
+  const [matching, setMatching] = useState(true);
+  const { validate } = useFormContext();
   const { fileColumns, filePath, firstRows } = useCsvContext();
   const fetcher = useAction<typeof action>({
     onSettled: (data) => {
+      setMatching(false);
       if (data && Object.keys(data).length > 0 && !initialized.current) {
         initialized.current = true;
         setColumnMappings((prevMappings) => {
@@ -131,7 +137,6 @@ export function FieldMapping({
     }, {})
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   useEffect(() => {
     if (!fileColumns || !firstRows || initialized.current) return;
 
@@ -159,6 +164,7 @@ export function FieldMapping({
     ) {
       initialized.current = true;
       setColumnMappings(exactMatches);
+      setMatching(false);
       return;
     }
 
@@ -172,6 +178,7 @@ export function FieldMapping({
         encType: "application/json"
       }
     );
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
   }, [fileColumns, firstRows]);
 
   const enumFields: [
@@ -180,8 +187,13 @@ export function FieldMapping({
       label: string;
       enumData: EnumData;
     }
-  ][] = Object.entries(mappableFields).filter(
-    ([_, { type }]) => type === "enum"
+  ][] = Object.entries(mappableFields).filter(([_, field]) =>
+    isEnumStepAsked(field, columnMappings)
+  );
+  // A step the wizard skips sends no mapping, so a Default chosen before
+  // its column was unmapped does not reach the import.
+  const askedEnumMappings = Object.fromEntries(
+    enumFields.map(([name]) => [name, enumMappings[name]])
   );
 
   const steps = enumFields.length > 0 ? enumFields.length + 1 : 1;
@@ -268,7 +280,7 @@ export function FieldMapping({
               <input
                 type="hidden"
                 name="enumMappings"
-                value={JSON.stringify(enumMappings)}
+                value={JSON.stringify(askedEnumMappings)}
               />
             </>
           )}
@@ -301,6 +313,8 @@ export function FieldMapping({
             <Button
               variant="secondary"
               type="button"
+              isDisabled={matching}
+              isLoading={matching}
               onClick={async () => {
                 if (currentStep === 0) {
                   const result = await validate();
@@ -364,7 +378,9 @@ function FieldRow({
       case "date":
         return formatDate(description);
       case "currency":
-        return formatter.format(parseFloat(description));
+        return (
+          <MoneyText value={parseFloat(description)} formatter={formatter} />
+        );
       case "boolean":
         return description.toLowerCase() === "true" ? "Yes" : "No";
       default:
@@ -400,7 +416,7 @@ function FieldRow({
           <span>{label}</span>
 
           {description && (
-            <TooltipProvider delayDuration={50}>
+            <TooltipProvider>
               <Tooltip>
                 <TooltipTrigger>
                   <LuInfo />
@@ -471,7 +487,6 @@ function EnumMappingStep({
     }
   }, [enumData, carbon, company.id, showReadableId]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   useEffect(() => {
     if ("fetcher" in enumData && carbon) {
       fetchOptions();
@@ -481,7 +496,6 @@ function EnumMappingStep({
   // Auto-match CSV values to options once when options become available.
   // Ref guard prevents clobbering user edits on re-render.
   const autoMatchedRef = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one-shot effect
   useEffect(() => {
     if (autoMatchedRef.current) return;
     if (options.length === 0 || uniqueValues.length === 0) return;
@@ -493,6 +507,7 @@ function EnumMappingStep({
       if (matched) onEnumMappingChange(name, csvValue, matched);
     }
     autoMatchedRef.current = true;
+    // oxlint-disable-next-line react/exhaustive-deps -- one-shot effect
   }, [options, mappedColumn]);
 
   // Inline create-and-link for name-only lookups (e.g. supplier type). Created
@@ -525,12 +540,11 @@ function EnumMappingStep({
   const permissions = usePermissions();
   const canCreateViaForm =
     !!creatableForm &&
-    permissions.can("create", creatableFormPermissions[creatableForm]);
+    permissions.has({ [pageOfTable(creatableForm)]: "Create" });
   const formModal = useDisclosure();
   const [formCreatedName, setFormCreatedName] = useState("");
   const pendingFormCsvValueRef = useRef<string | null>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: link once options refresh
   useEffect(() => {
     const csvValue = pendingFormCsvValueRef.current;
     if (csvValue === null || !formCreatedName) return;
@@ -540,6 +554,7 @@ function EnumMappingStep({
       pendingFormCsvValueRef.current = null;
       setFormCreatedName("");
     }
+    // oxlint-disable-next-line react/exhaustive-deps -- link once options refresh
   }, [options]);
 
   return (
@@ -554,7 +569,7 @@ function EnumMappingStep({
               <span className="text-sm font-medium">
                 <Trans>{unmatchedValues.length} values missing</Trans>
               </span>
-              <TooltipProvider delayDuration={50}>
+              <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger className="w-fit text-left text-xs text-muted-foreground">
                     <Trans>View missing values</Trans>
@@ -608,7 +623,7 @@ function EnumMappingStep({
                     {csvValue}
                   </div>
                   {csvValue === "Default" && (
-                    <TooltipProvider delayDuration={50}>
+                    <TooltipProvider>
                       <Tooltip>
                         <TooltipTrigger className="flex-shrink-0">
                           <LuInfo className="text-muted-foreground" />
@@ -648,8 +663,10 @@ function EnumMappingStep({
           );
         })}
       </div>
-      {formModal.isOpen && creatableForm === "paymentTerm" && (
+      {formModal.openCount > 0 && creatableForm === "paymentTerm" && (
         <PaymentTermForm
+          key={`paymentTerm-${formModal.openCount}`}
+          open={formModal.isOpen}
           type="modal"
           onClose={() => {
             formModal.onClose();
@@ -664,8 +681,10 @@ function EnumMappingStep({
           }}
         />
       )}
-      {formModal.isOpen && creatableForm === "shippingMethod" && (
+      {formModal.openCount > 0 && creatableForm === "shippingMethod" && (
         <ShippingMethodForm
+          key={`shippingMethod-${formModal.openCount}`}
+          open={formModal.isOpen}
           type="modal"
           onClose={() => {
             formModal.onClose();

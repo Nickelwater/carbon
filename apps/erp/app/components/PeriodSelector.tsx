@@ -9,7 +9,7 @@ import {
   PopoverContent,
   PopoverTrigger
 } from "@carbon/react";
-import { defaultReportRange } from "@carbon/utils";
+import { defaultReportRange, isReportDate } from "@carbon/utils/accounting";
 import type { CalendarDate } from "@internationalized/date";
 import {
   endOfMonth,
@@ -58,6 +58,12 @@ function fiscalYearStart(date: CalendarDate, startMonth: number): CalendarDate {
   return date.set({ year, month: startMonth, day: 1 });
 }
 
+// A date param that is not a report date reads as absent, as the report
+// loaders read it, instead of throwing in the label or the picker.
+function dateParam(value: string | null): string | undefined {
+  return value && isReportDate(value) ? value : undefined;
+}
+
 function formatDate(value: string): string {
   return new Intl.DateTimeFormat(undefined, {
     month: "short",
@@ -91,8 +97,8 @@ const PeriodSelector = ({
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<"presets" | "custom">("presets");
 
-  const startDate = params.get("startDate") ?? undefined;
-  const endDate = params.get("endDate") ?? undefined;
+  const startDate = dateParam(params.get("startDate"));
+  const endDate = dateParam(params.get("endDate"));
 
   const [draftStart, setDraftStart] = useState<string | undefined>(startDate);
   const [draftEnd, setDraftEnd] = useState<string | undefined>(endDate);
@@ -303,6 +309,7 @@ const PeriodSelector = ({
                     <Trans>Start Date</Trans>
                   </p>
                   <DatePicker
+                    aria-label={t`Start date`}
                     value={draftStart ? parseDate(draftStart) : null}
                     onChange={(value) => setDraftStart(value?.toString())}
                   />
@@ -316,6 +323,7 @@ const PeriodSelector = ({
                 )}
               </p>
               <DatePicker
+                aria-label={variant === "asOf" ? t`As of` : t`End date`}
                 value={draftEnd ? parseDate(draftEnd) : null}
                 onChange={(value) => setDraftEnd(value?.toString())}
               />

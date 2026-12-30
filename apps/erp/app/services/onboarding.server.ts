@@ -3,30 +3,32 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { Readable } from "node:stream";
-import {
-  CarbonEdition,
-  getClaims,
-  makePermissionsFromClaims
-} from "@carbon/auth";
+import { CarbonEdition, readClaimsFresh } from "@carbon/auth";
 import type { getCarbonServiceRole } from "@carbon/auth/client.server";
-import type { Database, Json } from "@carbon/database";
+import type { Database } from "@carbon/database";
+import { admits, userActor } from "@carbon/database/access";
 import { trigger } from "@carbon/jobs";
 import { getLogger } from "@carbon/logger";
-import { Edition } from "@carbon/utils";
+import { Edition } from "@carbon/utils/types";
 import { getLocalTimeZone } from "@internationalized/date";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { nanoid } from "nanoid";
 import type { z } from "zod";
-import { insertEmployeeJob } from "~/modules/people";
-import { getLocationsList, upsertLocation } from "~/modules/resources";
+import { insertEmployeeJob } from "~/modules/people/people.service";
 import {
-  type companyValidator,
+  getLocationsList,
+  upsertLocation
+} from "~/modules/resources/resources.service";
+import type { companyValidator } from "~/modules/settings/settings.models";
+import {
   getCompanies,
   insertCompany,
   seedCompany,
-  updateCompany
-} from "~/modules/settings";
-import { unpackBackupArchive } from "~/modules/settings/backups-archive.server";
+  unpackBackupArchive,
+  updateCompany,
+  updateCompanyWithBaseCurrencyChange
+} from "~/modules/settings/settings.service";
+import { invokePosting } from "~/modules/shared/shared.service";
 import { getDatabaseClient } from "~/services/database.server";
 
 type ServiceRole = ReturnType<typeof getCarbonServiceRole>;
@@ -52,11 +54,11 @@ export async function provisionCompanyData(
   }
 ): Promise<void> {
   if (!backup) {
-    const seed = await seedCompany(
-      serviceRole,
-      getDatabaseClient(),
-      companyId,
-      userId
+    const seed = await invokePosting(
+      { db: getDatabaseClient(), companyId, userId },
+      "seed-company",
+      { identityOnly: false },
+      seedCompany
     );
     if (seed.error) {
       logger.error("Failed to seed company", { error: seed.error });
@@ -65,14 +67,11 @@ export async function provisionCompanyData(
     return;
   }
 
-  const seed = await seedCompany(
-    serviceRole,
-    getDatabaseClient(),
-    companyId,
-    userId,
-    {
-      identityOnly: true
-    }
+  const seed = await invokePosting(
+    { db: getDatabaseClient(), companyId, userId },
+    "seed-company",
+    { identityOnly: true },
+    seedCompany
   );
   if (seed.error) {
     logger.error("Failed to seed company", { error: seed.error });
@@ -142,8 +141,8 @@ async function startCompanyTemplate(
 }
 
 /**
- * Refuse unless `userId` is an employee of `companyId` holding settings_update
- * there. Reads claims fresh from the database (not the Redis cache) so a
+ * Refuse unless `userId` is an employee of `companyId` with Settings → Company
+ * at Edit there. Reads claims fresh from the database (not the Redis cache) so a
  * company the caller created moments ago in a failed first attempt counts.
  */
 async function assertCanUpdateCompany(
@@ -151,21 +150,22 @@ async function assertCanUpdateCompany(
   userId: string,
   companyId: string
 ): Promise<void> {
-  const rawClaims = await getClaims(serviceRole, userId, companyId);
-  const claims = rawClaims.error
-    ? null
-    : makePermissionsFromClaims(rawClaims.data as Json[]);
+  const read = await readClaimsFresh(serviceRole, userId, companyId).then(
+    (claims) => ({ claims, error: null }),
+    (error: unknown) => ({ claims: null, error })
+  );
+  const { claims } = read;
 
   const allowed =
-    claims?.role === "employee" &&
-    (claims.permissions.settings?.update ?? []).includes(companyId);
+    claims !== null &&
+    admits(userActor(claims), companyId, { "settings.company": "Edit" });
 
   if (!allowed) {
     logger.error("Onboarding re-entry refused: caller cannot update company", {
       userId,
       companyId,
       role: claims?.role ?? null,
-      error: rawClaims.error
+      error: read.error
     });
     throw new Response("You do not have permission to update this company", {
       status: 403
@@ -219,18 +219,36 @@ export async function provisionOnboardingCompany(
     // writes below run with the service role: they overwrite the company
     // profile and, for a template, wipe its business data. So the caller must
     // hold the authority that editing company settings needs — an employee
-    // with settings_update — or any portal user / regular employee could
+    // with Edit on Settings → Company — or any portal user / regular employee could
     // rewrite the company by POSTing this step.
     await assertCanUpdateCompany(serviceRole, userId, company.id!);
 
+    // A new base goes through the change path, which moves the prices,
+    // rates and records written in the old one; the trigger refuses it
+    // anywhere else.
+    const { baseCurrencyCode, ...details } = companyData;
+    if (baseCurrencyCode && baseCurrencyCode !== company.baseCurrencyCode) {
+      try {
+        await updateCompanyWithBaseCurrencyChange(
+          getDatabaseClient(),
+          company.id!,
+          { baseCurrencyCode, updatedBy: userId }
+        );
+      } catch (error) {
+        logger.error("Failed to change the base currency", { error });
+        throw new Error("Fatal: failed to update company");
+      }
+    }
+
     const [companyUpdate, locationUpdate] = await Promise.all([
       updateCompany(serviceRole, company.id!, {
-        ...companyData,
+        ...details,
         updatedBy: userId
       }),
       upsertLocation(serviceRole, {
         ...location,
         ...addressData,
+        companyId: company.id!,
         timezone: companyData.timezone || getLocalTimeZone(),
         updatedBy: userId
       })

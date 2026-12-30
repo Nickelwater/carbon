@@ -3,18 +3,12 @@
 // (packages/ee/LICENSE). Not AGPL. Running, modifying, or copying it beyond those terms requires a commercial license.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  fromMinorUnits,
-  RampClient,
-  type RampCredentials,
-  RampRateLimitError
-} from "../index";
+import { RampClient, type RampCredentials, RampRateLimitError } from "../index";
 
 const credentials: RampCredentials = {
   type: "client_credentials",
   clientId: "ramp-client",
-  clientSecret: "ramp-secret",
-  environment: "sandbox"
+  clientSecret: "ramp-secret"
 };
 
 /** Minimal Response stand-in exercising only the fields RampClient reads. */
@@ -49,16 +43,6 @@ async function drain<T>(gen: AsyncGenerator<T[]>): Promise<T[]> {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-});
-
-describe("fromMinorUnits", () => {
-  it("converts USD cents to dollars", () => {
-    expect(fromMinorUnits(4000, "USD", 2)).toBe(40);
-  });
-
-  it("passes through a zero-decimal currency (JPY)", () => {
-    expect(fromMinorUnits(63, "JPY", 0)).toBe(63);
-  });
 });
 
 describe("RampClient token cache", () => {
@@ -125,7 +109,7 @@ describe("RampClient OAuth (authorization code + refresh)", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const client = new RampClient(
-      { type: "oauth2", accessToken: "", environment: "production" },
+      { type: "oauth2", accessToken: "" },
       { oauthApp }
     );
     const tokens = await client.exchangeAuthorizationCode(
@@ -166,8 +150,7 @@ describe("RampClient OAuth (authorization code + refresh)", () => {
         type: "oauth2",
         accessToken: "stale-access",
         refreshToken: "the-refresh",
-        expiresAt: new Date(Date.now() - 1000).toISOString(),
-        environment: "production"
+        expiresAt: new Date(Date.now() - 1000).toISOString()
       },
       {
         oauthApp,
@@ -205,8 +188,7 @@ describe("RampClient OAuth (authorization code + refresh)", () => {
         type: "oauth2",
         accessToken: "valid-access",
         refreshToken: "the-refresh",
-        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-        environment: "production"
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString()
       },
       { oauthApp }
     );
@@ -223,8 +205,7 @@ describe("RampClient OAuth (authorization code + refresh)", () => {
     const client = new RampClient({
       type: "oauth2",
       accessToken: "stale",
-      expiresAt: new Date(Date.now() - 1000).toISOString(),
-      environment: "production"
+      expiresAt: new Date(Date.now() - 1000).toISOString()
     });
 
     await expect(drain(client.listTransactions())).rejects.toThrow(
@@ -262,7 +243,7 @@ describe("RampClient rate limiting", () => {
 describe("RampClient pagination", () => {
   it("follows page.next twice then stops", async () => {
     const nextUrl =
-      "https://demo-api.ramp.com/developer/v1/transactions?start=cursor&page_size=100";
+      "https://api.ramp.com/developer/v1/transactions?start=cursor&page_size=100";
     let dataCalls = 0;
     const fetchMock = vi.fn(async (url: unknown) => {
       if (isTokenRequest(url)) {

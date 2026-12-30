@@ -29,7 +29,7 @@ import {
   type SamplingPlanType,
   type SamplingStandard,
   standardAqlValues
-} from "~/modules/quality/samplingStandards";
+} from "~/modules/quality/quality.utils";
 import { path } from "~/utils/path";
 
 type InspectionDocumentOption = {
@@ -128,7 +128,7 @@ export default function SamplingPlanForm({
   initial
 }: SamplingPlanFormProps) {
   const permissions = usePermissions();
-  const canUpdate = permissions.can("update", "quality");
+  const canUpdate = permissions.has({ "quality.inspectionPlans": "Edit" });
   const { typeOptions, inspectionLevelOptions, severityOptions } =
     useSamplingPlanOptions();
 

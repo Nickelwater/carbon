@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import {
   normalizeRampTransactionAmount,
   parseVerifiedRampMinorAmount,
-  rampMinorAmountToMajor,
   validateRampCurrencyDecimals,
   validateRampExchangeRate
 } from "../money";
@@ -33,16 +32,14 @@ describe("parseVerifiedRampMinorAmount", () => {
     });
   });
 
-  it.each([
-    undefined,
-    null,
-    Number.NaN,
-    12.34
-  ])("rejects absent or ambiguous bare-number value %s", (value) => {
-    const result = parseVerifiedRampMinorAmount(value, "Transfer amount");
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toContain("Transfer amount");
-  });
+  it.each([undefined, null, Number.NaN, 12.34])(
+    "rejects absent or ambiguous bare-number value %s",
+    (value) => {
+      const result = parseVerifiedRampMinorAmount(value, "Transfer amount");
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toContain("Transfer amount");
+    }
+  );
 
   it.each([
     { value: Number.POSITIVE_INFINITY, currency: "USD" },
@@ -51,21 +48,6 @@ describe("parseVerifiedRampMinorAmount", () => {
     { amount: 2.5, currency_code: "USD" }
   ])("rejects invalid minor-unit object %#", (value) => {
     expect(parseVerifiedRampMinorAmount(value, "Amount").ok).toBe(false);
-  });
-});
-
-describe("rampMinorAmountToMajor", () => {
-  it("uses the authoritative currency precision", () => {
-    expect(
-      rampMinorAmountToMajor(
-        { minorUnits: 4_000, currencyCode: "USD" },
-        "USD",
-        2
-      )
-    ).toBe(40);
-    expect(
-      rampMinorAmountToMajor({ minorUnits: 63, currencyCode: "JPY" }, "JPY", 0)
-    ).toBe(63);
   });
 });
 
@@ -103,21 +85,19 @@ describe("normalizeRampTransactionAmount", () => {
     ).toBe(false);
   });
 
-  it.each([
-    undefined,
-    null,
-    Number.NaN,
-    Number.POSITIVE_INFINITY
-  ])("rejects missing or non-finite fallback %s", (deprecatedMajorAmount) => {
-    expect(
-      normalizeRampTransactionAmount({
-        entityAmount: null,
-        deprecatedMajorAmount,
-        currencyCode: "USD",
-        decimals: 2
-      }).ok
-    ).toBe(false);
-  });
+  it.each([undefined, null, Number.NaN, Number.POSITIVE_INFINITY])(
+    "rejects missing or non-finite fallback %s",
+    (deprecatedMajorAmount) => {
+      expect(
+        normalizeRampTransactionAmount({
+          entityAmount: null,
+          deprecatedMajorAmount,
+          currencyCode: "USD",
+          decimals: 2
+        }).ok
+      ).toBe(false);
+    }
+  );
 });
 
 describe("currency metadata validation", () => {
@@ -128,15 +108,12 @@ describe("currency metadata validation", () => {
     });
   });
 
-  it.each([
-    undefined,
-    null,
-    -1,
-    1.5,
-    Number.NaN
-  ])("rejects unknown or invalid precision %s", (value) => {
-    expect(validateRampCurrencyDecimals(value, "USD").ok).toBe(false);
-  });
+  it.each([undefined, null, -1, 1.5, Number.NaN])(
+    "rejects unknown or invalid precision %s",
+    (value) => {
+      expect(validateRampCurrencyDecimals(value, "USD").ok).toBe(false);
+    }
+  );
 
   it("accepts a finite positive exchange rate", () => {
     expect(validateRampExchangeRate("1.25", "EUR")).toEqual({
@@ -145,14 +122,10 @@ describe("currency metadata validation", () => {
     });
   });
 
-  it.each([
-    undefined,
-    null,
-    0,
-    -1,
-    Number.NaN,
-    "not-a-rate"
-  ])("rejects unknown or invalid exchange rate %s", (value) => {
-    expect(validateRampExchangeRate(value, "EUR").ok).toBe(false);
-  });
+  it.each([undefined, null, 0, -1, Number.NaN, "not-a-rate"])(
+    "rejects unknown or invalid exchange rate %s",
+    (value) => {
+      expect(validateRampExchangeRate(value, "EUR").ok).toBe(false);
+    }
+  );
 });

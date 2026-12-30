@@ -3,30 +3,30 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { companyHasFeature } from "@carbon/ee/plan.server";
 import { validationError, validator } from "@carbon/form";
 import { getLogger } from "@carbon/logger";
 import { updateSubscriptionQuantityForCompany } from "@carbon/stripe/stripe.server";
-import { redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { CreateBasicEmployeeModal } from "~/modules/users";
+import CreateBasicEmployeeModal from "~/modules/users/ui/Employees/CreateBasicEmployeeModal";
 import { createBasicEmployeeValidator } from "~/modules/users/users.models";
-import { createBasicEmployee } from "~/modules/users/users.server";
+import { createBasicEmployee } from "~/modules/users/users.service";
 import { path } from "~/utils/path";
 
 const logger = getLogger("erp", "employees-new-basic");
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  await requirePermissions(request, { create: "users" });
+  await authorize(request, { "users.accounts": "Create" });
   return null;
 }
 
 export async function action({ request }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    create: "users"
+  const { client, companyId, userId } = await authorize(request, {
+    "users.accounts": "Create"
   });
 
   const validation = await validator(createBasicEmployeeValidator).validate(
@@ -51,6 +51,15 @@ export async function action({ request }: ActionFunctionArgs) {
       .eq("companyId", companyId)
       .eq("systemType", "Admin")
       .maybeSingle();
+    if (adminType.error) {
+      throw redirect(
+        path.to.people,
+        await flash(
+          request,
+          error(adminType.error, "Failed to load the admin role")
+        )
+      );
+    }
     if (adminType.data?.id) {
       effectiveEmployeeType = adminType.data.id;
     }

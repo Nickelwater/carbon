@@ -6,16 +6,16 @@ import {
   getInProcessInspectionDependencies,
   getInspectionDocument,
   getInspectionPlan,
-  getInspectionTrackedEntities,
+  getLotTrackedEntities,
   getIssueTypesList
-} from "~/modules/quality";
+} from "~/modules/quality/quality.service";
 import type {
   InboundInspectionRow,
   InboundInspectionSample,
   InspectionTrackedEntity,
   IssueTypeListItem
 } from "~/modules/quality/types";
-import { getCompanySettings } from "~/modules/settings";
+import { getCompanySettings } from "~/modules/settings/settings.service";
 
 export async function loadInspectionLotDetail(
   client: SupabaseClient<Database>,
@@ -56,7 +56,7 @@ export async function loadInspectionLotDetail(
     ((insp as { sourceType?: string }).sourceType as string | undefined) ??
     "Receipt";
 
-  const lotEntities = await getInspectionTrackedEntities(
+  const lotEntities = await getLotTrackedEntities(
     client,
     insp.id,
     companyId,
@@ -74,7 +74,7 @@ export async function loadInspectionLotDetail(
         ? getInspectionPlan(client, inspectionDocumentId)
         : Promise.resolve({ data: null, error: null }),
       inspectionDocumentId
-        ? getInspectionDocument(client, inspectionDocumentId)
+        ? getInspectionDocument(client, inspectionDocumentId, companyId)
         : Promise.resolve({ data: null, error: null }),
       getInboundInspectionMeasurements(client, sampleIds)
     ]);

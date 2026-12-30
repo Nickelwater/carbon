@@ -26,7 +26,7 @@ import { satelliteAssembly } from "./assembly.ts";
 //               HARNESS- / PCB-EPS- / PCB-ADCS-
 //   Buy Parts:  BAT- / RW- / ST- / TXRX- / THR- / TANK- / VLV- / FST- / BRG- /
 //               PCB-BARE-
-//   MAT- = Materials, TL- = Tools, SVC- = Services, CN- = Consumables
+//   MAT- = Materials, TL- = Tools, CN- = Consumables; services are keyed by name
 // PCB- spans both: the bare board is bought, the populated assemblies are made.
 // ---------------------------------------------------------------------------
 
@@ -208,6 +208,8 @@ export const MATERIALS: ItemSpec[] = [
     readableId: "MAT-CONFCOAT",
     name: "Conformal Coat Acrylic 400mL",
     type: "Material",
+    // Batch-tracked: a coating defect is traced back to the bottle lot.
+    trackingType: "Batch",
     standardCost: 62,
     unitOfMeasureCode: "EA",
     leadTime: 5
@@ -248,16 +250,38 @@ export const TOOLS: ItemSpec[] = [
 
 export const SERVICES: ItemSpec[] = [
   {
-    readableId: "SVC-TVT",
-    name: "Thermal Vacuum Test (external)",
+    // A service's readableId is its name.
+    readableId: "Thermal Vacuum Test",
+    name: "Thermal Vacuum Test",
     type: "Service",
+    thumbnail: "SVC-TVT",
     replenishment: "Buy",
     standardCost: 8500,
     leadTime: 30
+  },
+  {
+    // Sold on the demo customer contract (sales.contracts); no bundled thumbnail.
+    readableId: "Ground Segment Integration",
+    name: "Ground Segment Integration",
+    type: "Service",
+    replenishment: "Buy",
+    description:
+      "Commissioning of a customer ground station against the bus telemetry and command interface.",
+    standardCost: 32000
+  },
+  {
+    // Sold on the demo customer contract (sales.contracts); no bundled thumbnail.
+    readableId: "Mission Operations Support",
+    name: "Mission Operations Support",
+    type: "Service",
+    replenishment: "Buy",
+    description:
+      "Flight dynamics, anomaly response and pass planning for a flying bus.",
+    standardCost: 9500
   }
 ];
 
-// Make parts — BOM/BOP built programmatically in the tier
+/** Make parts — BOM/BOP built programmatically in the tier */
 export const MAKE_PARTS: ItemSpec[] = [
   {
     readableId: "SAT-1000",
@@ -351,10 +375,12 @@ export const MAKE_PARTS: ItemSpec[] = [
   }
 ];
 
-// BOMs and BOPs, in the order they are inserted.
-// Fractional per-unit quantities are kept to halves, quarters and eighths.
-// Extended quantity is float multiplication, so 0.05 x 3 renders as
-// 0.15000000000000002 on the shop floor — these values multiply out clean.
+/**
+ * BOMs and BOPs, in the order they are inserted.
+ * Fractional per-unit quantities are kept to halves, quarters and eighths.
+ * Extended quantity is float multiplication, so 0.05 x 3 renders as
+ * 0.15000000000000002 on the shop floor — these values multiply out clean.
+ */
 export const METHODS: MakeMethodSpec[] = [
   {
     readableId: "BUS-STR-001",
@@ -371,6 +397,18 @@ export const METHODS: MakeMethodSpec[] = [
         workCenter: "CNC Mill",
         description: "Machine structural panels",
         order: 1,
+        workInstruction: [
+          [
+            "Check the heat lot on the ",
+            { item: "MAT-AL7075-PLT" },
+            " against the traveler before you clamp it."
+          ],
+          [
+            "Rough every panel, then finish the bracket bores to size for the ",
+            { item: "BRG-6201" },
+            " bearings."
+          ]
+        ],
         setupTime: 0.75,
         laborTime: 4,
         machineTime: 3.5,
@@ -384,6 +422,13 @@ export const METHODS: MakeMethodSpec[] = [
         workCenter: "TIG Welder Cell",
         description: "Weld bracket assemblies",
         order: 2,
+        workInstruction: [
+          [
+            "Tack the brackets in the fixture, then tap each ",
+            { item: "FST-M6-A286" },
+            " hole after welding, not before."
+          ]
+        ],
         setupTime: 0.5,
         laborTime: 2
       },
@@ -428,6 +473,18 @@ export const METHODS: MakeMethodSpec[] = [
         workCenter: "Clean Room Bay A",
         description: "Layup solar array substrate",
         order: 1,
+        workInstruction: [
+          [
+            "Lay up two plies of ",
+            { item: "MAT-CF-LAM" },
+            " at 0° and 90°, then bag and cure."
+          ],
+          [
+            "Mask the harness channel with ",
+            { item: "MAT-KAPTON" },
+            " before the cure."
+          ]
+        ],
         setupTime: 0.5,
         laborTime: 6,
         machineTime: 4
@@ -437,6 +494,18 @@ export const METHODS: MakeMethodSpec[] = [
         workCenter: "Clean Room Bay A",
         description: "Bond cells to substrate",
         order: 2,
+        workInstruction: [
+          [
+            "Wear gloves: a fingerprint on a ",
+            { item: "MAT-GAAS-CELL" },
+            " costs output. Bond the cells in strings of eight."
+          ],
+          [
+            "Scrap a cracked cell here, before it is bonded. Cover the string interconnects with ",
+            { item: "MAT-KAPTON" },
+            "."
+          ]
+        ],
         laborTime: 8
       },
       {
@@ -461,13 +530,32 @@ export const METHODS: MakeMethodSpec[] = [
         workCenter: "PCB Lab",
         description: "SMT placement & reflow",
         order: 1,
-        laborTime: 1.5
+        laborTime: 1.5,
+        workInstruction: [
+          [
+            "Bake the ",
+            { item: "PCB-BARE-REV3" },
+            " for 4 hours at 125 °C before paste if its bag was opened."
+          ]
+        ]
       },
       {
         process: "Potting & Conformal Coat",
         workCenter: "Potting Station",
         description: "Coat and pot",
         order: 2,
+        workInstruction: [
+          [
+            "Spray one even coat of ",
+            { item: "MAT-CONFCOAT" },
+            ", keeping the connectors masked."
+          ],
+          [
+            "Mix ",
+            { item: "MAT-SYLGARD" },
+            " 10:1, degas it, then pot the power stage up to the fill line."
+          ]
+        ],
         laborTime: 0.5
       },
       {
@@ -502,6 +590,13 @@ export const METHODS: MakeMethodSpec[] = [
         workCenter: "Potting Station",
         description: "Conformal coat",
         order: 2,
+        workInstruction: [
+          [
+            "Spray one even coat of ",
+            { item: "MAT-CONFCOAT" },
+            ". Check the coverage under UV before the board moves on."
+          ]
+        ],
         laborTime: 0.25
       },
       {
@@ -527,6 +622,20 @@ export const METHODS: MakeMethodSpec[] = [
         workCenter: "Clean Room Bay A",
         description: "Integrate solar arrays & battery",
         order: 1,
+        workInstruction: [
+          [
+            "Mount the ",
+            { item: "BAT-LIION-48V" },
+            " first, then the ",
+            { item: "PCB-EPS-R1" },
+            ". Connect the battery last."
+          ],
+          [
+            "Hinge both ",
+            { item: "SAW-001" },
+            " wings and check that they fold flat."
+          ]
+        ],
         laborTime: 4
       },
       {
@@ -703,7 +812,6 @@ export const METHODS: MakeMethodSpec[] = [
   }
 ];
 
-// Which supplier can supply what
 export const SUPPLIER_LINKS: SupplierLinkSpec[] = [
   {
     supplier: "CelestialElex",
@@ -781,8 +889,10 @@ export const SUPPLIER_LINKS: SupplierLinkSpec[] = [
   }
 ];
 
-// PROP-001 still names VLV-SOLENOID-LP (8 on shelf A3-L2), so Consume First
-// keeps pulling the old valve until the shelf is empty, then swaps to Gen2.
+/**
+ * PROP-001 still names VLV-SOLENOID-LP (8 on shelf A3-L2), so Consume First
+ * keeps pulling the old valve until the shelf is empty, then swaps to Gen2.
+ */
 export const SUPERSESSIONS: SupersessionSpec[] = [
   {
     predecessor: "VLV-SOLENOID-LP",
@@ -890,17 +1000,18 @@ export const REVISION_LADDER: RevisionLadderSpec[] = [
   {
     item: "ANT-PATCH-01",
     obsoleteRevision: "A",
-    nextRevision: "B",
-    nextStatus: "Prototype"
+    nextRevision: "B"
   }
 ];
 
-// A sampling plan of its own makes the MES open an inspection lot, not a plain operation.
+/**
+ * A sampling plan of its own makes the MES open an inspection lot, not a plain operation.
+ */
 export const INSPECTION_PLANS: InspectionPlanSpec[] = [
   {
     key: "EPS-PCB-FPT",
     item: "PCB-EPS-R1",
-    drawingNumber: "EPS-CTL-200 Rev D",
+    name: "EPS-CTL-200 Rev D",
     aql: 1.0,
     features: [
       {
@@ -1005,6 +1116,7 @@ export const ENFORCEMENT_RULES: EnforcementRuleSpec[] = [
 ];
 
 export const BATCH_PROPERTIES: BatchPropertySpec[] = [
+  { item: "MAT-CONFCOAT", label: "Manufacture date", dataType: "date" },
   { item: "BAT-LIION-48V", label: "Cell lot code", dataType: "text" },
   { item: "BAT-LIION-48V", label: "Formation date", dataType: "date" },
   {

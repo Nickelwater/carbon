@@ -12,7 +12,7 @@ BEGIN
 END
 $authz$;
 ALTER TABLE public."timeCardPunch" ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "SELECT" ON "public"."timeCardPunch" FOR SELECT USING ((("employeeId" = ((SELECT auth.uid()))::text AND "companyId" = ANY ((SELECT get_companies_with_employee_role())::text[])) OR "companyId" = ANY ((SELECT get_companies_with_employee_permission('people_view'))::text[])));
-CREATE POLICY "INSERT" ON "public"."timeCardPunch" FOR INSERT WITH CHECK ((("employeeId" = ((SELECT auth.uid()))::text AND "companyId" = ANY ((SELECT get_companies_with_employee_role())::text[])) OR "companyId" = ANY ((SELECT get_companies_with_employee_permission('people_create'))::text[])));
-CREATE POLICY "UPDATE" ON "public"."timeCardPunch" FOR UPDATE USING ((("employeeId" = ((SELECT auth.uid()))::text AND "companyId" = ANY ((SELECT get_companies_with_employee_role())::text[])) OR "companyId" = ANY ((SELECT get_companies_with_employee_permission('people_update'))::text[])));
-CREATE POLICY "DELETE" ON "public"."timeCardPunch" FOR DELETE USING ("companyId" = ANY ((SELECT get_companies_with_employee_permission('people_delete'))::text[]));
+CREATE POLICY "SELECT" ON "public"."timeCardPunch" FOR SELECT USING ((("employeeId" = ((SELECT auth.uid()))::text AND "companyId" = ANY ((SELECT get_companies_with_employee_role())::text[])) OR "companyId" = ANY ((SELECT get_companies_with_employee_permission('people.timecards_view'))::text[])));
+CREATE POLICY "INSERT" ON "public"."timeCardPunch" FOR INSERT WITH CHECK ((("employeeId" = ((SELECT auth.uid()))::text AND "companyId" = ANY ((SELECT get_companies_with_employee_role())::text[])) OR "companyId" = ANY ((SELECT get_companies_with_employee_permission('people.timecards_create'))::text[])));
+CREATE POLICY "UPDATE" ON "public"."timeCardPunch" FOR UPDATE USING ((("employeeId" = ((SELECT auth.uid()))::text AND "companyId" = ANY ((SELECT get_companies_with_employee_role())::text[])) OR "companyId" = ANY ((SELECT get_companies_with_employee_permission('people.timecards_update'))::text[])));
+CREATE POLICY "DELETE" ON "public"."timeCardPunch" FOR DELETE USING ("companyId" = ANY ((SELECT get_companies_with_employee_permission('people.timecards_delete'))::text[]));

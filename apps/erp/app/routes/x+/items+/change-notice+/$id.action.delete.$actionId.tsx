@@ -3,20 +3,20 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import type { ActionFunctionArgs } from "react-router";
 import { data } from "react-router";
-import { deleteChangeNoticeAction } from "~/modules/items";
 import {
+  deleteChangeNoticeAction,
   requireChangeNoticeChildRoute,
   requireEditableChangeNoticeRoute
-} from "~/modules/items/items.server";
+} from "~/modules/items/items.service";
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId } = await requirePermissions(request, {
-    delete: "parts"
+  const { client, companyId } = await authorize(request, {
+    "parts.changeNotices": "Full"
   });
 
   const { id: changeNoticeId, actionId } = params;

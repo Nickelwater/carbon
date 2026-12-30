@@ -17,10 +17,12 @@ import {
   RadioGroupButton,
   useMode,
   useModePreference,
+  useThemePreview,
   VStack
 } from "@carbon/react";
-import type { Theme } from "@carbon/utils";
-import { redirect, themes } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
+import type { Theme } from "@carbon/utils/themes";
+import { themes } from "@carbon/utils/themes";
 import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useEffect, useState } from "react";
@@ -35,8 +37,8 @@ import {
 } from "react-router";
 import { OnboardingCard, OnboardingCardContent } from "~/components";
 import { useOnboarding } from "~/hooks";
-import type { Theme as ThemeValue } from "~/modules/settings";
-import { themeValidator } from "~/modules/settings";
+import type { Theme as ThemeValue } from "~/modules/settings/settings.models";
+import { themeValidator } from "~/modules/settings/settings.models";
 import type { action as modeAction } from "~/root";
 import { getTheme, setTheme } from "~/services/theme.server";
 import { ONBOARDING_SHORTCUTS } from "~/shortcuts";
@@ -45,14 +47,12 @@ import { path } from "~/utils/path";
 
 export const handle: Handle = {
   breadcrumb: msg`Theme`,
-  to: path.to.theme
+  to: path.to.onboarding.theme
 };
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  const theme = getTheme(request);
-
   return {
-    theme: theme ?? "zinc"
+    theme: getTheme(request)
   };
 }
 
@@ -70,7 +70,7 @@ export async function action({ request }: ActionFunctionArgs) {
   if (!next) throw new Error("Fatal: next is required");
 
   throw redirect(next || path.to.onboarding.root, {
-    headers: { "Set-Cookie": setTheme(theme) }
+    headers: setTheme(theme, { inApp: false })
   });
 }
 
@@ -82,28 +82,31 @@ export default function OnboardingTheme() {
   const modePreference = useModePreference();
   const modeFetcher = useFetcher<typeof modeAction>();
 
-  const [theme, setTheme] = useState<ThemeValue>(initialTheme as "zinc");
+  const [picked, setPicked] = useState<ThemeValue | null>(null);
+  const theme = picked ?? initialTheme;
 
-  const onThemeChange = (t: Theme) => {
-    setTheme(t.name);
+  // Kept until the step is left: the pick is saved only on Continue.
+  const previewTheme = useThemePreview(false);
 
-    const variables = mode === "dark" ? t.cssVars.dark : t.cssVars.light;
-
-    Object.entries(variables).forEach(([key, value]) => {
-      document.body.style.setProperty(`--${key}`, value);
-    });
+  const applyThemeColors = (t: Theme) => {
+    previewTheme(mode === "dark" ? t.cssVars.dark : t.cssVars.light);
 
     window.dispatchEvent(
       new CustomEvent("onboarding-theme-change", { detail: t.name })
     );
   };
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
+  const onThemeChange = (t: Theme) => {
+    setPicked(t.name);
+    applyThemeColors(t);
+  };
+
   useEffect(() => {
     const t = themes.find((t) => t.name === theme);
     if (t) {
-      onThemeChange(t);
+      applyThemeColors(t);
     }
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
   }, [mode]);
 
   const { next, previous } = useOnboarding();

@@ -2,7 +2,7 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import type { LabelSize } from "@carbon/utils";
+import { DEFAULT_LABEL_DPI, type LabelSize } from "@carbon/utils/labels";
 import type { DocumentTemplate } from "../template";
 import { resolveTemplate } from "../template";
 
@@ -18,7 +18,8 @@ export interface ResolvedLabelLogo {
 }
 
 export type ResolveLabelLogoOptions = {
-  supabaseUrl: string;
+  /** Unused by the fork resolver. Optional so a partial options object typechecks. */
+  supabaseUrl?: string;
   /** Use the company logo when the tracking-label template has no logo block. */
   fallbackToCompanyLogo?: boolean;
   /** Override the template logo variant (`icon` = symbol/mark, `mark` = wordmark). */
@@ -44,7 +45,7 @@ export async function resolveLabelLogo(
     fallbackToCompanyLogo = false,
     logoVariant,
     logoWidthFraction = 0.3
-  }: ResolveLabelLogoOptions
+  }: ResolveLabelLogoOptions = { supabaseUrl: "" }
 ): Promise<ResolvedLabelLogo | null> {
   const resolved = resolveTemplate("trackingLabel", template);
   const logoBlock = resolved.blocks.find(
@@ -69,7 +70,8 @@ export async function resolveLabelLogo(
       : (company?.logoLight ?? company?.logoLightIcon);
   if (!color) return null;
 
-  const dpi = labelSize.zpl?.dpi ?? 203;
+  // Logo width ≈ 30% of the label, in printer dots.
+  const dpi = labelSize.zpl?.dpi ?? DEFAULT_LABEL_DPI;
   const labelInches = labelSize.zpl?.width ?? labelSize.width;
   const widthDots = Math.round(labelInches * dpi * logoWidthFraction);
 

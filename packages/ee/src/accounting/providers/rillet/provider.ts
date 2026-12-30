@@ -2,13 +2,19 @@
 // Carbon Enterprise file, licensed only under the Carbon Commercial License
 // (packages/ee/LICENSE). Not AGPL. Running, modifying, or copying it beyond those terms requires a commercial license.
 
-import { createHash } from "node:crypto";
+import { getLogger } from "@carbon/logger";
 import type {
   CounterpartSearchKeys,
   ExternalIdentityKind,
   RemoteCandidate
 } from "../../core/counterpart-types";
+import { type RemoteCreateKey, remoteCreateKey } from "../../core/create-key";
 import { ProviderID } from "../../core/models";
+import {
+  parseRilletTrialBalance,
+  type RemoteTrialBalanceRow,
+  type RilletTrialBalanceResponse
+} from "../../core/trial-balance";
 import type {
   AccountingEntityType,
   AuthProvider,
@@ -48,6 +54,8 @@ import type {
   RilletVendorWrite
 } from "./models";
 import { readCarbonExternalReference } from "./references";
+
+const logger = getLogger("ee", "accounting", "rillet");
 
 const RILLET_PRODUCTION_HOST = "https://api.rillet.com";
 const RILLET_SANDBOX_HOST = "https://sandbox.api.rillet.com";
@@ -161,8 +169,8 @@ export function extractRilletErrorDetails(
 }
 
 /**
- * Creates, logs and throws an AccountingApiError from a failed Rillet
- * response (parallel to throwQboApiError / throwXeroApiError).
+ * Throws an AccountingApiError from a failed Rillet response (parallel to
+ * throwQboApiError / throwXeroApiError). The caller that handles it logs it.
  */
 export function throwRilletApiError(
   operation: string,
@@ -174,18 +182,7 @@ export function throwRilletApiError(
     response.data
   );
 
-  const error = new AccountingApiError("rillet", operation, details);
-
-  console.error(`[Rillet API Error] ${operation}`, {
-    statusCode: details.statusCode,
-    statusText: details.statusText,
-    providerErrorType: details.providerErrorType,
-    providerErrorCode: details.providerErrorCode,
-    providerMessage: details.providerMessage,
-    validationErrors: details.validationErrors
-  });
-
-  throw error;
+  throw new AccountingApiError("rillet", operation, details);
 }
 
 /**
@@ -235,10 +232,8 @@ export function buildRilletIdempotencyKey(args: {
   companyId: string;
   operation: string;
   localId: string;
-}): string {
-  return createHash("sha256")
-    .update(`${args.companyId}:${args.operation}:${args.localId}`)
-    .digest("hex");
+}): RemoteCreateKey {
+  return remoteCreateKey(args);
 }
 
 // /********************************************************\
@@ -387,9 +382,9 @@ function unwrapRilletEntity<T>(data: unknown, envelopeKey: string): T | null {
 }
 
 export class RilletProvider extends BaseProvider {
-  static id = ProviderID.RILLET;
+  static override id = ProviderID.RILLET;
 
-  readonly capabilities: ProviderCapabilities = {
+  override readonly capabilities: ProviderCapabilities = {
     role: "accounting",
     transport: "rest",
     supportsWebhooks: true,
@@ -548,7 +543,7 @@ export class RilletProvider extends BaseProvider {
       );
       return !response.error;
     } catch (error) {
-      console.error("Rillet validate error:", error);
+      logger.error("Rillet validate error", { error });
       return false;
     }
   }
@@ -586,9 +581,48 @@ export class RilletProvider extends BaseProvider {
           name: account.name ?? account.code!
         }));
     } catch (error) {
-      console.error("Failed to fetch Rillet accounts:", error);
+      logger.error("Failed to fetch Rillet accounts", { error });
       return [];
     }
+  }
+
+  /**
+   * The trial balance as at `date` (YYYY-MM-DD), one row per account
+   * (GET /reports/trial-balance), scoped to the configured subsidiary.
+   * Rillet closes income and expense into retained earnings at `fromDate`,
+   * so pass the fiscal year start: income and expense then hold the
+   * fiscal year to date. Account types come from GET /accounts, inactive
+   * accounts included, since a closed account can still carry a balance.
+   */
+  async getTrialBalance(
+    date: string,
+    fromDate: string
+  ): Promise<RemoteTrialBalanceRow[]> {
+    const params = new URLSearchParams({ from_date: fromDate, to_date: date });
+    if (this.subsidiaryId) params.set("subsidiary_id", this.subsidiaryId);
+
+    const [report, accounts] = await Promise.all([
+      this.request<RilletTrialBalanceResponse>(
+        "GET",
+        `/reports/trial-balance?${params.toString()}`
+      ),
+      this.request<{ accounts?: Rillet.Account[] }>("GET", "/accounts")
+    ]);
+    if (report.error || !report.data) {
+      throwRilletApiError("read trial balance", report);
+    }
+    if (accounts.error) {
+      throwRilletApiError("list accounts", accounts);
+    }
+
+    return parseRilletTrialBalance(
+      report.data,
+      new Map(
+        (accounts.data?.accounts ?? []).flatMap((account) =>
+          account.type ? [[account.id, account.type] as const] : []
+        )
+      )
+    );
   }
 
   /**
@@ -604,7 +638,7 @@ export class RilletProvider extends BaseProvider {
         (data) => data.subsidiaries as Rillet.Subsidiary[] | undefined
       );
     } catch (error) {
-      console.error("Failed to fetch Rillet subsidiaries:", error);
+      logger.error("Failed to fetch Rillet subsidiaries", { error });
       return [];
     }
   }
@@ -650,7 +684,7 @@ export class RilletProvider extends BaseProvider {
    * structural cap). Returns [] on failure, mirroring the forgiving
    * settings-surface contract of listChartOfAccounts.
    */
-  async journalDimensionTargets(): Promise<DimensionTarget[]> {
+  override async journalDimensionTargets(): Promise<DimensionTarget[]> {
     try {
       const fields = await this.listFields();
       return fields.map((field) => ({
@@ -659,7 +693,7 @@ export class RilletProvider extends BaseProvider {
         capacity: 1
       }));
     } catch (error) {
-      console.error("Failed to fetch Rillet fields:", error);
+      logger.error("Failed to fetch Rillet fields", { error });
       return [];
     }
   }
@@ -745,7 +779,7 @@ export class RilletProvider extends BaseProvider {
   async createField(
     name: string,
     area: "EXPENSES" | "REVENUE",
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<Rillet.Field> {
     return this.writeEntity<Rillet.Field>({
       method: "POST",
@@ -793,7 +827,7 @@ export class RilletProvider extends BaseProvider {
    * `carbonReference` is read company-qualified: a Rillet record carrying
    * ANOTHER Carbon instance's id must not look like ours.
    */
-  async findRemoteCandidates(
+  override async findRemoteCandidates(
     kind: ExternalIdentityKind,
     _keys: CounterpartSearchKeys
   ): Promise<RemoteCandidate[]> {
@@ -837,7 +871,9 @@ export class RilletProvider extends BaseProvider {
    * SAME memoized lists the counterpart ladder drains, so an import that then
    * pushes costs one pass per entity type rather than two.
    */
-  async listRemoteEntityIds(kind: ExternalIdentityKind): Promise<string[]> {
+  override async listRemoteEntityIds(
+    kind: ExternalIdentityKind
+  ): Promise<string[]> {
     if (kind === "customer") {
       return (await this.listCustomers()).map((customer) => customer.id);
     }
@@ -982,7 +1018,7 @@ export class RilletProvider extends BaseProvider {
    */
   async createJournalEntry(
     journalEntry: RilletJournalEntryCreate,
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<Rillet.JournalEntry> {
     return this.writeEntity({
       method: "POST",
@@ -1000,7 +1036,7 @@ export class RilletProvider extends BaseProvider {
 
   async createCustomer(
     customer: RilletCustomerWrite,
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<Rillet.Customer> {
     return this.writeEntity({
       method: "POST",
@@ -1031,7 +1067,7 @@ export class RilletProvider extends BaseProvider {
 
   async createVendor(
     vendor: RilletVendorWrite,
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<Rillet.Vendor> {
     return this.writeEntity({
       method: "POST",
@@ -1062,7 +1098,7 @@ export class RilletProvider extends BaseProvider {
 
   async createProduct(
     product: RilletProductWrite,
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<Rillet.Product> {
     return this.writeEntity({
       method: "POST",
@@ -1094,7 +1130,7 @@ export class RilletProvider extends BaseProvider {
   /** Create a native invoice (Carbon issues it; Rillet recognizes the posting). */
   async createInvoice(
     invoice: RilletInvoiceCreate,
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<Rillet.Invoice> {
     return this.writeEntity({
       method: "POST",
@@ -1112,7 +1148,7 @@ export class RilletProvider extends BaseProvider {
 
   async createBill(
     bill: RilletBillCreate,
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<Rillet.Bill> {
     return this.writeEntity({
       method: "POST",
@@ -1138,7 +1174,7 @@ export class RilletProvider extends BaseProvider {
   /** `POST /reimbursements` — an employee reimbursement (see `Rillet.ReimbursementSchema`). */
   async createReimbursement(
     reimbursement: RilletReimbursementCreate,
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<Rillet.Reimbursement> {
     return this.writeEntity({
       method: "POST",
@@ -1153,7 +1189,7 @@ export class RilletProvider extends BaseProvider {
   /** `POST /charges` — a credit-card charge (see `Rillet.ChargeSchema`). */
   async createCharge(
     charge: RilletChargeCreate,
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<Rillet.Charge> {
     return this.writeEntity({
       method: "POST",
@@ -1179,7 +1215,7 @@ export class RilletProvider extends BaseProvider {
    */
   async createVendorCredit(
     vendorCredit: RilletVendorCreditCreate,
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<Rillet.VendorCredit> {
     return this.writeEntity({
       method: "POST",
@@ -1212,7 +1248,7 @@ export class RilletProvider extends BaseProvider {
    */
   async createCreditMemo(
     creditMemo: RilletCreditMemoCreate,
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<Rillet.CreditMemo> {
     return this.writeEntity({
       method: "POST",
@@ -1238,7 +1274,7 @@ export class RilletProvider extends BaseProvider {
   async applyCreditMemo(
     id: string,
     applications: Rillet.CreditMemoApplication[],
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<void> {
     const body: RilletCreditMemoApplicationsRequest = { applications };
     const response = await this.request<unknown>(
@@ -1260,7 +1296,7 @@ export class RilletProvider extends BaseProvider {
   async applyVendorCredit(
     id: string,
     applications: Rillet.VendorCreditApplication[],
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<void> {
     const body: RilletVendorCreditApplicationsRequest = { applications };
     const response = await this.request<unknown>(
@@ -1444,7 +1480,7 @@ export class RilletProvider extends BaseProvider {
   async createInvoicePayment(
     invoiceId: string,
     payment: RilletPaymentCreate,
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<Rillet.InvoicePayment> {
     return this.writeEntity({
       method: "POST",
@@ -1468,7 +1504,7 @@ export class RilletProvider extends BaseProvider {
   async createBillPayment(
     billId: string,
     payment: RilletPaymentCreate,
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<Rillet.BillPayment> {
     return this.writeEntity({
       method: "POST",
@@ -1501,7 +1537,7 @@ export class RilletProvider extends BaseProvider {
   async createReimbursementPayment(
     reimbursementId: string,
     payment: RilletPaymentCreate,
-    idempotencyKey?: string
+    idempotencyKey: RemoteCreateKey
   ): Promise<Rillet.ReimbursementPayment> {
     return this.writeEntity({
       method: "POST",
@@ -1537,9 +1573,9 @@ export class RilletProvider extends BaseProvider {
     );
     for (const payment of invoicePayments) {
       if (!payment.invoice_id) {
-        console.warn(
-          `[Rillet] ignoring invoice payment ${payment.id} with no invoice_id`
-        );
+        logger.warning("Ignoring Rillet invoice payment with no invoice_id", {
+          paymentId: payment.id
+        });
         continue;
       }
       changes.push({
@@ -1559,9 +1595,9 @@ export class RilletProvider extends BaseProvider {
     const billPayments = await this.listBillPaymentsUpdatedSince(args.since);
     for (const payment of billPayments) {
       if (!payment.bill_id) {
-        console.warn(
-          `[Rillet] ignoring bill payment ${payment.id} with no bill_id`
-        );
+        logger.warning("Ignoring Rillet bill payment with no bill_id", {
+          paymentId: payment.id
+        });
         continue;
       }
       changes.push({

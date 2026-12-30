@@ -3,9 +3,9 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { Status } from "@carbon/react";
-import { SHIPMENT_STATUS_COLOR_MAP } from "@carbon/utils";
+import { SHIPMENT_STATUS_COLOR_MAP } from "@carbon/utils/status-colors";
 import { Trans } from "@lingui/react/macro";
-import type { shipmentStatusType } from "~/modules/inventory";
+import type { shipmentStatusType } from "~/modules/inventory/inventory.models";
 
 type ShipmentStatusProps = {
   status?: (typeof shipmentStatusType)[number] | null;

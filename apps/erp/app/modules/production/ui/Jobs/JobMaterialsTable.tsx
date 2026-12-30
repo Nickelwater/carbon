@@ -9,6 +9,7 @@ import {
   HStack,
   MenuIcon,
   MenuItem,
+  NonNettableBadge,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -31,7 +32,7 @@ import {
   LuRefreshCcwDot,
   LuShoppingCart
 } from "react-icons/lu";
-import { useFetcher, useParams } from "react-router";
+import { Link, useFetcher, useParams } from "react-router";
 import {
   exportOnlyColumn,
   Hyperlink,
@@ -43,7 +44,8 @@ import {
 } from "~/components";
 import { useFilters } from "~/components/Table/components/Filter/useFilters";
 import { usePermissions, useRouteData, useUrlParams } from "~/hooks";
-import type { JobMaterialPick } from "~/modules/inventory";
+import { useNonNettableStorageUnits } from "~/hooks/useNonNettableStorageUnits";
+import type { JobMaterialPick } from "~/modules/inventory/inventory.service";
 import { type Item, useItems } from "~/stores";
 import { path } from "~/utils/path";
 import {
@@ -107,6 +109,7 @@ const JobMaterialsTable = memo(
   }: JobMaterialsTableProps) => {
     const { jobId } = useParams();
     const { t } = useLingui();
+    const nonNettable = useNonNettableStorageUnits();
     if (!jobId) throw new Error("Job ID is required");
 
     // orderStatus is a derived value, not a real column, so its URL filter is
@@ -146,7 +149,6 @@ const JobMaterialsTable = memo(
       return map;
     }, [items]);
 
-    // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
     const columns = useMemo<ColumnDef<JobMaterial>[]>(() => {
       return [
         {
@@ -251,6 +253,7 @@ const JobMaterialsTable = memo(
             );
           },
           meta: {
+            mobile: "P1",
             icon: <LuBookMarked />,
             // Filter by item id (a real column) so it filters server-side;
             // scoped to items on this job, with the readable id as the label.
@@ -292,9 +295,12 @@ const JobMaterialsTable = memo(
                   ? orderStatusByMaterialId[row.original.id]
                   : undefined
               }
+              itemId={row.original.jobMaterialItemId}
+              methodType={row.original.methodType}
             />
           ),
           meta: {
+            mobile: "P2",
             icon: <LuShoppingCart />,
             // `header` is JSX (tooltip), so name the column for the filter UI.
             filterHeader: t`Status`,
@@ -303,7 +309,7 @@ const JobMaterialsTable = memo(
               type: "static",
               isArray: true,
               options: [
-                { value: "needsOrder", label: t`Needs ordering` },
+                { value: "needsOrder", label: t`Needs ordering or making` },
                 { value: "needsJob", label: t`Needs job` },
                 { value: "planned", label: t`Planned` },
                 { value: "plannedJob", label: t`Planned job` },
@@ -400,6 +406,7 @@ const JobMaterialsTable = memo(
           ),
           cell: ({ row }) => formatter.format(row.original.estimatedQuantity),
           meta: {
+            mobile: "P2",
             icon: <LuHash />
           }
         },
@@ -428,6 +435,10 @@ const JobMaterialsTable = memo(
                     ? t`WIP`
                     : t`Default Storage Unit`)}
               </Badge>
+              {row.original.storageUnitId &&
+                nonNettable.has(row.original.storageUnitId) && (
+                  <NonNettableBadge />
+                )}
             </HStack>
           )
         },
@@ -667,6 +678,7 @@ const JobMaterialsTable = memo(
           }
         }
       ];
+      // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
     }, [
       items,
       jobId,
@@ -676,7 +688,8 @@ const JobMaterialsTable = memo(
       jobItemIdSet,
       orderStatusByMaterialId,
       picksByMaterialId,
-      consumeFirstByItemId
+      consumeFirstByItemId,
+      nonNettable
     ]);
 
     const renderContextMenu = useMemo(() => {
@@ -693,9 +706,26 @@ const JobMaterialsTable = memo(
         if (!canPurchase && !canProduce) return null;
 
         const search = encodeURIComponent(row.itemReadableId);
+        const job = routeData?.job;
+        const requestPurchase = `${path.to.newPurchaseRequisition}?${new URLSearchParams(
+          {
+            itemId: row.jobMaterialItemId,
+            jobId,
+            ...(job?.jobId && { job: job.jobId }),
+            ...(job?.locationId && { locationId: job.locationId })
+          }
+        )}`;
 
         return (
           <>
+            {canPurchase && (
+              <MenuItem asChild>
+                <Link to={requestPurchase}>
+                  <MenuIcon icon={<LuShoppingCart />} />
+                  {t`Request purchase`}
+                </Link>
+              </MenuItem>
+            )}
             {canPurchase && (
               <MenuItem asChild>
                 <a
@@ -723,7 +753,7 @@ const JobMaterialsTable = memo(
           </>
         );
       };
-    }, [t, replenishmentByItemId]);
+    }, [t, replenishmentByItemId, jobId, routeData?.job]);
 
     const permissions = usePermissions();
 
@@ -734,7 +764,7 @@ const JobMaterialsTable = memo(
         columns={columns}
         data={filteredData}
         primaryAction={
-          data.length > 0 && permissions.can("update", "production") ? (
+          data.length > 0 && permissions.has({ "production.jobs": "Edit" }) ? (
             <fetcher.Form action={path.to.jobRecalculate(jobId)} method="post">
               <Button
                 leftIcon={<LuRefreshCcwDot />}

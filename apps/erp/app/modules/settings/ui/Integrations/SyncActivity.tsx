@@ -2,6 +2,7 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
+import { useAction, useRevalidator } from "@carbon/query";
 import {
   Badge,
   Button,
@@ -25,7 +26,8 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
-  Tr
+  Tr,
+  toast
 } from "@carbon/react";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { ReactNode } from "react";
@@ -33,8 +35,6 @@ import { useCallback, useMemo, useState } from "react";
 import {
   LuArrowDownLeft,
   LuArrowUpRight,
-  LuChevronLeft,
-  LuChevronRight,
   LuCircleSlash,
   LuDownload,
   LuRefreshCw,
@@ -43,8 +43,18 @@ import {
   LuSend,
   LuTriangleAlert
 } from "react-icons/lu";
-import { Link, useFetcher, useRevalidator } from "react-router";
-import { useDateFormatter, usePermissions, useUrlParams } from "~/hooks";
+import { Link } from "react-router";
+import Money from "~/components/Money";
+import { InfiniteStatus } from "~/components/Table/components/InfiniteStatus";
+import { useInfiniteRows } from "~/components/Table/useInfiniteRows";
+import { useInfiniteScroll } from "~/components/Table/useInfiniteScroll";
+import {
+  useBaseCurrency,
+  useDateFormatter,
+  usePermissions,
+  useUrlParams
+} from "~/hooks";
+import type { KeysetSort } from "~/utils/cursor";
 import { path } from "~/utils/path";
 
 /**
@@ -87,6 +97,13 @@ export type SyncActivityOperation = {
   createdAt: string;
   updatedBy: string | null;
   updatedAt: string | null;
+  /**
+   * The document number a human reads (`PO000001`) plus the CARBON row id
+   * to link to, resolved in the loader. Null on purpose for a pulled record
+   * that never landed a Carbon row: it has only the PROVIDER's remote id,
+   * and the row falls back to it.
+   */
+  reference: SyncOperationReference | null;
 };
 
 /**
@@ -120,17 +137,10 @@ type SyncActivityProps = {
   /** The integration whose activity this is — scopes the CSV export. */
   integrationId: string;
   operations: SyncActivityOperation[];
-  /**
-   * `entityType:entityId` -> the document number a human reads
-   * (`PO000001`) plus the CARBON row id to link to, resolved in the loader.
-   * Sparse on purpose: a pulled record that never landed a Carbon row has
-   * only the PROVIDER's remote id, and those rows fall back to it.
-   */
-  readableIds?: Record<string, SyncOperationReference>;
   count: number;
   status: SyncOperationStatus | null;
-  page: number;
-  pageSize: number;
+  /** The loader's cursor after the first page; null when it holds every row. */
+  nextCursor: string | null;
   /**
    * Latest reconciliation report from the integration's metadata
    * (settings.postingSync.lastReconciliation). Rendered as a warning
@@ -149,6 +159,14 @@ type SyncActivityProps = {
     cellCount: number;
   } | null;
 };
+
+/**
+ * The order the tab pages in: newest first, `id` ascending on ties. The
+ * cursor (`toPage`) follows it; `getSyncOperations` orders the same way.
+ */
+export const SYNC_ACTIVITY_SORTS: KeysetSort[] = [
+  { column: "createdAt", ascending: false }
+];
 
 const STATUS_FILTERS: SyncOperationStatus[] = [
   "Pending",
@@ -196,7 +214,14 @@ const ENTITY_LABELS: Record<string, string> = {
   charge: "Card Charge",
   creditMemo: "Credit Memo",
   supplierCredit: "Supplier Credit",
-  reimbursement: "Reimbursement"
+  reimbursement: "Reimbursement",
+  billPayment: "Bill Payment",
+  paymentRequest: "Payment Request",
+  // One row per Ramp sync type (the entity id) whose confirm Ramp rejected.
+  syncConfirm: "Ramp Confirmation",
+  // One row per Ramp inbound family (the entity id) that could not run.
+  rampFamily: "Ramp Sync",
+  billPostingDate: "Bill Posting Date"
 };
 
 /**
@@ -228,18 +253,18 @@ type SyncOperationReference = { label: string; recordId: string };
  * number and the Carbon row when the loader resolved one, else the raw id
  * it stored.
  */
-function getEntityReference(
-  operation: SyncActivityOperation,
-  readableIds: Record<string, SyncOperationReference> | undefined
-): { label: string; isReadable: boolean; path: string | null } {
-  const resolved =
-    readableIds?.[`${operation.entityType}:${operation.entityId}`];
+function getEntityReference(operation: SyncActivityOperation): {
+  label: string;
+  isReadable: boolean;
+  path: string | null;
+} {
+  const resolved = operation.reference;
   const pathFn = ENTITY_PATHS[operation.entityType];
   const recordId = resolved?.recordId ?? operation.entityId;
 
   return {
     label: resolved?.label ?? operation.entityId,
-    isReadable: resolved !== undefined,
+    isReadable: resolved !== null,
     path: pathFn ? pathFn(recordId) : null
   };
 }
@@ -272,22 +297,38 @@ export function SyncActivity({
   tabs,
   integrationId,
   operations,
-  readableIds,
   count,
   status,
-  page,
-  pageSize,
+  nextCursor,
   lastReconciliation,
   tieOut
 }: SyncActivityProps) {
   const { t } = useLingui();
   const permissions = usePermissions();
-  const canUpdate = permissions.can("update", "settings");
+  const canUpdate = permissions.has({ "settings.integrations": "Edit" });
   const { formatRelativeTime } = useDateFormatter();
   const [, setParams] = useUrlParams();
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const fetcher = useFetcher();
+  const fetcher = useAction({
+    onSuccess: ({ data }) => {
+      if (!data) return;
+      const { count, to } = data;
+      if (to === "Skipped") {
+        toast.success(
+          count === 1
+            ? t`Skipped sync operation`
+            : t`Skipped ${count} sync operations`
+        );
+      } else {
+        toast.success(
+          count === 1
+            ? t`Queued sync operation for sync`
+            : t`Queued ${count} sync operations for sync`
+        );
+      }
+    }
+  });
   const isTransitioning = fetcher.state !== "idle";
 
   // The tab's data (operations, tie-out, reconciliation) lives in the
@@ -311,45 +352,43 @@ export function SyncActivity({
 
   const setStatusFilter = useCallback(
     (nextStatus: SyncOperationStatus | null) => {
-      setParams({
-        syncStatus: nextStatus ?? undefined,
-        syncPage: undefined
-      });
+      setParams({ syncStatus: nextStatus ?? undefined });
     },
     [setParams]
   );
 
-  const setPage = useCallback(
-    (nextPage: number) => {
-      setParams({
-        syncPage: nextPage > 1 ? String(nextPage) : undefined
-      });
-    },
-    [setParams]
-  );
+  // The first page comes from the loader; later pages load from the API
+  // route as the drawer body scrolls to the end of the table.
+  const syncRows = useInfiniteRows({
+    initialRows: operations,
+    infinite: {
+      dataKey: "operations",
+      nextCursor,
+      pageUrl: path.to.api.integrationSyncActivity(integrationId, status),
+      ignoreParams: ["tab"]
+    }
+  });
+  const { rows, hasMore, loadError, retry } = syncRows;
+  const endRef = useInfiniteScroll(syncRows, { root: "auto" });
 
   // Keep the detail drawer in sync with revalidated data: after a
   // transition the row's status updates (or the row leaves the current
   // filter, closing the drawer).
   const selectedOperation = useMemo(
-    () => operations.find((operation) => operation.id === selectedId) ?? null,
-    [operations, selectedId]
+    () => rows.find((operation) => operation.id === selectedId) ?? null,
+    [rows, selectedId]
   );
 
   const retryableIds = useMemo(
     () =>
-      operations
+      rows
         .filter(
           (operation) =>
             operation.status === "Failed" || operation.status === "Warning"
         )
         .map((operation) => operation.id),
-    [operations]
+    [rows]
   );
-
-  const totalPages = Math.max(1, Math.ceil(count / pageSize));
-  const from = count === 0 ? 0 : (page - 1) * pageSize + 1;
-  const to = Math.min(count, (page - 1) * pageSize + operations.length);
 
   return (
     <>
@@ -363,6 +402,7 @@ export function SyncActivity({
             <Button
               size="sm"
               variant={status === null ? "active" : "ghost"}
+              aria-pressed={status === null}
               onClick={() => setStatusFilter(null)}
             >
               <Trans>All</Trans>
@@ -372,6 +412,7 @@ export function SyncActivity({
                 key={filter}
                 size="sm"
                 variant={status === filter ? "active" : "ghost"}
+                aria-pressed={status === filter}
                 onClick={() => setStatusFilter(filter)}
               >
                 {filter}
@@ -432,7 +473,7 @@ export function SyncActivity({
         </div>
 
         <div className="w-full rounded-lg border border-border">
-          {operations.length === 0 ? (
+          {rows.length === 0 ? (
             <div className="flex w-full items-center justify-center py-16 text-sm text-muted-foreground">
               {status ? (
                 <Trans>No {status.toLowerCase()} sync operations</Trans>
@@ -469,12 +510,9 @@ export function SyncActivity({
                 </Tr>
               </Thead>
               <Tbody>
-                {operations.map((operation) => {
+                {rows.map((operation) => {
                   const transitions = getAvailableTransitions(operation.status);
-                  const entityReference = getEntityReference(
-                    operation,
-                    readableIds
-                  );
+                  const entityReference = getEntityReference(operation);
                   return (
                     <Tr
                       key={operation.id}
@@ -624,40 +662,31 @@ export function SyncActivity({
           )}
         </div>
 
-        <div className="flex w-full items-center justify-between">
+        <div
+          ref={endRef}
+          className="flex w-full items-center justify-between gap-3"
+        >
+          <div>
+            <InfiniteStatus
+              isLoading={hasMore}
+              loadError={loadError}
+              onRetry={retry}
+            />
+          </div>
           <p className="text-xs text-muted-foreground tabular-nums">
             {count === 0 ? (
               <Trans>0 operations</Trans>
             ) : (
               <Trans>
-                {from}–{to} of {count} operations
+                {rows.length} of {count} operations
               </Trans>
             )}
           </p>
-          <div className="flex items-center gap-1">
-            <IconButton
-              aria-label={t`Previous page`}
-              variant="ghost"
-              size="sm"
-              icon={<LuChevronLeft />}
-              isDisabled={page <= 1}
-              onClick={() => setPage(page - 1)}
-            />
-            <IconButton
-              aria-label={t`Next page`}
-              variant="ghost"
-              size="sm"
-              icon={<LuChevronRight />}
-              isDisabled={page >= totalPages}
-              onClick={() => setPage(page + 1)}
-            />
-          </div>
         </div>
       </DrawerBody>
 
       <SyncOperationDetailDrawer
         operation={selectedOperation}
-        readableIds={readableIds}
         canUpdate={canUpdate}
         isTransitioning={isTransitioning}
         onTransition={submitTransition}
@@ -666,11 +695,6 @@ export function SyncActivity({
     </>
   );
 }
-
-const driftAmountFormatter = new Intl.NumberFormat(undefined, {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2
-});
 
 /**
  * Warning banner + compact drift table for the latest weekly
@@ -681,7 +705,7 @@ const driftAmountFormatter = new Intl.NumberFormat(undefined, {
  * Compact tie-out status card, styled after the drift banner above it:
  * amber when any period × account cell carries a nonzero delta, quiet
  * otherwise. Links to the accounting module's tie-out page (which requires
- * accounting_view). Renders nothing when no tie-out rows exist.
+ * View on Sync Tie-Out). Renders nothing when no tie-out rows exist.
  */
 function TieOutSummary({
   tieOut
@@ -744,6 +768,8 @@ function ReconciliationDrift({
   lastReconciliation?: SyncReconciliationReport | null;
 }) {
   const { formatDateTime } = useDateFormatter();
+  // Journals post in the base currency, and so do the provider's totals.
+  const baseCurrency = useBaseCurrency();
 
   const drift = lastReconciliation?.drift ?? [];
   if (!lastReconciliation || drift.length === 0) return null;
@@ -814,10 +840,12 @@ function ReconciliationDrift({
                       </span>
                     </div>
                   </Td>
-                  <Td className="px-4 text-right text-sm tabular-nums">
-                    {entry.amount != null
-                      ? driftAmountFormatter.format(entry.amount)
-                      : "–"}
+                  <Td className="px-4 text-right text-sm">
+                    {entry.amount != null ? (
+                      <Money value={entry.amount} currency={baseCurrency} />
+                    ) : (
+                      "–"
+                    )}
                   </Td>
                   <Td className="px-4 text-right text-sm text-muted-foreground">
                     –
@@ -831,11 +859,14 @@ function ReconciliationDrift({
                     </Status>
                   </Td>
                   <Td className="px-4 text-sm">{entry.month}</Td>
-                  <Td className="px-4 text-right text-sm tabular-nums">
-                    {driftAmountFormatter.format(entry.carbonTotal)}
+                  <Td className="px-4 text-right text-sm">
+                    <Money value={entry.carbonTotal} currency={baseCurrency} />
                   </Td>
-                  <Td className="px-4 text-right text-sm tabular-nums">
-                    {driftAmountFormatter.format(entry.providerTotal)}
+                  <Td className="px-4 text-right text-sm">
+                    <Money
+                      value={entry.providerTotal}
+                      currency={baseCurrency}
+                    />
                   </Td>
                 </Tr>
               )
@@ -864,14 +895,12 @@ function Detail({
 
 function SyncOperationDetailDrawer({
   operation,
-  readableIds,
   canUpdate,
   isTransitioning,
   onTransition,
   onClose
 }: {
   operation: SyncActivityOperation | null;
-  readableIds?: Record<string, SyncOperationReference>;
   canUpdate: boolean;
   isTransitioning: boolean;
   onTransition: (ids: string[], to: "Pending" | "Skipped") => void;
@@ -883,7 +912,7 @@ function SyncOperationDetailDrawer({
   if (!operation) return null;
 
   const transitions = getAvailableTransitions(operation.status);
-  const entityReference = getEntityReference(operation, readableIds);
+  const entityReference = getEntityReference(operation);
   const hasMetadata =
     operation.metadata && Object.keys(operation.metadata).length > 0;
 

@@ -3,17 +3,17 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
 import type { ActionFunctionArgs } from "react-router";
 import { data } from "react-router";
-import { updateSupplierQuoteFavorite } from "~/modules/purchasing";
+import { updateSupplierQuoteFavorite } from "~/modules/purchasing/purchasing.service";
 import { favoriteSchema } from "~/types/validators";
 
 export async function action({ request }: ActionFunctionArgs) {
-  const { client, userId } = await requirePermissions(request, {
-    view: "purchasing"
+  const { client, userId } = await authorize(request, {
+    "purchasing.supplierQuotes": "View"
   });
 
   const validation = await validator(favoriteSchema).validate(
@@ -34,7 +34,7 @@ export async function action({ request }: ActionFunctionArgs) {
   if (result.error) {
     return data(
       {},
-      await flash(request, error(result, "Failed to favorite Quote"))
+      await flash(request, error(result.error, "Failed to favorite Quote"))
     );
   }
 

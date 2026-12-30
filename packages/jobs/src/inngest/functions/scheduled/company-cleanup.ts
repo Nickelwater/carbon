@@ -6,7 +6,8 @@ import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { fetchAllFromTable } from "@carbon/database";
 import type { KyselyDatabase } from "@carbon/database/client";
 import { STRIPE_BYPASS_COMPANY_IDS, STRIPE_BYPASS_USER_IDS } from "@carbon/env";
-import { chunkArray, isInternalEmail } from "@carbon/utils";
+import { chunkArray } from "@carbon/utils/arrays";
+import { isInternalEmail } from "@carbon/utils/const";
 import type { Kysely } from "kysely";
 import { getJobDatabaseClient } from "../../../db";
 import {
@@ -18,6 +19,7 @@ import {
   selectInactiveCompanies
 } from "./inactive-companies";
 import {
+  dropCompanyTables,
   purgeCompany,
   removeCompanyFiles,
   removeCompanySecrets
@@ -212,8 +214,8 @@ type CleanupTarget = Pick<CompanyCandidate, "id" | "name" | "companyGroupId">;
 
 /**
  * Delete each company with everything it owns: its storage bucket and legacy
- * files first, then its rows and Vault secrets in one transaction, then its
- * search index and audit log tables. `stillDue` is asked before the files go and
+ * files first, then its rows, Vault secrets and its search index and audit log
+ * tables in one transaction. `stillDue` is asked before the files go and
  * again inside the transaction, so a plan bought since the list was built stops
  * the delete. A company that cannot be deleted is logged and skipped; the table
  * catalog is read once for the whole list.
@@ -242,15 +244,12 @@ export async function deleteCompanies(
         continue;
       }
       // Outside the transaction: see `removeCompanyFiles`.
-      const failures = await removeCompanyFiles(serviceRole, company.id);
-      if (failures.length > 0) {
-        for (const failure of failures) {
-          logger.error("Failed to remove company {failurePart}", {
-            failurePart: failure.part,
-            ...company,
-            error: failure.error
-          });
-        }
+      const filesError = await removeCompanyFiles(serviceRole, company.id);
+      if (filesError) {
+        logger.error("Failed to remove company bucket", {
+          ...company,
+          error: filesError
+        });
         results.push({ id: company.id, deleted: false });
         continue;
       }
@@ -258,6 +257,7 @@ export async function deleteCompanies(
         if (!(await stillDue(trx, company.id))) return false;
         await purgeCompany(trx, catalog, company.id, { replica });
         await removeCompanySecrets(trx, company.id);
+        await dropCompanyTables(trx, company.id);
         return true;
       });
       if (!purged) {
@@ -271,20 +271,6 @@ export async function deleteCompanies(
       continue;
     }
 
-    // Per-company tables, named after the company and so outside the catalog.
-    for (const fn of [
-      "drop_company_search_index",
-      "drop_audit_log_table"
-    ] as const) {
-      const { error } = await serviceRole.rpc(fn, { p_company_id: company.id });
-      if (error) {
-        logger.error("Failed to run {fn} for a deleted company", {
-          fn,
-          ...company,
-          error
-        });
-      }
-    }
     logger.info("Deleted company", company);
     results.push({ id: company.id, deleted: true });
   }

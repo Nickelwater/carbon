@@ -25,22 +25,25 @@ import {
 import { useNavigate } from "react-router";
 import { DateTime, EmployeeAvatar, Hyperlink, New, Table } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
+import { useLineItemRows } from "~/components/LineItemRows";
 import { ConfirmDelete } from "~/components/Modals";
+import type { InfiniteOptions } from "~/components/Table";
 import { usePermissions } from "~/hooks";
 import { useCustomColumns } from "~/hooks/useCustomColumns";
 import { usePeople, useSuppliers } from "~/stores";
 import { path } from "~/utils/path";
+import { PurchasingRFQStatus } from ".";
 import { purchasingRfqStatusType } from "../../purchasing.models";
 import type { PurchasingRFQ } from "../../types";
-import { PurchasingRFQStatus } from ".";
 
 type PurchasingRFQsTableProps = {
   data: PurchasingRFQ[];
   count: number;
+  infinite: InfiniteOptions;
 };
 
 const PurchasingRFQsTable = memo(
-  ({ data, count }: PurchasingRFQsTableProps) => {
+  ({ data, count, infinite }: PurchasingRFQsTableProps) => {
     const { t } = useLingui();
     const permissions = usePermissions();
     const navigate = useNavigate();
@@ -67,6 +70,7 @@ const PurchasingRFQsTable = memo(
             </HStack>
           ),
           meta: {
+            mobile: "P1",
             icon: <LuBookMarked />
           }
         },
@@ -95,6 +99,7 @@ const PurchasingRFQsTable = memo(
             );
           },
           meta: {
+            mobile: "P3",
             icon: <LuContainer />,
             filter: {
               type: "static",
@@ -115,6 +120,7 @@ const PurchasingRFQsTable = memo(
             return <PurchasingRFQStatus status={status} />;
           },
           meta: {
+            mobile: "P2",
             filter: {
               type: "static",
               options: purchasingRfqStatusType.map((status) => ({
@@ -133,6 +139,9 @@ const PurchasingRFQsTable = memo(
             <DateTime value={item.getValue<string>()} variant="date" />
           ),
           meta: {
+            filter: {
+              type: "dateRange"
+            },
             icon: <LuCalendar />
           }
         },
@@ -143,6 +152,9 @@ const PurchasingRFQsTable = memo(
             <DateTime value={item.getValue<string>()} variant="date" />
           ),
           meta: {
+            filter: {
+              type: "dateRange"
+            },
             icon: <LuCalendar />
           }
         },
@@ -252,7 +264,7 @@ const PurchasingRFQsTable = memo(
           <MenuItem
             shortcut={MENU_ITEM_SHORTCUTS.delete}
             destructive
-            disabled={!permissions.can("delete", "purchasing")}
+            disabled={!permissions.has({ "purchasing.rfqs": "Full" })}
             onClick={() => {
               setSelectedPurchasingRFQ(row);
               deletePurchasingRFQModal.onOpen();
@@ -265,12 +277,16 @@ const PurchasingRFQsTable = memo(
       );
     }, [deletePurchasingRFQModal, navigate, permissions]);
 
+    const lineItemRows = useLineItemRows<PurchasingRFQ>("purchasing-rfqs");
+
     return (
       <>
         <Table<PurchasingRFQ>
           count={count}
           columns={columns}
           data={data}
+          {...lineItemRows}
+          infinite={infinite}
           defaultColumnPinning={{
             left: ["rfqId"]
           }}
@@ -280,7 +296,7 @@ const PurchasingRFQsTable = memo(
             updatedBy: false
           }}
           primaryAction={
-            permissions.can("create", "purchasing") && (
+            permissions.has({ "purchasing.rfqs": "Create" }) && (
               <New label={t`RFQ`} to={path.to.newPurchasingRFQ} />
             )
           }
@@ -297,11 +313,9 @@ const PurchasingRFQsTable = memo(
             text={`Are you sure you want to delete ${selectedPurchasingRFQ.rfqId!}? This cannot be undone.`}
             onCancel={() => {
               deletePurchasingRFQModal.onClose();
-              setSelectedPurchasingRFQ(null);
             }}
             onSubmit={() => {
               deletePurchasingRFQModal.onClose();
-              setSelectedPurchasingRFQ(null);
             }}
           />
         )}

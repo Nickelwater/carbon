@@ -1,12 +1,13 @@
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import type { Database } from "@carbon/database";
 import { trigger } from "@carbon/jobs";
+import { getLogger } from "@carbon/logger";
 import { NotificationEvent } from "@carbon/notifications";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ActionFunctionArgs } from "react-router";
-import { rewireSamplingPlansToActiveInspectionDocument } from "~/modules/quality";
 import { inspectionDocumentStatus } from "~/modules/production/production.models";
+import { rewireSamplingPlansToActiveInspectionDocument } from "~/modules/quality/inspectionDocumentVersioning";
 import {
   canApproveRequest,
   createApprovalRequest,
@@ -15,7 +16,7 @@ import {
   getLatestApprovalRequestForDocument,
   hasPendingApproval,
   isApprovalRequired
-} from "~/modules/shared";
+} from "~/modules/shared/shared.service";
 
 type DocRow = { id: string; status: string | null };
 
@@ -80,7 +81,10 @@ async function processToActive(
           from: userId
         });
       } catch (e) {
-        console.error("Failed to trigger approval notification", e);
+        getLogger("erp", "inspection-update").error(
+          "Failed to trigger approval notification",
+          { error: e }
+        );
       }
     }
 
@@ -179,8 +183,8 @@ async function cancelPendingApprovalsForArchiveOrDraft(
 }
 
 export async function action({ request }: ActionFunctionArgs) {
-  const { client, companyId, userId } = await requirePermissions(request, {
-    update: "quality"
+  const { client, companyId, userId } = await authorize(request, {
+    "quality.inspectionPlans": "Edit"
   });
 
   const serviceRole = getCarbonServiceRole();

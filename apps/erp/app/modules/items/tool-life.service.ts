@@ -146,7 +146,8 @@ export async function adjustToolLife(
   return client.rpc("adjust_tool_life", {
     p_tool_readable_id: args.toolReadableId,
     p_company_id: args.companyId,
-    p_tracked_entity_id: args.trackedEntityId ?? null,
+    // Postgres accepts NULL for pooled tools. Generated RPC types omit argument nullability.
+    p_tracked_entity_id: (args.trackedEntityId ?? null) as string,
     p_new_remaining: args.newRemaining,
     p_reason: args.reason,
     p_user_id: args.userId

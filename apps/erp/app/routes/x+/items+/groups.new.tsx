@@ -3,33 +3,29 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
-import { useCloseRoute } from "@carbon/react";
-import { redirect } from "@carbon/utils";
+import { useRouteDialog } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { data } from "react-router";
-import {
-  itemPostingGroupValidator,
-  upsertItemPostingGroup
-} from "~/modules/items";
+import { itemPostingGroupValidator } from "~/modules/items/items.models";
+import { upsertItemPostingGroup } from "~/modules/items/items.service";
 import { ItemPostingGroupForm } from "~/modules/items/ui/ItemPostingGroups";
 import { setCustomFields } from "~/utils/form";
 import { getParams, path } from "~/utils/path";
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  await requirePermissions(request, {
-    create: "parts"
-  });
+  await authorize(request, { "parts.itemGroups": "Create" });
 
   return null;
 }
 
 export async function action({ request }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    create: "parts"
+  const { client, companyId, userId } = await authorize(request, {
+    "parts.itemGroups": "Create"
   });
 
   const formData = await request.formData();
@@ -43,7 +39,6 @@ export async function action({ request }: ActionFunctionArgs) {
     return validationError(validation.error);
   }
 
-  // biome-ignore lint/correctness/noUnusedVariables: suppressed due to migration
   const { id, ...rest } = validation.data;
 
   const insertItemPostingGroup = await upsertItemPostingGroup(client, {
@@ -66,10 +61,7 @@ export async function action({ request }: ActionFunctionArgs) {
   if (!itemPostingGroupId) {
     return data(
       {},
-      await flash(
-        request,
-        error(insertItemPostingGroup, "Failed to insert item group")
-      )
+      await flash(request, error(null, "Failed to insert item group"))
     );
   }
 
@@ -82,7 +74,7 @@ export async function action({ request }: ActionFunctionArgs) {
 }
 
 export default function NewItemPostingGroupsRoute() {
-  const closeRoute = useCloseRoute();
+  const dialog = useRouteDialog();
   const initialValues = {
     name: "",
     description: ""
@@ -90,7 +82,8 @@ export default function NewItemPostingGroupsRoute() {
 
   return (
     <ItemPostingGroupForm
-      onClose={() => closeRoute()}
+      open={dialog.open}
+      onClose={dialog.close}
       initialValues={initialValues}
     />
   );

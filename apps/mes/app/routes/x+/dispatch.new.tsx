@@ -3,25 +3,29 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
 import { trigger } from "@carbon/jobs";
 import { getLogger } from "@carbon/logger";
 import { NotificationEvent } from "@carbon/notifications";
-import { datetime, redirect } from "@carbon/utils";
+import { datetime } from "@carbon/utils/datetime";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs } from "react-router";
 import { data } from "react-router";
-import { maintenanceDispatchValidator } from "~/services/models";
-import { endProductionEventsByWorkCenter } from "~/services/operations.service";
-import { path } from "~/utils/path";
+import { maintenanceDispatchValidator } from "#/services/models";
+import {
+  endProductionEventsByWorkCenter,
+  postEndedProductionEvents
+} from "#/services/operations.service";
+import { path } from "#/utils/path";
 
 const log = getLogger("mes");
 
 export async function action({ request }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { companyId, userId } = await requirePermissions(request, {});
+  const { companyId, userId } = await authorize(request, {});
 
   const formData = await request.formData();
   const validation = await validator(maintenanceDispatchValidator).validate(
@@ -65,7 +69,7 @@ export async function action({ request }: ActionFunctionArgs) {
     failureModes.error ||
     (failureModes.data ?? []).length !== failureModeIds.length
   ) {
-    log.warn("Dispatch references records outside the company", {
+    log.warning("Dispatch references records outside the company", {
       companyId,
       workCenterId: validation.data.workCenterId,
       failureModeIds,
@@ -73,7 +77,13 @@ export async function action({ request }: ActionFunctionArgs) {
     });
     return data(
       {},
-      await flash(request, error(null, "Work center or failure mode not found"))
+      await flash(
+        request,
+        error(
+          workCenter.error ?? failureModes.error ?? null,
+          "Work center or failure mode not found"
+        )
+      )
     );
   }
   const locationId = workCenter.data.locationId ?? undefined;
@@ -145,13 +155,27 @@ export async function action({ request }: ActionFunctionArgs) {
     );
   }
 
-  // End all production events for the work center if oeeImpact is Down
+  // End all production events for the work center if oeeImpact is Down,
+  // and post them as any ended event posts.
   if (validation.data.oeeImpact === "Down") {
-    await endProductionEventsByWorkCenter(serviceRole, {
+    const ended = await endProductionEventsByWorkCenter(serviceRole, {
       workCenterId: validation.data.workCenterId,
       companyId,
       endTime: datetime.timestamp()
     });
+    if (ended.error) {
+      log.error("Failed to end the work center's production events", {
+        companyId,
+        workCenterId: validation.data.workCenterId,
+        error: ended.error
+      });
+    } else {
+      await postEndedProductionEvents(serviceRole, {
+        companyId,
+        userId,
+        ids: ended.data.map((event) => event.id)
+      });
+    }
   }
 
   // Send notification based on failure mode type

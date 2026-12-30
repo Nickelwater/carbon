@@ -2,15 +2,18 @@
 // Carbon Enterprise file, licensed only under the Carbon Commercial License
 // (packages/ee/LICENSE). Not AGPL. Running, modifying, or copying it beyond those terms requires a commercial license.
 
-import type {
-  CatalogAction,
-  CatalogEntity,
-  CatalogEvent,
-  CatalogOperation,
-  WorkflowCatalog
+import {
+  type CatalogAction,
+  type CatalogEntity,
+  type CatalogEvent,
+  type CatalogIntegration,
+  type CatalogOperation,
+  gateOn,
+  type WorkflowCatalog
 } from "../definition/catalog";
 import {
   WORKFLOW_ACTION_CATALOG,
+  WORKFLOW_INTEGRATION_CATALOG,
   WORKFLOW_OPERATION_CATALOG
 } from "./actions.generated";
 import {
@@ -22,6 +25,7 @@ import { REGISTRY_ENTRIES } from "./entities";
 import {
   WORKFLOW_ENTITIES,
   WORKFLOW_ENTITY_ENUMS,
+  WORKFLOW_ENTITY_PAGES,
   WORKFLOW_EVENTS
 } from "./events.generated";
 
@@ -34,8 +38,8 @@ const ENTITIES: Map<string, CatalogEntity> = new Map(
   Object.entries(WORKFLOW_ENTITIES).map(([name, properties]) => {
     const entry = REGISTRY_ENTRIES[name];
     const base: CatalogEntity = { name, properties };
-    if (entry?.permission !== undefined)
-      base.permission = { module: entry.permission, action: "view" };
+    const page = WORKFLOW_ENTITY_PAGES[name];
+    if (page !== undefined) base.permission = gateOn(page, "View");
     if (entry?.describe !== undefined) base.descriptions = entry.describe;
     if (entry?.display !== undefined) base.display = entry.display;
     return [name, base];
@@ -46,6 +50,13 @@ const ACTIONS: Map<string, CatalogAction> = new Map(
   Object.entries(WORKFLOW_ACTION_CATALOG).map(([id, action]) => [
     id,
     { id, ...action }
+  ])
+);
+
+const INTEGRATIONS: Map<string, CatalogIntegration> = new Map(
+  Object.entries(WORKFLOW_INTEGRATION_CATALOG).map(([id, integration]) => [
+    id,
+    { id, ...integration }
   ])
 );
 
@@ -105,6 +116,8 @@ export function createWorkflowCatalog(
       if (base === undefined || extra === undefined) return base;
       return { ...base, inputs: merge(base.inputs, extra) };
     },
+    // No overlay: a custom field belongs to a Carbon entity, never to a vendor's form.
+    getIntegration: (id) => INTEGRATIONS.get(id),
     getOperation: (id) => OPERATIONS.get(id),
     getEnum: (entity, property) =>
       ENUMS.get(entity)?.[property] ?? overlay.enums[entity]?.[property],
@@ -118,9 +131,12 @@ export function createWorkflowCatalog(
 }
 
 /** How a job-side action is actually run. Kept off `CatalogAction`, which the validator reads. */
-export function getActionRoute(
-  id: string
-): { call?: string; update?: { entity: string } } | undefined {
+export function getActionRoute(id: string):
+  | {
+      call?: string;
+      update?: { entity: string };
+    }
+  | undefined {
   const action = WORKFLOW_ACTION_CATALOG[id];
   if (action === undefined) return undefined;
   return {
@@ -128,3 +144,5 @@ export function getActionRoute(
     ...(action.update === undefined ? {} : { update: action.update })
   };
 }
+
+export { integrationStepId } from "../definition/catalog";

@@ -93,7 +93,6 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
     }
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   useEffect(() => {
     if (
       filter.filter.type === "fetcher" &&
@@ -110,6 +109,7 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
 
       setLoading(false);
     }
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
   }, [fetcher.data, filter.filter.type]);
 
   const makeLabel = (v: string) => {
@@ -123,6 +123,9 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
       return typeof node === "string" ? node : reactNodeToString(node);
     }
   };
+
+  const filterHeader = filter.header;
+  const filterValue = makeLabel(value);
 
   return (
     <HStack spacing={0}>
@@ -168,6 +171,7 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
               value={input}
               onValueChange={setInput}
               placeholder={t`Search...`}
+              aria-label={t`Search filters`}
               className="h-9"
             />
             <CommandEmpty>
@@ -201,7 +205,7 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
         </PopoverContent>
       </Popover>
       <Button
-        aria-label={t`Remove filter`}
+        aria-label={t`Remove filter ${filterHeader}: ${filterValue}`}
         className="rounded-l-none before:rounded-l-none border-l-0 px-1 w-6"
         size="sm"
         variant="secondary"

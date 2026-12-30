@@ -3,38 +3,48 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
+import { trackedEntityStatus } from "@carbon/database/lifecycle";
 import { dispositionInspection } from "@carbon/database/quality";
 import { validationError, validator } from "@carbon/form";
-import { serverFns } from "@carbon/server-functions";
-import { redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs } from "react-router";
-import { getDatabaseClient } from "~/services/database.server";
-import { inspectionDispositionValidator } from "~/services/models";
+import { getDatabaseClient } from "#/services/database.server";
+import { erpPosting } from "#/services/erp";
 import {
+  correctionIdOfTarget,
+  inspectionDispositionValidator
+} from "#/services/models";
+import {
+  abilityBlockRefusal,
   finishJobOperation,
   insertScrapQuantity
-} from "~/services/operations.service";
+} from "#/services/operations.service";
 import {
+  checkRequiredScans,
+  checkStrictBackflush,
   createInspectionRejectionIssue,
   getInspectionOutcomeState,
-  getSerialCompletionCandidates,
   postBulkCompletion,
   postSerialCompletions
-} from "~/services/quality.server";
-import { path } from "~/utils/path";
+} from "#/services/quality.server";
+import { getSerialCompletionCandidates } from "#/utils/inspectionOutcome";
+import { readOrigin, withOrigin } from "#/utils/origin";
+import { path } from "#/utils/path";
 
-// One decision surface: the quality verdict carries its physical outcome.
-// Accept completes the remaining lot; Reject/Partial split the failed set
-// between Scrap (reason) and Rework (upstream target via trigger-rework's
-// routing clone — the cloned Inspection op re-inspects for free) — or record
-// only. The disposition is one-shot (requireOpen): postings can never re-run.
+/**
+ * One decision surface: the quality verdict carries its physical outcome.
+ * Accept completes the remaining lot; Reject/Partial split the failed set
+ * between Scrap (reason) and Rework (upstream target via trigger-rework's
+ * routing clone — the cloned Inspection op re-inspects for free) — or record
+ * only. The disposition is one-shot (requireOpen): postings can never re-run.
+ */
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    update: "quality"
+  const { client, companyId, userId } = await authorize(request, {
+    "quality.inspections": "Edit"
   });
   const { id } = params;
   if (!id) throw new Error("id is required");
@@ -63,7 +73,9 @@ export async function action({ request, params }: ActionFunctionArgs) {
     laborProductionEventId,
     machineProductionEventId
   };
-  const returnTo = path.to.inspection(operationId);
+  // The page the inspection was opened from; Back keeps returning there.
+  const origin = readOrigin(formData);
+  const returnTo = withOrigin(path.to.inspection(operationId), origin);
   const fail = async (err: unknown, message: string): Promise<never> => {
     throw redirect(returnTo, await flash(request, error(err, message)));
   };
@@ -96,6 +108,14 @@ export async function action({ request, params }: ActionFunctionArgs) {
   const state = stateResult.data;
   if (state.jobOperationId !== operationId) {
     return fail(null, "Operation does not match the inspection lot");
+  }
+  const refusal = await abilityBlockRefusal(serviceRole, {
+    operationId: state.jobOperationId,
+    employeeId: userId,
+    companyId
+  });
+  if (refusal) {
+    return fail(null, refusal);
   }
 
   const inspectedCount = state.samples.filter(
@@ -132,6 +152,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
     inspectionSampleId: string | null;
   }[] = [];
   let completionQuantity = 0;
+  let acceptedUnitIds: string[] | undefined;
   const scrapTotal = state.requiresSerialTracking
     ? scrapEntityIds.length
     : (validation.data.scrapQuantity ?? 0);
@@ -160,11 +181,18 @@ export async function action({ request, params }: ActionFunctionArgs) {
       }
     }
     if (decision === "Accept") {
-      completionCandidates = getSerialCompletionCandidates(state, {
-        includePending: true,
-        includeSampleless: true,
-        excludeEntityIds: failedEntityIds
-      });
+      const accepted = getSerialCompletionCandidates(
+        { ...state, entityEligible: (id) => state.entityEligible(id, true) },
+        {
+          includePending: true,
+          includeSampleless: true,
+          excludeEntityIds: failedEntityIds
+        }
+      );
+      acceptedUnitIds = accepted.map((unit) => unit.trackedEntityId);
+      completionCandidates = accepted.filter((unit) =>
+        state.entityEligible(unit.trackedEntityId)
+      );
     } else if (decision === "Partial") {
       completionCandidates = getSerialCompletionCandidates(state, {
         includePending: false,
@@ -204,6 +232,32 @@ export async function action({ request, params }: ActionFunctionArgs) {
     );
   }
 
+  // Required scans: the units this decision completes must hold their
+  // tracked parts. Refuse before the lot closes; a closed lot cannot be
+  // dispositioned again.
+  const scanCheck = await checkRequiredScans(serviceRole, {
+    jobOperationId: state.jobOperationId,
+    quantity: completionQuantity,
+    requiresSerialTracking: state.requiresSerialTracking,
+    trackedEntityIds: completionCandidates.map((c) => c.trackedEntityId),
+    companyId
+  });
+  if (scanCheck.message) {
+    return fail(scanCheck.error, scanCheck.message);
+  }
+
+  // Strict backflush: refuse before the lot closes; a closed lot cannot be
+  // dispositioned again.
+  const backflushCheck = await checkStrictBackflush({
+    jobOperationId: state.jobOperationId,
+    quantity: completionQuantity + (scrapReasonId ? scrapTotal : 0),
+    companyId,
+    userId
+  });
+  if (backflushCheck.error) {
+    return fail(backflushCheck.error, backflushCheck.message!);
+  }
+
   // ---------------------------------------------------------------
   // 2. Close the lot FIRST — the one-shot requireOpen update is the
   //    serialization point; a concurrent second POST dies here before
@@ -214,6 +268,10 @@ export async function action({ request, params }: ActionFunctionArgs) {
     decision,
     companyId,
     dispositionedBy: userId,
+    serialAcceptance: acceptedUnitIds
+      ? { acceptedUnitIds, failedUnitIds: [...failedEntityIds] }
+      : undefined,
+    requireSource: "Job Operation",
     requireOpen: true
   });
   if (dispositionResult.error) {
@@ -233,6 +291,8 @@ export async function action({ request, params }: ActionFunctionArgs) {
       const completions = await postSerialCompletions(serviceRole, {
         candidates: completionCandidates,
         jobOperationId: state.jobOperationId,
+        jobMakeMethodId: state.operation.jobMakeMethodId,
+        workCenterId: state.operation.workCenterId,
         inspectionId: id,
         eventIds,
         companyId,
@@ -286,38 +346,51 @@ export async function action({ request, params }: ActionFunctionArgs) {
         .from("trackedEntity")
         .update({ status: "Rejected" })
         .in("id", scrapEntityIds)
-        .eq("companyId", companyId);
+        .eq("companyId", companyId)
+        .in("status", trackedEntityStatus.from("Rejected"));
       if (flip.error) {
         warnings.push("failed to mark scrapped units Rejected");
       }
     }
 
-    const backflush = await serverFns
-      .system({ db: getDatabaseClient(), companyId, userId })
-      .invoke("issue", {
+    const backflush = await erpPosting(
+      "issue",
+      { companyId, userId },
+      {
         id: state.jobOperationId,
         type: "jobOperation",
         quantity: scrapTotal
-      });
+      }
+    );
     if (backflush.error) {
       warnings.push("failed to issue materials for scrap");
     }
   }
 
   if (reworkTotal > 0 && targetOperationId && reworkReason) {
-    const rework = await serverFns
-      .system({ db: getDatabaseClient(), companyId, userId })
-      .invoke("trigger-rework", {
-        jobId: state.jobId,
-        triggeredAtJobOperationId: state.jobOperationId,
-        targetJobOperationId: targetOperationId,
-        reason: reworkReason,
-        quantity: reworkTotal,
-        trackedEntityIds: state.requiresSerialTracking
-          ? reworkEntityIds
-          : undefined,
-        inspectionId: id
-      });
+    // The target is an earlier operation, or one of the part's corrections.
+    const jobCorrectionId = correctionIdOfTarget(targetOperationId);
+    const shared = {
+      jobId: state.jobId,
+      triggeredAtJobOperationId: state.jobOperationId,
+      reason: reworkReason,
+      quantity: reworkTotal,
+      trackedEntityIds: state.requiresSerialTracking
+        ? reworkEntityIds
+        : undefined,
+      inspectionId: id
+    };
+    const rework = jobCorrectionId
+      ? await erpPosting(
+          "trigger-correction",
+          { companyId, userId },
+          { ...shared, jobCorrectionId }
+        )
+      : await erpPosting(
+          "trigger-rework",
+          { companyId, userId },
+          { ...shared, targetJobOperationId: targetOperationId }
+        );
     if (rework.error) {
       return fail(
         rework.error,
@@ -325,12 +398,14 @@ export async function action({ request, params }: ActionFunctionArgs) {
       );
     }
 
-    const recalculated = await serverFns
-      .system({ db: getDatabaseClient(), companyId, userId })
-      .invoke("recalculate", {
+    const recalculated = await erpPosting(
+      "recalculate",
+      { companyId, userId },
+      {
         type: "jobRequirements",
         id: state.jobId
-      });
+      }
+    );
     if (recalculated.error) {
       warnings.push("failed to recalculate job requirements");
     }
@@ -359,15 +434,11 @@ export async function action({ request, params }: ActionFunctionArgs) {
         state.operation.operationQuantity ??
         0);
   if (willBeFinished) {
-    const finishResult = await finishJobOperation(
-      serviceRole,
-      getDatabaseClient(),
-      {
-        jobOperationId: state.jobOperationId,
-        userId,
-        companyId
-      }
-    );
+    const finishResult = await finishJobOperation(serviceRole, {
+      jobOperationId: state.jobOperationId,
+      userId,
+      companyId
+    });
     if (finishResult.error) {
       warnings.push("failed to finish the operation");
     }
@@ -391,7 +462,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
 
   if (warnings.length > 0) {
     throw redirect(
-      willBeFinished ? path.to.operations : returnTo,
+      willBeFinished ? (origin ?? path.to.operations) : returnTo,
       await flash(
         request,
         error(null, `${message}, but ${warnings.join("; ")}`)
@@ -400,7 +471,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
   }
 
   throw redirect(
-    willBeFinished ? path.to.operations : returnTo,
+    willBeFinished ? (origin ?? path.to.operations) : returnTo,
     await flash(request, success(message))
   );
 }

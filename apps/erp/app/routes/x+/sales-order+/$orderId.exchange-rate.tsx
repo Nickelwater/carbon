@@ -3,23 +3,23 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
-import { redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs } from "react-router";
-import { getExchangeRate } from "~/modules/accounting";
+import { getExchangeRate } from "~/modules/accounting/accounting.service";
+import { isSalesOrderLocked } from "~/modules/sales/sales.models";
 import {
   getSalesOrder,
-  isSalesOrderLocked,
   updateSalesOrderExchangeRate
-} from "~/modules/sales";
+} from "~/modules/sales/sales.service";
 import { requireUnlocked } from "~/utils/lockedGuard.server";
 import { path } from "~/utils/path";
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId } = await requirePermissions(request, {
-    view: "sales"
+  const { client, companyId } = await authorize(request, {
+    "sales.salesOrders": "View"
   });
   const { orderId } = params;
   if (!orderId) throw new Error("Could not find orderId");

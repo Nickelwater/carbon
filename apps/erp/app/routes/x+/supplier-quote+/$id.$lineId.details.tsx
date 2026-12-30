@@ -3,31 +3,33 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, notFound } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
 import { getLogger } from "@carbon/logger";
 import type { JSONContent } from "@carbon/react";
-import { useRouteData } from "@carbon/react";
-import { redirect } from "@carbon/utils";
+import { RecordOutlet, useRouteData } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import { Fragment } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { Outlet, useLoaderData, useParams } from "react-router";
+import { useLoaderData, useParams } from "react-router";
 import { DeferredFiles } from "~/components";
-import type {
-  SupplierQuote,
-  SupplierQuoteLinePrice
-} from "~/modules/purchasing";
+import {
+  isSupplierQuoteLocked,
+  supplierQuoteLineValidator
+} from "~/modules/purchasing/purchasing.models";
 import {
   getSupplierInteractionLineDocuments,
   getSupplierQuote,
   getSupplierQuoteLine,
   getSupplierQuoteLinePrices,
-  isSupplierQuoteLocked,
-  supplierQuoteLineValidator,
   upsertSupplierQuoteLine
-} from "~/modules/purchasing";
+} from "~/modules/purchasing/purchasing.service";
+import type {
+  SupplierQuote,
+  SupplierQuoteLinePrice
+} from "~/modules/purchasing/types";
 import {
   SupplierInteractionLineDocuments,
   SupplierInteractionLineNotes
@@ -36,7 +38,7 @@ import {
   SupplierQuoteLineForm,
   SupplierQuoteLinePricing
 } from "~/modules/purchasing/ui/SupplierQuote";
-import type { MethodItemType } from "~/modules/shared";
+import type { MethodItemType } from "~/modules/shared/types";
 import { setCustomFields } from "~/utils/form";
 import { requireUnlocked } from "~/utils/lockedGuard.server";
 import { path } from "~/utils/path";
@@ -44,8 +46,8 @@ import { path } from "~/utils/path";
 const logger = getLogger("erp", "supplier-quote-line-details");
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { companyId } = await requirePermissions(request, {
-    view: "purchasing"
+  const { companyId } = await authorize(request, {
+    "purchasing.supplierQuotes": "View"
   });
 
   const { id, lineId } = params;
@@ -91,16 +93,16 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, userId } = await requirePermissions(request, {
-    create: "purchasing"
+  const { client, userId } = await authorize(request, {
+    "purchasing.supplierQuotes": "Create"
   });
 
   const { id, lineId } = params;
   if (!id) throw new Error("Could not find id");
   if (!lineId) throw new Error("Could not find lineId");
 
-  const { client: viewClient } = await requirePermissions(request, {
-    view: "purchasing"
+  const { client: viewClient } = await authorize(request, {
+    "purchasing.supplierQuotes": "View"
   });
   const quote = await getSupplierQuote(viewClient, id);
   await requireUnlocked({
@@ -210,7 +212,7 @@ export default function SupplierQuoteLine() {
         )}
       </DeferredFiles>
 
-      <Outlet />
+      <RecordOutlet />
     </Fragment>
   );
 }

@@ -3,11 +3,11 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
-import { updateConsoleSetting } from "@carbon/ee/console.server";
-import { companyHasFeature } from "@carbon/ee/plan.server";
+import { SUBJECT_RULES } from "@carbon/ee/permission-grants";
 import { validator } from "@carbon/form";
+import { useAction } from "@carbon/query";
 import {
   Badge,
   Button,
@@ -17,7 +17,6 @@ import {
   CardHeader,
   CardTitle,
   Copy,
-  Heading,
   HStack,
   Modal,
   ModalBody,
@@ -31,21 +30,19 @@ import {
   toast,
   VStack
 } from "@carbon/react";
-import { redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
-import { Trans } from "@lingui/react/macro";
-import { useCallback, useEffect, useState } from "react";
+import { Trans, useLingui } from "@lingui/react/macro";
+import { useCallback, useState } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { useFetcher, useLoaderData } from "react-router";
+import { useLoaderData } from "react-router";
+import { z } from "zod";
+import { zfd } from "zod-form-data";
+import { SettingsPage, SettingsPageHeading } from "~/components/SettingsPage";
 import { UpgradeOverlayUpgradeButton } from "~/components/UpgradeOverlay";
 import { usePlanGate } from "~/hooks/usePlanGate";
-import {
-  getCompanySettings,
-  payPeriodSettingsValidator,
-  updatePayPeriodSettings,
-  updateTimeCardSetting
-} from "~/modules/settings";
-import { getDatabaseClient } from "~/services/database.server";
+import { settingsToggle } from "~/modules/settings/settings.models";
+import { updatePayPeriodSettings } from "~/modules/settings/settings.service";
 import type { Handle } from "~/utils/handle";
 import { path } from "~/utils/path";
 
@@ -55,11 +52,9 @@ export const handle: Handle = {
 };
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "settings"
-  });
+  const { api } = await authorize(request, { "settings.people": "View" });
 
-  const companySettings = await getCompanySettings(client, companyId);
+  const companySettings = await api.settings.getCompanySettings({});
 
   if (!companySettings.data)
     throw redirect(
@@ -72,24 +67,30 @@ export async function loader({ request }: LoaderFunctionArgs) {
   return { companySettings: companySettings.data };
 }
 
-export async function action({ request }: ActionFunctionArgs) {
-  const { client, companyId, userId } = await requirePermissions(request, {
-    update: "settings"
-  });
+// One switch per setting, told apart by its intent. The Timecards switch
+// moved to Settings → Time. Pay period stays here: the punch grid reads it.
+const peopleSettingsForm = z.discriminatedUnion("intent", [
+  settingsToggle("console", "consoleEnabled")
+]);
 
-  const formData = await request.formData();
-  const intent = formData.get("intent");
-  const enabled = formData.get("enabled") === "true";
+const payPeriodForm = z.object({
+  intent: z.literal("payPeriod"),
+  payPeriodLengthDays: zfd.numeric(
+    z.number().refine((n) => n === 7 || n === 14, {
+      message: "Pay period must be 7 or 14 days"
+    })
+  ),
+  payPeriodAnchorDate: z.string().min(1, { message: "Anchor date is required" })
+});
 
-  if (intent === "timeCard") {
-    const update = await updateTimeCardSetting(client, companyId, enabled);
-    if (update.error) return { success: false, message: update.error.message };
-    return { success: true, message: "Timecard settings updated" };
-  }
-
+export async function action(args: ActionFunctionArgs) {
+  const intent = (await args.request.clone().formData()).get("intent");
   if (intent === "payPeriod") {
-    const validation = await validator(payPeriodSettingsValidator).validate(
-      formData
+    const { client, companyId } = await authorize(args.request, {
+      "settings.people": "Edit"
+    });
+    const validation = await validator(payPeriodForm).validate(
+      await args.request.formData()
     );
     if (validation.error) {
       return { success: false, message: "Invalid pay period settings" };
@@ -102,77 +103,45 @@ export async function action({ request }: ActionFunctionArgs) {
     return { success: true, message: "Pay period settings updated" };
   }
 
-  if (intent === "console") {
-    // Enterprise: console (kiosk) mode is gated. `companyHasFeature` blocks the
-    // Community edition outright and applies the plan check on Cloud.
-    const hasConsole = await companyHasFeature(client, companyId, {
-      feature: "PERMISSIONS"
-    });
-    if (!hasConsole) {
-      return {
-        success: false,
-        message: "Console mode requires the Business plan"
-      };
-    }
-
-    const update = await updateConsoleSetting(
-      client,
-      getDatabaseClient(),
-      companyId,
-      enabled,
-      userId
-    );
-
-    if (update.error) return { success: false, message: update.error.message };
-
-    // A PIN generated for the enabling user is returned ONCE here — it is
-    // stored hashed and can never be read back.
-    if (update.pin) {
-      return {
-        success: true,
-        message: "Console mode enabled",
-        pin: update.pin
-      };
-    }
-
-    // Console mode is on; only the enabling user's PIN is missing.
-    if (update.pinError) {
-      return {
-        success: false,
-        message: `Console mode enabled, but ${update.pinError.toLowerCase()}. Set one from Users → Employees → Set Console PIN.`
-      };
-    }
-
-    return { success: true, message: "Console mode settings updated" };
-  }
-
-  return { success: false, message: "Unknown intent" };
+  const input = await validator(peopleSettingsForm).request(args);
+  if ("invalid" in input) return input.invalid;
+  const { api } = await authorize(args.request);
+  return api.settings.updatePeopleSettings(input.data);
 }
 
 export default function PeopleSettingsRoute() {
   const { companySettings } = useLoaderData<typeof loader>();
-  const fetcher = useFetcher<typeof action>();
-  // Enterprise: console (kiosk) mode is gated to the Business plan.
-  const { isGated: consoleGated } = usePlanGate({ feature: "PERMISSIONS" });
+  const { t } = useLingui();
+  // Enterprise: console (kiosk) mode needs role authoring's plan feature, the
+  // one `updateConsoleSetting` locks and `isConsoleModeEnabledForCompany` reads.
+  const { isGated: consoleGated } = usePlanGate({
+    feature: SUBJECT_RULES.role.feature
+  });
   const [showPinModal, setShowPinModal] = useState(false);
   const [generatedPin, setGeneratedPin] = useState<string | null>(null);
-
-  const isToggling = fetcher.state !== "idle";
-
-  useEffect(() => {
-    if (fetcher.data?.success === true) {
-      if ((fetcher.data as any)?.pin) {
-        setGeneratedPin((fetcher.data as any).pin);
+  const fetcher = useAction<typeof action>({
+    onSuccess: (result) => {
+      if ("message" in result) {
+        toast.success(result.message);
+        return;
+      }
+      const { data } = result;
+      if (!data) return;
+      if ("pin" in data && data.pin) {
+        // Shown once: the PIN is stored hashed and can never be read back.
+        setGeneratedPin(data.pin);
         setShowPinModal(true);
-      } else if (fetcher.data?.message) {
-        toast.success(fetcher.data.message);
+      } else if ("pinError" in data && data.pinError) {
+        toast.error(
+          t`Console mode enabled, but ${data.pinError.toLowerCase()}. Set one from Users → Employees → Set Console PIN.`
+        );
+      } else {
+        toast.success(t`Console mode settings updated`);
       }
     }
+  });
 
-    if (fetcher.data?.success === false && fetcher?.data?.message) {
-      toast.error(fetcher.data.message);
-    }
-  }, [fetcher.data]);
+  const isToggling = fetcher.state !== "idle";
 
   const handleConsoleToggle = useCallback(
     (checked: boolean) => {
@@ -184,25 +153,12 @@ export default function PeopleSettingsRoute() {
     [fetcher]
   );
 
-  const handleTimeCardToggle = useCallback(
-    (checked: boolean) => {
-      fetcher.submit(
-        { intent: "timeCard", enabled: String(checked) },
-        { method: "POST" }
-      );
-    },
-    [fetcher]
-  );
-
   return (
     <ScrollArea className="w-full h-[calc(100dvh-var(--topbar-height)-var(--content-inset))]">
-      <VStack
-        spacing={4}
-        className="py-12 px-4 max-w-[60rem] h-full mx-auto gap-4"
-      >
-        <Heading size="h3">
+      <SettingsPage className="gap-4">
+        <SettingsPageHeading>
           <Trans>People</Trans>
-        </Heading>
+        </SettingsPageHeading>
 
         <Card>
           <CardHeader>
@@ -219,7 +175,7 @@ export default function PeopleSettingsRoute() {
           <CardContent>
             <HStack className="justify-between items-center">
               <VStack className="items-start" spacing={1}>
-                <HStack className="items-center gap-2">
+                <HStack className="items-center gap-2 max-md:flex-wrap">
                   <span className="font-medium">
                     {(companySettings as any).consoleEnabled ? (
                       <Trans>Console mode is enabled</Trans>
@@ -227,7 +183,7 @@ export default function PeopleSettingsRoute() {
                       <Trans>Console mode is disabled</Trans>
                     )}
                   </span>
-                  <Badge variant="yellow">
+                  <Badge variant="yellow" className="max-md:shrink-0">
                     <Trans>Beta</Trans>
                   </Badge>
                 </HStack>
@@ -249,6 +205,7 @@ export default function PeopleSettingsRoute() {
                 <UpgradeOverlayUpgradeButton />
               ) : (
                 <Switch
+                  aria-label={t`Console Mode`}
                   checked={(companySettings as any).consoleEnabled ?? false}
                   onCheckedChange={handleConsoleToggle}
                   disabled={isToggling}
@@ -261,90 +218,63 @@ export default function PeopleSettingsRoute() {
         <Card>
           <CardHeader>
             <CardTitle>
-              <Trans>Timecards</Trans>
+              <Trans>Pay period</Trans>
             </CardTitle>
             <CardDescription>
-              <Trans>Enable timecard tracking for work shifts.</Trans>
+              <Trans>
+                The punch grid groups clocks into this period. Turn timecards on
+                at Settings → Time. Clocks themselves are under People →
+                Timeclocks.
+              </Trans>
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <HStack className="justify-between items-center">
-              <VStack className="items-start" spacing={1}>
-                <HStack className="items-center gap-2">
-                  <span className="font-medium">
-                    {companySettings.timeCardEnabled ? (
-                      <Trans>Timecards are enabled</Trans>
-                    ) : (
-                      <Trans>Timecards are disabled</Trans>
-                    )}
-                  </span>
-                  <Badge variant="yellow">
-                    <Trans>Beta</Trans>
-                  </Badge>
-                </HStack>
-
-                <span className="text-sm text-muted-foreground">
-                  {companySettings.timeCardEnabled ? (
-                    <Trans>Work shift tracking is active.</Trans>
-                  ) : (
-                    <Trans>Enable to start tracking work shifts.</Trans>
-                  )}
+            <fetcher.Form method="post" className="grid gap-4 sm:grid-cols-2">
+              <input type="hidden" name="intent" value="payPeriod" />
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="font-medium">
+                  <Trans>Pay period length</Trans>
                 </span>
-              </VStack>
-              <Switch
-                checked={companySettings.timeCardEnabled ?? false}
-                onCheckedChange={handleTimeCardToggle}
-                disabled={isToggling}
-              />
-            </HStack>
-            {companySettings.timeCardEnabled ? (
-              <fetcher.Form
-                method="post"
-                className="mt-6 grid gap-4 sm:grid-cols-2"
-              >
-                <input type="hidden" name="intent" value="payPeriod" />
-                <label className="flex flex-col gap-1 text-sm">
-                  <span className="font-medium">
-                    <Trans>Pay period length</Trans>
-                  </span>
-                  <select
-                    name="payPeriodLengthDays"
-                    defaultValue={String(
-                      companySettings.payPeriodLengthDays ?? 7
-                    )}
-                    className="h-10 rounded-md border border-border bg-background px-3"
-                  >
-                    <option value="7">Weekly (7 days)</option>
-                    <option value="14">Biweekly (14 days)</option>
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1 text-sm">
-                  <span className="font-medium">
-                    <Trans>Period anchor date</Trans>
-                  </span>
-                  <input
-                    type="date"
-                    name="payPeriodAnchorDate"
-                    required
-                    defaultValue={(
-                      companySettings.payPeriodAnchorDate ?? ""
-                    ).slice(0, 10)}
-                    className="h-10 rounded-md border border-border bg-background px-3"
-                  />
-                </label>
-                <div className="sm:col-span-2">
-                  <Button type="submit" isDisabled={isToggling}>
-                    <Trans>Save pay period</Trans>
-                  </Button>
-                </div>
-              </fetcher.Form>
-            ) : null}
+                <select
+                  name="payPeriodLengthDays"
+                  defaultValue={String(
+                    companySettings.payPeriodLengthDays ?? 7
+                  )}
+                  className="h-10 rounded-md border border-border bg-background px-3"
+                >
+                  <option value="7">Weekly (7 days)</option>
+                  <option value="14">Biweekly (14 days)</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="font-medium">
+                  <Trans>Period anchor date</Trans>
+                </span>
+                <input
+                  type="date"
+                  name="payPeriodAnchorDate"
+                  required
+                  defaultValue={(
+                    companySettings.payPeriodAnchorDate ?? ""
+                  ).slice(0, 10)}
+                  className="h-10 rounded-md border border-border bg-background px-3"
+                />
+              </label>
+              <div className="sm:col-span-2">
+                <Button type="submit" isDisabled={isToggling}>
+                  <Trans>Save pay period</Trans>
+                </Button>
+              </div>
+            </fetcher.Form>
           </CardContent>
         </Card>
-      </VStack>
+      </SettingsPage>
 
-      {showPinModal && generatedPin && (
-        <Modal open onOpenChange={(open) => !open && setShowPinModal(false)}>
+      {generatedPin && (
+        <Modal
+          open={showPinModal}
+          onOpenChange={(open) => !open && setShowPinModal(false)}
+        >
           <ModalOverlay />
           <ModalContent>
             <ModalHeader>
@@ -367,10 +297,7 @@ export default function PeopleSettingsRoute() {
                   <Copy text={generatedPin} />
                 </div>
                 <p className="text-xs text-muted-foreground text-center">
-                  <Trans>
-                    This PIN will not be shown again. You will need it to exit
-                    console mode on MES terminals.
-                  </Trans>
+                  <Trans>This PIN will not be shown again.</Trans>
                 </p>
               </VStack>
             </ModalBody>

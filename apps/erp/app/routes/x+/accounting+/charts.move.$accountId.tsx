@@ -2,33 +2,29 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { assertIsPost, error, notFound, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { error, notFound } from "@carbon/auth";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
-import { validationError, validator } from "@carbon/form";
-import { redirect, unchecked } from "@carbon/utils";
+import { validator } from "@carbon/form";
+import { useRouteDialog } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { data, useLoaderData, useNavigate } from "react-router";
-import {
-  getAccount,
-  getGroupAccounts,
-  moveAccountValidator
-} from "~/modules/accounting";
+import { useLoaderData } from "react-router";
+import { moveAccountValidator } from "~/modules/accounting/accounting.models";
 import { MoveAccountForm } from "~/modules/accounting/ui/ChartOfAccounts";
 import { path } from "~/utils/path";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyGroupId } = await requirePermissions(request, {
-    view: "accounting",
-    role: "employee"
+  const { client, companyGroupId, api } = await authorize(request, {
+    "accounting.chartOfAccounts": "View"
   });
 
   const { accountId } = params;
   if (!accountId) throw notFound("accountId not found");
 
   const [account, allGroupAccounts] = await Promise.all([
-    getAccount(client, accountId),
-    getGroupAccounts(client, companyGroupId)
+    api.accounting.getAccount({ accountId }),
+    api.accounting.getGroupAccounts({})
   ]);
 
   if (account.error || !account.data) {
@@ -79,77 +75,21 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   };
 }
 
-export async function action({ request, params }: ActionFunctionArgs) {
-  assertIsPost(request);
-  const { client, userId } = await requirePermissions(request, {
-    update: "accounting"
+export async function action(args: ActionFunctionArgs) {
+  const input = await validator(moveAccountValidator).request(args, {
+    params: ["accountId"]
   });
-
-  const { accountId } = params;
-  if (!accountId) throw notFound("accountId not found");
-
-  const formData = await request.formData();
-  const validation = await validator(moveAccountValidator).validate(formData);
-
-  if (validation.error) {
-    return validationError(validation.error);
-  }
-
-  const { parentId } = validation.data;
-
-  // Get the new parent's class and incomeBalance so the moved account inherits them
-  let updateData: Record<string, unknown> = {
-    parentId: parentId || null,
-    updatedBy: userId
-  };
-
-  if (parentId) {
-    const parent = await client
-      .from("account")
-      .select("class, incomeBalance")
-      .eq("id", parentId)
-      .single();
-
-    if (parent.error || !parent.data) {
-      return data(
-        {},
-        await flash(
-          request,
-          error(parent.error, "Failed to get parent account")
-        )
-      );
-    }
-
-    updateData = {
-      ...updateData,
-      class: parent.data.class,
-      incomeBalance: parent.data.incomeBalance
-    };
-  }
-
-  const result = await client
-    .from("account")
-    .update(unchecked(updateData))
-    .eq("id", accountId)
-    .select("id")
-    .single();
-
-  if (result.error) {
-    return data(
-      {},
-      await flash(request, error(result.error, "Failed to move account"))
-    );
-  }
-
-  throw redirect(
-    path.to.chartOfAccounts,
-    await flash(request, success("Account moved"))
-  );
+  if ("invalid" in input) return input.invalid;
+  const { api } = await authorize(args.request);
+  return api.accounting.moveAccount({
+    accountId: input.params.accountId,
+    parentId: input.data.parentId || undefined
+  });
 }
 
 export default function MoveAccountRoute() {
   const { account, groupAccounts } = useLoaderData<typeof loader>();
-  const navigate = useNavigate();
+  const dialog = useRouteDialog(path.to.chartOfAccounts);
 
   return (
     <MoveAccountForm
@@ -157,7 +97,8 @@ export default function MoveAccountRoute() {
       accountName={account.name}
       groupAccounts={groupAccounts}
       currentParentId={account.parentId}
-      onClose={() => navigate(path.to.chartOfAccounts)}
+      open={dialog.open}
+      onClose={dialog.close}
     />
   );
 }

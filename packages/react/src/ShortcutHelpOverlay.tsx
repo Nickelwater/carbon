@@ -16,8 +16,8 @@ import {
   ModalTitle
 } from "./Modal";
 import { ShortcutKey } from "./ShortcutKey";
-import { Subheading } from "./Subheading";
 import { MENU_ITEM_SHORTCUTS, SHORTCUTS } from "./shortcuts";
+import { Subheading } from "./Subheading";
 import { cn } from "./utils/cn";
 
 export type ShortcutHelpEntry = {
@@ -132,8 +132,8 @@ export function ShortcutHelpOverlay({
 
   return (
     <Modal open={open} onOpenChange={setOpen}>
-      <ModalOverlay />
-      <ModalContent size="xlarge">
+      <ModalOverlay className="md:!animate-none" />
+      <ModalContent size="xlarge" data-instant="">
         <ModalHeader>
           <ModalTitle>{title}</ModalTitle>
           {description && <ModalDescription>{description}</ModalDescription>}

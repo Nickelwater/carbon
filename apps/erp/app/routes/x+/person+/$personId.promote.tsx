@@ -8,13 +8,13 @@ import {
   error,
   success
 } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import { InviteEmail } from "@carbon/documents/email";
 import { getSsoAwareInviteLink } from "@carbon/ee/sso.server";
 import { ValidatedForm, validationError, validator } from "@carbon/form";
-import { sendEmail } from "@carbon/lib/email.server";
+import { trigger } from "@carbon/jobs";
 import { useLoaderQuery } from "@carbon/query";
 import {
   HStack,
@@ -25,25 +25,27 @@ import {
   ModalHeader,
   ModalOverlay,
   ModalTitle,
-  useCloseRoute,
+  useRouteDialog,
   VStack
 } from "@carbon/react";
-import { getClientIp, redirect } from "@carbon/utils";
+import { getClientIp } from "@carbon/utils/headers";
+import { redirect } from "@carbon/utils/redirect";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { render } from "@react-email/components";
 import { nanoid } from "nanoid";
+import { render } from "react-email";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { Input, Select, Submit } from "~/components/Form";
 import { promoteBasicEmployeeValidator } from "~/modules/users/users.models";
-import { promoteBasicEmployeeToUser } from "~/modules/users/users.server";
+import { promoteBasicEmployeeToUser } from "~/modules/users/users.service";
 import type { getEmployeeTypes } from "~/modules/users/users.service";
+import { getDatabaseClient } from "~/services/database.server";
 import type { Result } from "~/types";
 import { path } from "~/utils/path";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    update: "users"
+  const { client, companyId } = await authorize(request, {
+    "users.accounts": "Edit"
   });
 
   const { personId } = params;
@@ -82,8 +84,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    update: "users"
+  const { client, companyId, userId } = await authorize(request, {
+    "users.accounts": "Edit"
   });
 
   const { personId } = params;
@@ -97,7 +99,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
     return validationError(validation.error);
   }
 
-  const result = await promoteBasicEmployeeToUser(client, {
+  const result = await promoteBasicEmployeeToUser(client, getDatabaseClient(), {
     userId: personId,
     email: validation.data.email,
     employeeType: validation.data.employeeType,
@@ -132,23 +134,24 @@ export async function action({ request, params }: ActionFunctionArgs) {
         result.code,
         companyId
       );
-      await sendEmail({
+      const email = InviteEmail({
+        invitedByEmail: actor.data.email,
+        invitedByName: actor.data.fullName ?? "",
+        email: result.email,
+        name: `${person.data?.firstName ?? ""} ${person.data?.lastName ?? ""}`.trim(),
+        companyName: company.data.name,
+        inviteLink,
+        ip,
+        location,
+        controlledEnvironment: CONTROLLED_ENVIRONMENT
+      });
+      await trigger("send-email", {
         to: result.email,
         subject: `You have been invited to join ${company.data.name} on Carbon`,
         headers: { "X-Entity-Ref-ID": nanoid() },
-        html: await render(
-          InviteEmail({
-            invitedByEmail: actor.data.email,
-            invitedByName: actor.data.fullName ?? "",
-            email: result.email,
-            name: `${person.data?.firstName ?? ""} ${person.data?.lastName ?? ""}`.trim(),
-            companyName: company.data.name,
-            inviteLink,
-            ip,
-            location,
-            controlledEnvironment: CONTROLLED_ENVIRONMENT
-          })
-        )
+        companyId,
+        html: await render(email),
+        text: await render(email, { plainText: true })
       });
     }
   }
@@ -165,7 +168,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
 export default function PromoteBasicEmployeeRoute() {
   const { t } = useLingui();
   const { person } = useLoaderData<typeof loader>();
-  const closeRoute = useCloseRoute();
+  const dialog = useRouteDialog();
   const formFetcher = useFetcher<Result>();
   const employeeTypeFetcher = useLoaderQuery<
     Awaited<ReturnType<typeof getEmployeeTypes>>
@@ -181,9 +184,9 @@ export default function PromoteBasicEmployeeRoute() {
 
   return (
     <Modal
-      open
+      open={dialog.open}
       onOpenChange={(open) => {
-        if (!open) closeRoute();
+        if (!open) dialog.close();
       }}
     >
       <ModalOverlay />

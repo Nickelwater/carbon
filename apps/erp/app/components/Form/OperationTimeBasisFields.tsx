@@ -4,7 +4,7 @@ import {
   convertFactorUnitForTimeBasis,
   getUnitHint,
   isCycleTimeBasis
-} from "@carbon/utils";
+} from "@carbon/utils/operation-time";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { Dispatch, SetStateAction } from "react";
 

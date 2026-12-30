@@ -10,6 +10,7 @@ import { LuOctagonX, LuPencil, LuTrash } from "react-icons/lu";
 import { useNavigate } from "react-router";
 import { Hyperlink, New, Table } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
+import type { InfiniteOptions } from "~/components/Table";
 import { usePermissions, useUrlParams } from "~/hooks";
 import { useCustomColumns } from "~/hooks/useCustomColumns";
 import { path } from "~/utils/path";
@@ -18,9 +19,11 @@ import type { IssueType } from "../../types";
 type IssueTypesTableProps = {
   data: IssueType[];
   count: number;
+  infinite: InfiniteOptions;
 };
 
-const IssueTypesTable = memo(({ data, count }: IssueTypesTableProps) => {
+const IssueTypesTable = memo((props: IssueTypesTableProps) => {
+  const { data, count, infinite } = props;
   const [params] = useUrlParams();
   const navigate = useNavigate();
   const { t } = useLingui();
@@ -39,6 +42,7 @@ const IssueTypesTable = memo(({ data, count }: IssueTypesTableProps) => {
           </Hyperlink>
         ),
         meta: {
+          mobile: "P1",
           icon: <LuOctagonX />
         }
       }
@@ -62,7 +66,7 @@ const IssueTypesTable = memo(({ data, count }: IssueTypesTableProps) => {
           <MenuItem
             shortcut={MENU_ITEM_SHORTCUTS.delete}
             destructive
-            disabled={!permissions.can("delete", "sales")}
+            disabled={!permissions.has({ "quality.issueTypes": "Full" })}
             onClick={() => {
               navigate(
                 `${path.to.deleteIssueType(row.id)}?${params.toString()}`
@@ -81,10 +85,11 @@ const IssueTypesTable = memo(({ data, count }: IssueTypesTableProps) => {
   return (
     <Table<IssueType>
       data={data}
+      infinite={infinite}
       columns={columns}
       count={count}
       primaryAction={
-        permissions.can("create", "quality") && (
+        permissions.has({ "quality.issueTypes": "Create" }) && (
           <New
             label={t`Issue Type`}
             to={`${path.to.newIssueType}?${params.toString()}`}

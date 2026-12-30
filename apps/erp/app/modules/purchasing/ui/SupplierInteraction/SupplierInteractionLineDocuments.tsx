@@ -3,8 +3,14 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { useCarbon } from "@carbon/auth";
-import { convertKbToString, downloadUrl, storage } from "@carbon/files";
+import {
+  convertKbToString,
+  downloadUrl,
+  getDocumentType,
+  storage
+} from "@carbon/files";
 import { getLogger } from "@carbon/logger";
+import { useRevalidator } from "@carbon/query";
 import {
   Card,
   CardAction,
@@ -25,22 +31,23 @@ import {
   Th,
   Thead,
   Tr,
-  toast
+  toast,
+  toastError
 } from "@carbon/react";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { FileObject } from "@supabase/storage-js";
 import type { ChangeEvent } from "react";
 import { useCallback } from "react";
 import { LuEllipsisVertical, LuUpload } from "react-icons/lu";
-import { useFetchers, useRevalidator, useSubmit } from "react-router";
+import { useFetchers, useSubmit } from "react-router";
 import { DateTime, DocumentPreview, FileDropzone } from "~/components";
 import DocumentIcon from "~/components/DocumentIcon";
 import { useFileUpload, usePermissions, useUser } from "~/hooks";
-import type { ItemFile } from "~/modules/items";
-import type { OptimisticFileObject } from "~/modules/shared";
-import { getDocumentType } from "~/modules/shared";
+import type { ItemFile } from "~/modules/items/types";
+import type { OptimisticFileObject } from "~/modules/shared/types";
 import { path } from "~/utils/path";
 import { stripSpecialCharacters } from "~/utils/string";
+import { SUPPLIER_INTERACTION_PAGES } from "./SupplierInteractionDocuments";
 
 const logger = getLogger("erp", "supplierinteractionlinedocuments");
 
@@ -66,8 +73,12 @@ const useSupplierInteractionLineDocuments = ({
   const { company } = useUser();
   const submit = useSubmit();
 
-  const canDelete = permissions.can("delete", "purchasing");
-  const canUpdate = permissions.can("update", "purchasing");
+  const canDelete = permissions.has({
+    [SUPPLIER_INTERACTION_PAGES[type]]: "Full"
+  });
+  const canUpdate = permissions.has({
+    [SUPPLIER_INTERACTION_PAGES[type]]: "Edit"
+  });
 
   const getPath = useCallback(
     (file: { name: string }) => {
@@ -91,7 +102,7 @@ const useSupplierInteractionLineDocuments = ({
         .remove([getPath(file)]);
 
       if (error) {
-        toast.error(error.message || "Error deleting file");
+        toastError("Error deleting file", error);
         return;
       }
 
@@ -107,7 +118,7 @@ const useSupplierInteractionLineDocuments = ({
       try {
         await downloadUrl(url, file.name);
       } catch (error) {
-        toast.error(t`Error downloading file`);
+        toastError(t`Error downloading file`, error);
         logger.error("Error", { error: error });
       }
     },
@@ -251,6 +262,16 @@ const SupplierInteractionLineDocuments = ({
                       <HStack>
                         <DocumentIcon type={type} />
                         <span
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(
+                            e: React.KeyboardEvent<HTMLSpanElement>
+                          ) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              e.currentTarget.click();
+                            }
+                          }}
                           className="font-medium"
                           onClick={() => {
                             if (["PDF", "Image"].includes(type)) {
@@ -366,7 +387,9 @@ const SupplierInteractionLineDocumentForm = ({
 
   return (
     <File
-      isDisabled={!permissions.can("update", "purchasing")}
+      isDisabled={
+        !permissions.has({ [SUPPLIER_INTERACTION_PAGES[type]]: "Edit" })
+      }
       leftIcon={<LuUpload />}
       onChange={uploadFiles}
       multiple

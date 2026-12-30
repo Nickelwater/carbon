@@ -11,13 +11,15 @@ import {
   useControlField,
   ValidatedForm
 } from "@carbon/form";
+import { useAction } from "@carbon/query";
 import {
   Badge,
   Checkbox,
   DrawerBody,
   DrawerFooter,
   HStack,
-  Subheading
+  Subheading,
+  toast
 } from "@carbon/react";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { ReactNode } from "react";
@@ -186,7 +188,10 @@ export function PostingSyncSettings({
 }: PostingSyncSettingsProps) {
   const { t } = useLingui();
   const permissions = usePermissions();
-  const canUpdate = permissions.can("update", "settings");
+  const canUpdate = permissions.has({ "settings.integrations": "Edit" });
+  const fetcher = useAction({
+    onSuccess: () => toast.success(t`Updated posting sync settings`)
+  });
 
   // Always-on: every automated (non-Manual) journal type syncs; Manual never
   // does and is never rendered. The only per-type control is granularity.
@@ -254,6 +259,7 @@ export function PostingSyncSettings({
     <ValidatedForm
       validator={postingSyncSettingsValidator}
       method="post"
+      fetcher={fetcher}
       defaultValues={{
         intent: "update-posting-settings",
         familyAr:

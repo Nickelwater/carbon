@@ -34,9 +34,11 @@ type ChoiceCardGroupProps<V extends string = string> = {
   options: ChoiceCardOption<V>[];
   /**
    * Layout direction for the cards. `"column"` (default) stacks vertically;
-   * `"row"` lays them out horizontally with equal-width columns.
+   * `"row"` lays them out horizontally with equal-width columns: two per
+   * row, or all three when there are three. `"grid"` wraps any number of
+   * them: one column on phones, two from sm, three from md.
    */
-  direction?: "row" | "column";
+  direction?: "row" | "column" | "grid";
   /**
    * Focus the selected card (falling back to the first) on mount, so a
    * choice screen is immediately arrow-key navigable without a Tab first.
@@ -76,7 +78,6 @@ export function ChoiceCardGroup<V extends string = string>({
   const groupId = useId();
   const groupRef = useRef<HTMLDivElement>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: mount-only focus
   useEffect(() => {
     if (!autoFocus) return;
     const radio =
@@ -84,26 +85,40 @@ export function ChoiceCardGroup<V extends string = string>({
         '[role="radio"][data-state="checked"]'
       ) ?? groupRef.current?.querySelector<HTMLElement>('[role="radio"]');
     radio?.focus();
+    // oxlint-disable-next-line react/exhaustive-deps -- mount-only focus
   }, []);
 
   return (
     <div className={cn("space-y-2 w-full", className)}>
       {label && (
-        <span className="text-xs font-medium text-muted-foreground">
+        <span
+          id={`${groupId}-label`}
+          className="text-xs font-medium text-muted-foreground"
+        >
           {label}
         </span>
       )}
       <RadioGroup
         ref={groupRef}
+        aria-labelledby={label ? `${groupId}-label` : undefined}
         value={value}
         onValueChange={(v) => onChange(v as V)}
         className={cn(
           "gap-2",
-          direction === "row" ? "grid grid-cols-2" : "flex flex-col"
+          direction === "grid"
+            ? "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3"
+            : direction === "row"
+              ? // Three choices share one row; two keep their halves.
+                options.length === 3
+                ? "grid grid-cols-1 md:grid-cols-3"
+                : "grid grid-cols-2"
+              : "flex flex-col"
         )}
       >
-        {options.map((opt) => {
-          const inputId = `${groupId}-${opt.value}`;
+        {options.map((opt, index) => {
+          // By position: a value may hold spaces ("Set on Receipt"), and an
+          // id with spaces cannot be named in `aria-labelledby`.
+          const inputId = `${groupId}-${index}`;
           return (
             <label
               key={opt.value}
@@ -122,15 +137,26 @@ export function ChoiceCardGroup<V extends string = string>({
                 </span>
               )}
               <div className="flex flex-1 flex-col gap-0.5">
-                <span className="text-sm font-medium">{opt.title}</span>
+                <span id={`${inputId}-title`} className="text-sm font-medium">
+                  {opt.title}
+                </span>
                 {opt.description && (
-                  <span className="text-xs text-muted-foreground leading-snug">
+                  <span
+                    id={`${inputId}-description`}
+                    className="text-xs text-muted-foreground leading-snug"
+                  >
                     {opt.description}
                   </span>
                 )}
               </div>
               <RadioGroupItem
                 id={inputId}
+                // The title names the choice; the label around it would
+                // also read out the description.
+                aria-labelledby={`${inputId}-title`}
+                aria-describedby={
+                  opt.description ? `${inputId}-description` : undefined
+                }
                 value={opt.value}
                 disabled={opt.disabled}
                 className="mt-1 flex-shrink-0"

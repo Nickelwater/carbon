@@ -4,6 +4,7 @@
 
 import { useCarbon } from "@carbon/auth";
 import { Number as FormNumber, Submit, ValidatedForm } from "@carbon/form";
+import { useAction } from "@carbon/query";
 import {
   Button,
   Card,
@@ -38,21 +39,19 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
-  toast,
   useDisclosure,
   VStack
 } from "@carbon/react";
-import type { TrackedEntityAttributes } from "@carbon/utils";
-import {
-  getItemReadableId,
-  getShipmentBatchTrackingsForLine
-} from "@carbon/utils";
+import { distinctItemText, getItemReadableId } from "@carbon/utils/items";
+import { getShipmentBatchTrackingsForLine } from "@carbon/utils/shipmentBatchTracking";
+import type { TrackedEntityAttributes } from "@carbon/utils/types";
 import { Trans, useLingui } from "@lingui/react/macro";
 import {
   type ReactNode,
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState
 } from "react";
 import {
@@ -81,29 +80,40 @@ import { useStorageUnits } from "~/components/Form/StorageUnit";
 import { useUnitOfMeasure } from "~/components/Form/UnitOfMeasure";
 import { ConfirmDelete } from "~/components/Modals";
 import { useDateFormatter, useRouteData, useUser } from "~/hooks";
+import { splitValidator } from "~/modules/inventory/inventory.models";
 import type {
   getBatchNumbersForItem,
-  getSerialNumbersForItem,
+  getSerialNumbersForItem
+} from "~/modules/inventory/inventory.service";
+import {
+  getAvailableSalesOrderLinesForCustomer,
+  getLiveInventoryQuantitiesAtLocation,
+  shipmentLineRequiresInventoryCheck
+} from "~/modules/inventory/inventory.utils";
+import { isShippableEntityStatus } from "~/modules/inventory/inventory.utils";
+import type {
+  RentalShipmentLine,
   Shipment,
   ShipmentLine,
   ShipmentLineTracking,
   ShipmentSourceDocument
-} from "~/modules/inventory";
-import {
-  getAvailableSalesOrderLinesForCustomer,
-  getLiveInventoryQuantitiesAtLocation,
-  shipmentLineRequiresInventoryCheck,
-  splitValidator
-} from "~/modules/inventory";
-import { getCustomer, getCustomerPartsForCustomer } from "~/modules/sales";
+} from "~/modules/inventory/types";
 import { formatSalesOrderLineNumber } from "~/modules/sales/sales.models";
-import type { CustomerPartMapping } from "~/modules/sales/ui/SalesOrder/contractCustomerPartLabelLogic";
-import { customerPartNumberLabel } from "~/modules/sales/ui/SalesOrder/contractCustomerPartLabelLogic";
+import {
+  getCustomer,
+  getCustomerPartsForCustomer
+} from "~/modules/sales/sales.utils";
+import {
+  type CustomerPartMapping,
+  customerPartNumberLabel
+} from "~/modules/sales/ui/SalesOrder/contractCustomerPartLabelLogic";
 import type { action as shipmentLinesAddAction } from "~/routes/x+/shipment+/lines.add";
+import type { action as shipmentLinesSplitAction } from "~/routes/x+/shipment+/lines.split";
 import type { action as shipmentLinesUpdateAction } from "~/routes/x+/shipment+/lines.update";
 import { useItems } from "~/stores";
 import type { Item } from "~/stores/items";
 import { path } from "~/utils/path";
+import { RentalUnitRow } from "./RentalUnitRow";
 
 type AvailableShipmentLine = {
   id: string | null;
@@ -222,7 +232,7 @@ const ShipmentLines = ({
   const { carbon } = useCarbon();
   const { company } = useUser();
 
-  const fetcher = useFetcher<typeof shipmentLinesUpdateAction>();
+  const fetcher = useAction<typeof shipmentLinesUpdateAction>();
   const addLineFetcher = useFetcher<typeof shipmentLinesAddAction>();
   const addLineDisclosure = useDisclosure();
   const [items] = useItems();
@@ -237,6 +247,8 @@ const ShipmentLines = ({
     availableShipmentLines?: AvailableShipmentLine[];
     customer?: { contractCustomer?: boolean | null } | null;
     customerParts?: CustomerPartMapping[];
+    /** A contract delivery: each line's typed serial. */
+    serialNumberByLineId?: Record<string, string | null>;
     fixedAssetLines: {
       id: string;
       salesOrderLineId: string;
@@ -247,6 +259,7 @@ const ShipmentLines = ({
       shipped: boolean;
       serialNumber: string | null;
     }[];
+    rentalLines: RentalShipmentLine[];
   }>(path.to.shipment(shipmentId));
 
   const [batchAssignmentsByLineId, setBatchAssignmentsByLineId] = useState<
@@ -459,7 +472,6 @@ const ShipmentLines = ({
   };
 
   const shipmentsById = new Map<string, ShipmentLine>(
-    // @ts-expect-error
     (routeData?.shipmentLines ?? []).map((line) => [line.id, line])
   );
   const pendingShipmentLines = usePendingShipmentLines();
@@ -552,8 +564,7 @@ const ShipmentLines = ({
   }, [routeData?.shipmentLines]);
 
   useEffect(() => {
-    if (fetcher.data?.error?.message) {
-      toast.error(fetcher.data.error.message);
+    if (fetcher.data && ("fieldErrors" in fetcher.data || fetcher.data.error)) {
       setOptimisticLineUpdates({});
     }
   }, [fetcher.data]);
@@ -605,7 +616,6 @@ const ShipmentLines = ({
     }, {});
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   useEffect(() => {
     setSerialNumbersByLineId(
       shipmentLines.reduce((acc, line) => {
@@ -641,6 +651,7 @@ const ShipmentLines = ({
         };
       }, {})
     );
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
   }, [routeData?.shipment?.sourceDocumentId, routeData?.shipmentLines?.length]);
 
   const onUpdateShipmentLine = useCallback(
@@ -656,7 +667,7 @@ const ShipmentLines = ({
         }
       | {
           lineId: string;
-          field: "storageUnitId";
+          field: "storageUnitId" | "serialNumber";
           value: string;
         }) => {
       setOptimisticLineUpdates((prev) => ({
@@ -683,6 +694,7 @@ const ShipmentLines = ({
   const isPosted = routeData?.shipment?.status === "Posted";
   const isVoided = routeData?.shipment?.status === "Voided";
   const isReadOnly = isPosted || isVoided;
+  const isRental = routeData?.shipment?.sourceDocument === "Rental Agreement";
 
   const canAddLine =
     sourceDocument === "Sales Order" &&
@@ -774,8 +786,7 @@ const ShipmentLines = ({
   const someLinesSelected =
     selectableAvailableLines.some((line) =>
       selectedLineIds.has(availableLineSelectionId(line))
-    ) &&
-    !allLinesSelected;
+    ) && !allLinesSelected;
 
   const toggleAllLines = () => {
     setSelectedLineIds((prev) => {
@@ -802,127 +813,135 @@ const ShipmentLines = ({
 
   return (
     <>
-      <Card>
-        <HStack className="w-full justify-between">
-          <CardHeader>
-            <CardTitle>
-              <Trans>Shipment Lines</Trans>
-            </CardTitle>
-          </CardHeader>
-          {canAddLine && (
-            <CardAction>
-              <Button
-                leftIcon={<LuCirclePlus />}
-                variant="secondary"
-                onClick={addLineDisclosure.onOpen}
-                isLoading={addLineFetcher.state !== "idle"}
-              >
-                Add shipment line
-              </Button>
-            </CardAction>
-          )}
-        </HStack>
-
-        <CardContent>
-          <div className="border rounded-lg overflow-hidden">
-            {shipmentLines.length === 0 ? (
-              <Empty className="py-6" />
-            ) : (
-              <table className="w-full table-fixed border-separate border-spacing-0">
-                <ShipmentLineColgroup
-                  showSalesOrderColumns={hasSalesOrderColumns}
-                />
-                <thead className="bg-muted/20 text-xs text-muted-foreground">
-                  <tr className="border-b">
-                    <th className="py-2.5 pl-6 pr-3 text-left font-medium align-bottom">
-                      <Trans>Item</Trans>
-                    </th>
-                    {hasSalesOrderColumns ? (
-                      <>
-                        <th className="py-2.5 px-2 text-left font-medium align-bottom">
-                          <Trans>SO</Trans>
-                        </th>
-                        <th className="py-2.5 px-2 text-left font-medium align-bottom">
-                          <Trans>Line</Trans>
-                        </th>
-                        <th className="py-2.5 px-2 text-left font-medium align-bottom">
-                          <Trans>Promised</Trans>
-                        </th>
-                      </>
-                    ) : null}
-                    <th className="py-2.5 px-2 text-left font-medium align-bottom">
-                      <Trans>Shipped</Trans>
-                    </th>
-                    <th className="py-2.5 px-2 text-left font-medium align-bottom">
-                      <Trans>Ordered</Trans>
-                    </th>
-                    <th className="py-2.5 px-2 text-left font-medium align-bottom">
-                      <Trans>Outstanding</Trans>
-                    </th>
-                    <th className="py-2.5 pr-6 pl-2 text-right font-medium align-bottom" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {shipmentLines
-                    .map((line) => ({
-                      ...line,
-                      itemReadableId:
-                        getItemReadableId(items, line.itemId) ?? ""
-                    }))
-                    .sort((a, b) =>
-                      a.itemReadableId.localeCompare(b.itemReadableId)
-                    )
-                    .map((line, index) => {
-                      return (
-                        <ShipmentLineItem
-                          key={line.id}
-                          line={line}
-                          shipment={routeData?.shipment}
-                          shipmentLines={shipmentLines}
-                          liveOnHandByItemId={liveOnHandByItemId}
-                          showSalesOrderColumns={hasSalesOrderColumns}
-                          columnCount={shipmentLineColumnCount}
-                          hasTrackingLabel={
-                            routeData?.shipmentLineTracking?.some((t) => {
-                              const attributes =
-                                t.attributes as TrackedEntityAttributes;
-                              return attributes["Shipment Line"] === line.id;
-                            }) ?? false
-                          }
-                          isReadOnly={isReadOnly}
-                          onUpdate={onUpdateShipmentLine}
-                          className={
-                            index === shipmentLines.length - 1
-                              ? "border-none"
-                              : ""
-                          }
-                          serialNumbers={serialNumbersByLineId[line.id!] || []}
-                          onSerialNumbersChange={(newSerialNumbers) => {
-                            setSerialNumbersByLineId((prev) => ({
-                              ...prev,
-                              [line.id!]: newSerialNumbers
-                            }));
-                          }}
-                          batchAssignments={
-                            batchAssignmentsByLineId[line.id!] ?? [
-                              { index: 0, batchNumber: "", quantity: 0 }
-                            ]
-                          }
-                          onBatchAssignmentsChange={(assignments) => {
-                            setBatchAssignmentsByLineId((prev) => ({
-                              ...prev,
-                              [line.id!]: assignments
-                            }));
-                          }}
-                        />
-                      );
-                    })}
-                </tbody>
-              </table>
+      {!isRental && (
+        <Card>
+          <HStack className="w-full justify-between">
+            <CardHeader>
+              <CardTitle>
+                <Trans>Shipment Lines</Trans>
+              </CardTitle>
+            </CardHeader>
+            {canAddLine && (
+              <CardAction>
+                <Button
+                  leftIcon={<LuCirclePlus />}
+                  variant="secondary"
+                  onClick={addLineDisclosure.onOpen}
+                  isLoading={addLineFetcher.state !== "idle"}
+                >
+                  Add shipment line
+                </Button>
+              </CardAction>
             )}
-          </div>
-        </CardContent>
-      </Card>
+          </HStack>
+
+          <CardContent>
+            <div className="border rounded-lg overflow-hidden">
+              {shipmentLines.length === 0 ? (
+                <Empty className="py-6" />
+              ) : (
+                <table className="w-full table-fixed border-separate border-spacing-0">
+                  <ShipmentLineColgroup
+                    showSalesOrderColumns={hasSalesOrderColumns}
+                  />
+                  <thead className="bg-muted/20 text-xs text-muted-foreground">
+                    <tr className="border-b">
+                      <th className="py-2.5 pl-6 pr-3 text-left font-medium align-bottom">
+                        <Trans>Item</Trans>
+                      </th>
+                      {hasSalesOrderColumns ? (
+                        <>
+                          <th className="py-2.5 px-2 text-left font-medium align-bottom">
+                            <Trans>SO</Trans>
+                          </th>
+                          <th className="py-2.5 px-2 text-left font-medium align-bottom">
+                            <Trans>Line</Trans>
+                          </th>
+                          <th className="py-2.5 px-2 text-left font-medium align-bottom">
+                            <Trans>Promised</Trans>
+                          </th>
+                        </>
+                      ) : null}
+                      <th className="py-2.5 px-2 text-left font-medium align-bottom">
+                        <Trans>Shipped</Trans>
+                      </th>
+                      <th className="py-2.5 px-2 text-left font-medium align-bottom">
+                        <Trans>Ordered</Trans>
+                      </th>
+                      <th className="py-2.5 px-2 text-left font-medium align-bottom">
+                        <Trans>Outstanding</Trans>
+                      </th>
+                      <th className="py-2.5 pr-6 pl-2 text-right font-medium align-bottom" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shipmentLines
+                      .map((line) => ({
+                        ...line,
+                        itemReadableId:
+                          getItemReadableId(items, line.itemId) ?? ""
+                      }))
+                      .sort((a, b) =>
+                        a.itemReadableId.localeCompare(b.itemReadableId)
+                      )
+                      .map((line, index) => {
+                        return (
+                          <ShipmentLineItem
+                            key={line.id}
+                            line={line}
+                            shipment={routeData?.shipment}
+                            serialNumber={
+                              routeData?.serialNumberByLineId?.[line.id!] ??
+                              null
+                            }
+                            shipmentLines={shipmentLines}
+                            liveOnHandByItemId={liveOnHandByItemId}
+                            showSalesOrderColumns={hasSalesOrderColumns}
+                            columnCount={shipmentLineColumnCount}
+                            hasTrackingLabel={
+                              routeData?.shipmentLineTracking?.some((t) => {
+                                const attributes =
+                                  t.attributes as TrackedEntityAttributes;
+                                return attributes["Shipment Line"] === line.id;
+                              }) ?? false
+                            }
+                            isReadOnly={isReadOnly}
+                            onUpdate={onUpdateShipmentLine}
+                            className={
+                              index === shipmentLines.length - 1
+                                ? "border-none"
+                                : ""
+                            }
+                            serialNumbers={
+                              serialNumbersByLineId[line.id!] || []
+                            }
+                            onSerialNumbersChange={(newSerialNumbers) => {
+                              setSerialNumbersByLineId((prev) => ({
+                                ...prev,
+                                [line.id!]: newSerialNumbers
+                              }));
+                            }}
+                            batchAssignments={
+                              batchAssignmentsByLineId[line.id!] ?? [
+                                { index: 0, batchNumber: "", quantity: 0 }
+                              ]
+                            }
+                            onBatchAssignmentsChange={(assignments) => {
+                              setBatchAssignmentsByLineId((prev) => ({
+                                ...prev,
+                                [line.id!]: assignments
+                              }));
+                            }}
+                          />
+                        );
+                      })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Modal
         open={addLineDisclosure.isOpen}
@@ -1146,6 +1165,35 @@ const ShipmentLines = ({
           </CardContent>
         </Card>
       )}
+      {isRental && (
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <Trans>Rental Units</Trans>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="border rounded-lg">
+              {(routeData?.rentalLines ?? []).length === 0 ? (
+                <Empty className="py-6" />
+              ) : (
+                routeData!.rentalLines.map((line, index) => (
+                  <ShipmentRentalLineItem
+                    key={line.id}
+                    line={line}
+                    isReadOnly={isReadOnly}
+                    className={
+                      index < routeData!.rentalLines.length - 1
+                        ? "border-b"
+                        : ""
+                    }
+                  />
+                ))
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
       <Outlet />
     </>
   );
@@ -1169,8 +1217,11 @@ function ShipmentFixedAssetLineItem({
   isReadOnly: boolean;
   className?: string;
 }) {
-  const fetcher = useFetcher();
+  const { t } = useLingui();
+  const fetcher = useAction();
   const [serialNumber, setSerialNumber] = useState(line.serialNumber ?? "");
+  const assetName =
+    line.assetName ?? line.assetReadableId ?? line.description ?? "";
 
   const updateField = (field: string, value: string) => {
     const formData = new FormData();
@@ -1184,8 +1235,14 @@ function ShipmentFixedAssetLineItem({
   };
 
   return (
-    <div className={cn("flex items-center gap-4 p-6", className)}>
+    <div
+      className={cn(
+        "flex items-center gap-4 p-6 max-md:flex-wrap max-md:p-4",
+        className
+      )}
+    >
       <Checkbox
+        aria-label={t`Shipped: ${assetName}`}
         isChecked={line.shipped}
         disabled={isReadOnly}
         onCheckedChange={(checked) =>
@@ -1204,15 +1261,53 @@ function ShipmentFixedAssetLineItem({
       </VStack>
       <Input
         placeholder="Serial Number"
+        aria-label={t`Serial number for ${line.assetName ?? line.assetReadableId ?? line.description ?? ""}`}
         value={serialNumber}
         isDisabled={isReadOnly}
-        className="w-48"
+        className="w-48 max-md:w-full"
         onChange={(e) => setSerialNumber(e.target.value)}
         onBlur={() => {
           if (serialNumber !== (line.serialNumber ?? "")) {
             updateField("serialNumber", serialNumber);
           }
         }}
+      />
+    </div>
+  );
+}
+
+function ShipmentRentalLineItem({
+  line,
+  isReadOnly,
+  className
+}: {
+  line: RentalShipmentLine;
+  isReadOnly: boolean;
+  className?: string;
+}) {
+  const { t } = useLingui();
+  const fetcher = useAction();
+
+  const updateField = (field: string, value: string) => {
+    const formData = new FormData();
+    formData.append("id", line.id);
+    formData.append("field", field);
+    formData.append("value", value);
+    fetcher.submit(formData, {
+      method: "post",
+      action: path.to.shipmentFixedAssetLineUpdate
+    });
+  };
+
+  return (
+    <div className={cn("@container p-6", className)}>
+      <RentalUnitRow
+        line={line}
+        checked={line.shipped}
+        checkedLabel={t`Shipped`}
+        isReadOnly={isReadOnly}
+        onCheckedChange={(checked) => updateField("shipped", String(checked))}
+        onMeterChange={(meter) => updateField("meter", meter)}
       />
     </div>
   );
@@ -1225,6 +1320,7 @@ function ShipmentLineItem({
   liveOnHandByItemId,
   showSalesOrderColumns,
   columnCount,
+  serialNumber,
   className,
   hasTrackingLabel,
   isReadOnly,
@@ -1240,6 +1336,8 @@ function ShipmentLineItem({
   liveOnHandByItemId?: Record<string, number>;
   showSalesOrderColumns: boolean;
   columnCount: number;
+  /** A contract delivery line's typed serial. */
+  serialNumber?: string | null;
   className?: string;
   hasTrackingLabel: boolean;
   isReadOnly: boolean;
@@ -1261,14 +1359,18 @@ function ShipmentLineItem({
       }
     | {
         lineId: string;
-        field: "storageUnitId";
+        field: "storageUnitId" | "serialNumber";
         value: string;
       }) => Promise<void>;
 }) {
   const { t } = useLingui();
   const { formatDate } = useDateFormatter();
   const [items] = useItems();
+  // A contract delivery moves no stock: no storage unit, and the serial is
+  // typed (the job consumed the part to the project, so no tracked entity).
+  const isContractDelivery = shipment?.sourceDocument === "Customer Contract";
   const item = items.find((p) => p.id === line.itemId);
+  const itemName = item?.readableIdWithRevision ?? line.itemId ?? "";
   const unitsOfMeasure = useUnitOfMeasure();
   const splitDisclosure = useDisclosure();
   const deleteDisclosure = useDisclosure();
@@ -1293,6 +1395,7 @@ function ShipmentLineItem({
       ?.quantity ?? 0;
 
   // Check if shipped quantity exceeds job quantity for job fulfillments
+  const isJobFulfillment = line.fulfillment?.type === "Job";
   const isJobOverShipped =
     !isReadOnly &&
     line.fulfillment?.type === "Job" &&
@@ -1348,9 +1451,11 @@ function ShipmentLineItem({
       : null;
 
   const showStorageUnit =
+    !isContractDelivery &&
     line.fulfillment?.type !== "Job" &&
     shipment?.sourceDocument !== "Purchase Order";
   const showDetails =
+    isContractDelivery ||
     showStorageUnit ||
     line.requiresBatchTracking ||
     line.requiresSerialTracking;
@@ -1370,9 +1475,11 @@ function ShipmentLineItem({
                 <span className="text-sm font-medium truncate block w-full">
                   {item?.readableIdWithRevision}
                 </span>
-                <span className="text-xs text-muted-foreground truncate block w-full">
-                  {item?.name}
-                </span>
+                {distinctItemText(item?.readableIdWithRevision, item?.name) && (
+                  <span className="text-xs text-muted-foreground truncate block w-full">
+                    {item?.name}
+                  </span>
+                )}
               </div>
               <div className="mt-2">
                 <Enumerable
@@ -1429,6 +1536,7 @@ function ShipmentLineItem({
                 </Tooltip>
               )}
               <NumberField
+                aria-label={t`Shipped quantity for ${itemName}`}
                 value={displayedShippedQuantity}
                 maxValue={maxShippableQuantity}
                 onChange={(value) => {
@@ -1448,8 +1556,7 @@ function ShipmentLineItem({
                   )}
                   isDisabled={
                     isReadOnly ||
-                    (line.fulfillment?.type === "Job" &&
-                      (line.requiresSerialTracking ?? false))
+                    (isJobFulfillment && (line.requiresSerialTracking ?? false))
                   }
                   size="sm"
                   min={0}
@@ -1523,7 +1630,7 @@ function ShipmentLineItem({
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <IconButton
-                    aria-label={t`Line options`}
+                    aria-label={t`Line options for ${itemName}`}
                     variant="secondary"
                     icon={<LuEllipsisVertical />}
                     size="md"
@@ -1556,6 +1663,28 @@ function ShipmentLineItem({
         <tr className={cn("border-b", className)}>
           <td colSpan={columnCount} className="px-6 pb-4 pt-0 align-top">
             <VStack spacing={4} className="w-full">
+              {isContractDelivery ? (
+                <VStack spacing={1} className="max-w-xs">
+                  <label className="text-xs text-muted-foreground">
+                    <Trans>Serial Number</Trans>
+                  </label>
+                  <Input
+                    size="sm"
+                    aria-label={t`Serial number for ${itemName}`}
+                    defaultValue={serialNumber ?? ""}
+                    isReadOnly={isReadOnly}
+                    onBlur={(event) => {
+                      const value = event.target.value.trim();
+                      if (value === (serialNumber ?? "")) return;
+                      onUpdate({
+                        lineId: line.id!,
+                        field: "serialNumber",
+                        value
+                      });
+                    }}
+                  />
+                </VStack>
+              ) : null}
               {showStorageUnit ? (
                 <StorageUnit
                   locationId={line.locationId}
@@ -1597,20 +1726,33 @@ function ShipmentLineItem({
         </tr>
       ) : null}
 
-      {splitDisclosure.isOpen && (
-        <SplitShipmentLineModal line={line} onClose={splitDisclosure.onClose} />
-      )}
-      {deleteDisclosure.isOpen && (
-        <ConfirmDelete
-          name="Shipment Line"
-          text="Are you sure you want to delete this shipment line?"
-          action={path.to.shipmentLineDelete(line.id!)}
-          onCancel={deleteDisclosure.onClose}
-          onSubmit={deleteDisclosure.onClose}
-        />
-      )}
+      <SplitShipmentLineModal
+        open={splitDisclosure.isOpen}
+        line={line}
+        onClose={splitDisclosure.onClose}
+      />
+      <ConfirmDelete
+        isOpen={deleteDisclosure.isOpen}
+        name="Shipment Line"
+        text="Are you sure you want to delete this shipment line?"
+        action={path.to.shipmentLineDelete(line.id!)}
+        onCancel={deleteDisclosure.onClose}
+        onSubmit={deleteDisclosure.onClose}
+      />
     </>
   );
+}
+
+/**
+ * The statuses lines.tracking accepts for this shipment's source: On Hold
+ * returned stock or an Available serviced unit on a sales return, Available
+ * or Rejected units on a supplier return, Available stock otherwise.
+ */
+export function isShippable(
+  shipment: Pick<Shipment, "sourceDocument"> | undefined,
+  status: unknown
+) {
+  return isShippableEntityStatus(shipment?.sourceDocument, status as string);
 }
 
 function BatchForm({
@@ -1639,6 +1781,8 @@ function BatchForm({
   }) => Promise<void>;
 }) {
   const { t } = useLingui();
+  const [items] = useItems();
+  const itemReadableId = getItemReadableId(items, line.itemId) ?? "";
   const { data: batchNumbers } = useBatchNumbers(line.itemId!);
   const [errors, setErrors] = useState<Record<number, string>>({});
   const { carbon } = useCarbon();
@@ -1731,7 +1875,7 @@ function BatchForm({
     }
 
     // @ts-expect-error TS2339 - TODO: fix type
-    if (batchNumber.status !== "Available") {
+    if (!isShippable(shipment, batchNumber.status)) {
       setErrors((prev) => ({
         ...prev,
         // @ts-expect-error TS2339 - TODO: fix type
@@ -1741,7 +1885,8 @@ function BatchForm({
       return;
     }
 
-    const attributes = (batchNumber as { attributes?: TrackedEntityAttributes }).attributes;
+    const attributes = (batchNumber as { attributes?: TrackedEntityAttributes })
+      .attributes;
     if (
       attributes?.["Shipment Line"] &&
       attributes["Shipment Line"] !== line.id &&
@@ -1829,14 +1974,16 @@ function BatchForm({
         body: formData
       });
 
-      if (!response.ok) {
-        const responseData = await response.json().catch(() => null);
+      const responseData = await response.json().catch(() => null);
+      const message =
+        responseData?.error?.message ??
+        (typeof responseData?.error === "string" ? responseData.error : null) ??
+        responseData?.message ??
+        (!response.ok ? "Failed to assign batch" : null);
+      if (message) {
         setErrors((prev) => ({
           ...prev,
-          [row.index]:
-            responseData?.message ??
-            responseData?.error ??
-            "Failed to assign batch"
+          [row.index]: message
         }));
         return;
       }
@@ -1872,10 +2019,20 @@ function BatchForm({
     }
   };
 
+  // Same discoverability fix as SerialForm: the input stays free-text for
+  // scanners, and the QR affordance opens the list of batches this line accepts.
+  // Quantity is shown alongside each one because a batch smaller than the
+  // shipped quantity is split on posting, which is worth seeing before picking.
+  const selectableBatches = (batchNumbers?.data ?? []).filter((entity) =>
+    isShippable(shipment, entity.status)
+  );
+
   return (
-    <div className="flex flex-col gap-6 w-full p-6 border rounded-lg">
+    <div className="flex flex-col gap-6 w-full p-6 border rounded-lg max-md:gap-4 max-md:p-4">
       <div className="flex justify-between items-center gap-4">
-        <Heading size="h4">Tracking Number</Heading>
+        <Heading size="h4">
+          <Trans>Batch Number</Trans>
+        </Heading>
         {hasTrackingLabel && (
           <PrintButton
             sourceDocument="Shipment"
@@ -1903,8 +2060,9 @@ function BatchForm({
           const resolvedBatch = row.batchNumber
             ? resolveTrackedEntity(row.batchNumber, batchNumbers?.data ?? [])
             : null;
-          // @ts-expect-error TS2339 - TODO: fix type
-          const isBatchNumberValid = resolvedBatch?.status === "Available";
+          const isBatchNumberValid =
+            // @ts-expect-error TS2339 - TODO: fix type
+            isShippable(shipment, resolvedBatch?.status);
 
           return (
             <div
@@ -1918,6 +2076,7 @@ function BatchForm({
                 <InputGroup isDisabled={isReadOnly}>
                   <Input
                     placeholder={t`Batch number`}
+                    aria-label={t`Batch number for ${itemReadableId}`}
                     value={row.batchNumber}
                     onChange={(event) => {
                       updateRow(row.index, { batchNumber: event.target.value });
@@ -1934,6 +2093,47 @@ function BatchForm({
                   <InputRightElement className="pl-2">
                     {isBatchNumberValid ? (
                       <LuCheck className="text-emerald-500" />
+                    ) : selectableBatches.length > 0 && !isReadOnly ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label={t`Show available batch numbers`}
+                            className="text-muted-foreground hover:text-foreground"
+                          >
+                            <LuQrCode />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="end"
+                          className="max-h-64 overflow-y-auto"
+                        >
+                          {selectableBatches.map((entity) => {
+                            const number = (entity.readableId ??
+                              entity.id) as string;
+                            return (
+                              <DropdownMenuItem
+                                key={entity.id}
+                                className="flex items-center justify-between gap-3"
+                                onSelect={() => {
+                                  updateRow(row.index, { batchNumber: number });
+                                  commitBatchRow({
+                                    ...row,
+                                    batchNumber: number
+                                  });
+                                }}
+                              >
+                                <span className="font-mono text-xs">
+                                  {number}
+                                </span>
+                                <span className="text-xs text-muted-foreground tabular-nums">
+                                  {+(entity.quantity ?? 0)}
+                                </span>
+                              </DropdownMenuItem>
+                            );
+                          })}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     ) : (
                       <LuQrCode />
                     )}
@@ -2031,11 +2231,17 @@ function SerialForm({
     serialNumbers: { index: number; id: string }[]
   ) => void;
 }) {
+  const { t } = useLingui();
+  const [items] = useItems();
+  const itemReadableId = getItemReadableId(items, line.itemId) ?? "";
   const [errors, setErrors] = useState<Record<number, string>>({});
   const { data: serialNumbersData } = useSerialNumbers(
     line.itemId!,
     isReadOnly
   );
+  // Numbers left before the item's serials arrived are checked, and saved,
+  // once they do: they are not "not found".
+  const unchecked = useRef<{ index: number; id: string }[]>([]);
 
   // Check for duplicates within the current form
   const validateSerialNumber = useCallback(
@@ -2076,19 +2282,28 @@ function SerialForm({
       }
 
       // @ts-expect-error TS2339 - TODO: fix type
-      if (serialNumber.status !== "Available") {
+      if (!isShippable(shipment, serialNumber.status)) {
         // @ts-expect-error TS2339 - TODO: fix type
         return `Serial number is ${serialNumber.status}`;
       }
 
       return null;
     },
-    [serialNumbers, serialNumbersData?.data]
+    [serialNumbers, serialNumbersData?.data, shipment]
   );
 
   const updateSerialNumber = useCallback(
     async (serialNumber: { index: number; id: string }) => {
       if (!shipment?.id || !serialNumber.id) return;
+      if (!serialNumbersData?.data) {
+        unchecked.current = [
+          ...unchecked.current.filter(
+            (other) => other.index !== serialNumber.index
+          ),
+          serialNumber
+        ];
+        return;
+      }
 
       const error = validateSerialNumber(serialNumber.id, serialNumber.index);
       if (error) {
@@ -2130,7 +2345,12 @@ function SerialForm({
           }
         );
 
-        if (response.ok) {
+        // The operation's result, `{ data, error }`; a refused form is a 422.
+        const result: { error: { message: string } | null } | null = response.ok
+          ? await response.json()
+          : null;
+
+        if (result && !result.error) {
           // Clear error if submission was successful
           setErrors((prev) => {
             const newErrors = { ...prev };
@@ -2138,9 +2358,8 @@ function SerialForm({
             return newErrors;
           });
         } else {
-          const responseData = await response.json();
           const errorMessage =
-            responseData.message || "Failed to track serial number";
+            result?.error?.message || "Failed to track serial number";
 
           setErrors((prev) => ({
             ...prev,
@@ -2183,10 +2402,41 @@ function SerialForm({
     ]
   );
 
+  useEffect(() => {
+    const waiting = unchecked.current;
+    if (!waiting.length || !serialNumbersData?.data) return;
+    unchecked.current = [];
+    for (const serialNumber of waiting) updateSerialNumber(serialNumber);
+  }, [serialNumbersData?.data, updateSerialNumber]);
+
+  // The input stays free-text so a barcode scanner can drive it, but that left
+  // no way to discover a valid number without the physical label in hand. The
+  // QR affordance now also opens the list of what this line accepts.
+  //
+  // Deliberately not `TrackedEntityPicker`/`CreatableCombobox`: the former reads
+  // `get_available_tracked_entities`, which hard-filters `status = 'Available'`
+  // while a sales-return shipment ships On Hold stock; the latter can't render a
+  // value that isn't in its options, which would hide scanned entries. Driving
+  // this off the same data `validateSerialNumber` checks keeps them in step.
+  const unassignedSerialNumbers = (serialNumbersData?.data ?? []).filter(
+    (entity) =>
+      isShippable(shipment, entity.status) &&
+      !serialNumbers.some((assigned) => {
+        if (!assigned.id) return false;
+        const resolved = resolveTrackedEntity(
+          assigned.id,
+          serialNumbersData?.data ?? []
+        );
+        return resolved?.id === entity.id;
+      })
+  );
+
   return (
-    <div className="flex flex-col gap-6 p-6 border rounded-lg">
+    <div className="flex flex-col gap-6 p-6 border rounded-lg max-md:gap-4 max-md:p-4">
       <div className="flex justify-between items-center gap-4">
-        <Heading size="h4">Tracking Numbers</Heading>
+        <Heading size="h4">
+          <Trans>Serial Numbers</Trans>
+        </Heading>
         {hasTrackingLabel && (
           <PrintButton
             sourceDocument="Shipment"
@@ -2209,7 +2459,7 @@ function SerialForm({
         )}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-x-4 gap-y-3">
+      <div className="grid grid-cols-1 @min-[42rem]:grid-cols-3 gap-x-4 gap-y-3">
         {serialNumbers.map((serialNumber, index) => {
           // Check if the serial number is valid and in the list
           const resolvedSerial = serialNumber.id
@@ -2218,8 +2468,9 @@ function SerialForm({
                 serialNumbersData?.data ?? []
               )
             : null;
-          // @ts-expect-error TS2339 - TODO: fix type
-          const isSerialNumberValid = resolvedSerial?.status === "Available";
+          const isSerialNumberValid =
+            // @ts-expect-error TS2339 - TODO: fix type
+            isShippable(shipment, resolvedSerial?.status);
 
           return (
             <div
@@ -2228,7 +2479,8 @@ function SerialForm({
             >
               <InputGroup isDisabled={isReadOnly}>
                 <Input
-                  placeholder={`Tracking Number ${index + 1}`}
+                  placeholder={t`Serial Number ${index + 1}`}
+                  aria-label={t`Serial number ${index + 1} for ${itemReadableId}`}
                   value={serialNumber.id}
                   onChange={(e) => {
                     const newValue = e.target.value;
@@ -2273,6 +2525,46 @@ function SerialForm({
                 <InputRightElement className="pl-2">
                   {isSerialNumberValid ? (
                     <LuCheck className="text-emerald-500" />
+                  ) : unassignedSerialNumbers.length > 0 && !isReadOnly ? (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          aria-label={t`Show available tracking numbers`}
+                          className="text-muted-foreground hover:text-foreground"
+                        >
+                          <LuQrCode />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        align="end"
+                        className="max-h-64 overflow-y-auto"
+                      >
+                        {unassignedSerialNumbers.map((entity) => {
+                          const number = (entity.readableId ??
+                            entity.id) as string;
+                          return (
+                            <DropdownMenuItem
+                              key={entity.id}
+                              className="font-mono text-xs"
+                              onSelect={() => {
+                                const updated = [...serialNumbers];
+                                updated[index] = { index, id: number };
+                                onSerialNumbersChange(updated);
+                                setErrors((prev) => {
+                                  const next = { ...prev };
+                                  delete next[index];
+                                  return next;
+                                });
+                                updateSerialNumber({ index, id: number });
+                              }}
+                            >
+                              {number}
+                            </DropdownMenuItem>
+                          );
+                        })}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   ) : (
                     <LuQrCode />
                   )}
@@ -2291,56 +2583,61 @@ function SerialForm({
   );
 }
 
-function SplitShipmentLineModal({
-  line,
-  onClose
-}: {
+type SplitShipmentLineModalProps = {
   line: ShipmentLine;
+  open: boolean;
   onClose: () => void;
-}) {
-  const { t } = useLingui();
-  const fetcher = useFetcher<{ success: boolean }>();
-  useEffect(() => {
-    if (fetcher.data?.success) {
-      onClose();
-    }
-  }, [fetcher.data?.success, onClose]);
+};
 
+function SplitShipmentLineModal({
+  open,
+  onClose,
+  ...props
+}: SplitShipmentLineModalProps) {
   return (
-    <Modal open onOpenChange={onClose}>
+    <Modal open={open} onOpenChange={onClose}>
       <ModalContent>
-        <ValidatedForm
-          method="post"
-          action={path.to.shipmentLineSplit}
-          validator={splitValidator}
-          fetcher={fetcher}
-        >
-          <ModalHeader>
-            <ModalTitle>Split Shipment Line</ModalTitle>
-            <ModalDescription>
-              Select the quantity that you'd like to split into a new line.
-            </ModalDescription>
-          </ModalHeader>
-
-          <ModalBody>
-            <input type="hidden" name="documentId" value={line.shipmentId!} />
-            <input type="hidden" name="documentLineId" value={line.id!} />
-            <input
-              type="hidden"
-              name="locationId"
-              value={line.locationId ?? ""}
-            />
-            <FormNumber name="quantity" label={t`Quantity`} minValue={0.0001} />
-          </ModalBody>
-          <ModalFooter>
-            <Button variant="secondary" onClick={onClose}>
-              Cancel
-            </Button>
-            <Submit>Split Line</Submit>
-          </ModalFooter>
-        </ValidatedForm>
+        <SplitShipmentLineBody onClose={onClose} {...props} />
       </ModalContent>
     </Modal>
+  );
+}
+
+function SplitShipmentLineBody({
+  line,
+  onClose
+}: Omit<SplitShipmentLineModalProps, "open">) {
+  const { t } = useLingui();
+  const fetcher = useAction<typeof shipmentLinesSplitAction>({
+    onSuccess: onClose
+  });
+  return (
+    <ValidatedForm
+      method="post"
+      action={path.to.shipmentLineSplit}
+      validator={splitValidator}
+      fetcher={fetcher}
+    >
+      <ModalHeader>
+        <ModalTitle>Split Shipment Line</ModalTitle>
+        <ModalDescription>
+          Select the quantity that you'd like to split into a new line.
+        </ModalDescription>
+      </ModalHeader>
+
+      <ModalBody>
+        <input type="hidden" name="documentId" value={line.shipmentId!} />
+        <input type="hidden" name="documentLineId" value={line.id!} />
+        <input type="hidden" name="locationId" value={line.locationId ?? ""} />
+        <FormNumber name="quantity" label={t`Quantity`} minValue={0.0001} />
+      </ModalBody>
+      <ModalFooter>
+        <Button variant="secondary" onClick={onClose}>
+          Cancel
+        </Button>
+        <Submit>Split Line</Submit>
+      </ModalFooter>
+    </ValidatedForm>
   );
 }
 
@@ -2361,6 +2658,7 @@ function StorageUnit({
     locationId ?? undefined,
     itemId ?? undefined
   );
+  const { t } = useLingui();
 
   if (!locationId) return null;
 
@@ -2371,6 +2669,7 @@ function StorageUnit({
       </label>
       <div className="py-1">
         <Combobox
+          aria-label={t`Storage unit`}
           value={storageUnitId ?? undefined}
           onChange={(newValue) => {
             onChange(newValue);
@@ -2420,10 +2719,7 @@ const usePendingShipmentLines = () => {
       }
 
       return map;
-    }, new Map<
-      string,
-      { id: string; shippedQuantity?: number; storageUnitId?: string | null }
-    >());
+    }, new Map<string, { id: string; shippedQuantity?: number; storageUnitId?: string | null }>());
 
   return Array.from(pendingByLineId.values());
 };
@@ -2905,7 +3201,6 @@ export function useSerialNumbers(itemId?: string, isReadOnly = false) {
   const serialNumbersFetcher =
     useFetcher<Awaited<ReturnType<typeof getSerialNumbersForItem>>>();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   useEffect(() => {
     if (itemId) {
       serialNumbersFetcher.load(path.to.api.serialNumbers(itemId, isReadOnly));
@@ -2919,7 +3214,6 @@ export function useBatchNumbers(itemId?: string) {
   const batchNumbersFetcher =
     useFetcher<Awaited<ReturnType<typeof getBatchNumbersForItem>>>();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   useEffect(() => {
     if (itemId) {
       batchNumbersFetcher.load(path.to.api.batchNumbers(itemId));

@@ -2,33 +2,33 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { requireFeature } from "@carbon/ee/plan.server";
 import {
   Drawer,
   DrawerBody,
   DrawerContent,
   DrawerHeader,
-  DrawerTitle
+  DrawerTitle,
+  useViewport
 } from "@carbon/react";
 import { Trans } from "@lingui/react/macro";
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData, useNavigate } from "react-router";
+import { collectEntityRefs } from "~/modules/workflows/ui/Runs/entityRefs";
+import { WorkflowRunDetail } from "~/modules/workflows/ui/Runs/WorkflowRunDetail";
 import {
   getWorkflowRun,
   getWorkflowRunChain,
   getWorkflowRunRecordNames,
-  getWorkflowRunSteps,
-  MAX_RUN_STEPS
-} from "~/modules/workflows";
-import { collectEntityRefs } from "~/modules/workflows/ui/Runs/entityRefs";
-import { WorkflowRunDetail } from "~/modules/workflows/ui/Runs/WorkflowRunDetail";
+  getWorkflowRunSteps
+} from "~/modules/workflows/workflows.service";
+import { MAX_RUN_STEPS } from "~/modules/workflows/workflows.utils";
 import { path } from "~/utils/path";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "workflows",
-    role: "employee"
+  const { client, companyId } = await authorize(request, {
+    "workflows.runs": "View"
   });
   await requireFeature({
     request,
@@ -79,6 +79,7 @@ export default function WorkflowRunDetailRoute() {
   const { run, steps, chain, recordNames, truncated } =
     useLoaderData<typeof loader>();
   const navigate = useNavigate();
+  const { isPhone } = useViewport();
   return (
     <Drawer
       open
@@ -86,13 +87,19 @@ export default function WorkflowRunDetailRoute() {
         if (!open) navigate(path.to.workflowRuns);
       }}
     >
-      <DrawerContent size="xl">
+      <DrawerContent
+        size="xl"
+        // Phones: no focus ring on the first link when the sheet opens.
+        onOpenAutoFocus={(e) => {
+          if (isPhone) e.preventDefault();
+        }}
+      >
         <DrawerHeader>
           <DrawerTitle>
             <Trans>Run Details</Trans>
           </DrawerTitle>
         </DrawerHeader>
-        <DrawerBody className="p-0">
+        <DrawerBody className="p-0 max-md:p-0">
           <WorkflowRunDetail
             run={run}
             steps={steps}

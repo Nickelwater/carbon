@@ -3,39 +3,44 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { activeJobStatuses } from "@carbon/database";
-import { datetime, isUnaffectedByNavigation, redirect } from "@carbon/utils";
+import { getLogger } from "@carbon/logger";
+import { RecordOutlet } from "@carbon/react";
+import { datetime } from "@carbon/utils/datetime";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
-import { Trans } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { Suspense, useMemo } from "react";
-import type {
-  LoaderFunctionArgs,
-  ShouldRevalidateFunction
-} from "react-router";
-import { Await, Outlet, useLoaderData, useParams } from "react-router";
+import type { LoaderFunctionArgs, MetaFunction } from "react-router";
+import { Await, useLoaderData, useParams } from "react-router";
 import { PanelProvider, ResizablePanels } from "~/components/Layout/Panels";
 import { ExplorerSkeleton } from "~/components/Skeletons";
 import { flattenTree } from "~/components/TreeView";
-import { getConfigurationParameters } from "~/modules/items";
-import type { JobMethodTreeItem } from "~/modules/production";
+import { getPickingListsForJob } from "~/modules/inventory/inventory.service";
+import { getConfigurationParameters } from "~/modules/items/items.utils";
 import {
-  getJob,
+  type getJob,
+  getJobCreatedByMrp,
   getJobMaterialsWithQuantityOnHand,
-  getJobMethodTree,
   getJobOrderStatusMap,
-  getTrackedEntitiesByJobId
-} from "~/modules/production";
+  getJobProjectCharge,
+  getJobReceiptHolds,
+  getJobTrackedEntitiesPreview
+} from "~/modules/production/production.service";
+import type { JobMethodTreeItem } from "~/modules/production/production.utils";
+import { getJobMethodTree } from "~/modules/production/production.utils";
 import {
   JobBoMExplorer,
   JobHeader,
   JobProperties
 } from "~/modules/production/ui/Jobs";
 import type { JobOrderStatusData } from "~/modules/production/ui/Jobs/JobBoMExplorer";
-import { getTagsList } from "~/modules/shared";
-import { getLocationTimeZone } from "~/modules/shared/timezone.server";
+import { getLocationTimeZone } from "~/modules/shared/shared.service";
+import { getDatabaseClient } from "~/services/database.server";
 import { detailBreadcrumb, type Handle } from "~/utils/handle";
+import { recordMeta } from "~/utils/meta";
 import { path } from "~/utils/path";
 
 // Resolves each job material's procurement status for the BoM explorer badge:
@@ -71,11 +76,11 @@ async function getJobOrderStatus(
 }
 
 export const handle: Handle = {
+  appBarSubtitle: msg`Job`,
   breadcrumb: detailBreadcrumb(
     { breadcrumb: msg`Jobs`, to: path.to.jobs },
     (data) => data?.job?.jobId
   ),
-  module: "production",
   // Everything the job's pages show: an operation finished on the shop floor,
   // a pick, a step record — all reach this page without a reload.
   realtime: [
@@ -97,27 +102,40 @@ export const handle: Handle = {
   ]
 };
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args, { params: ["jobId"] })
-    ? false
-    : args.defaultShouldRevalidate;
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  recordMeta(data?.job?.jobId, "Job");
+
+const logger = getLogger("erp", "job");
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "production",
-    bypassRls: true
-  });
+  const { client, companyId, api } = await authorize(
+    request,
+    { "production.jobs": "View" },
+    { bypassRls: true }
+  );
 
   const { jobId } = params;
   if (!jobId) throw new Error("Could not find jobId");
 
-  const [job, tags] = await Promise.all([
-    getJob(client, jobId),
-    getTagsList(client, companyId, "job")
-  ]);
+  const [job, tags, projectCharge, createdByMrp, pickingLists] =
+    await Promise.all([
+      api.production.getJob({ id: jobId }),
+      api.shared.getTagsList({ table: "job" }),
+      getJobProjectCharge(client, jobId, companyId),
+      getJobCreatedByMrp(client, jobId, companyId),
+      getPickingListsForJob(client, jobId, companyId)
+    ]);
 
   if (companyId !== job.data?.companyId) {
     throw redirect(path.to.jobs);
+  }
+
+  if (pickingLists.error) {
+    logger.warning("Could not read the job's picking lists", {
+      companyId,
+      jobId,
+      error: pickingLists.error
+    });
   }
 
   if (job.error) {
@@ -149,9 +167,25 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
   return {
     job: job.data,
+    projectCharge: projectCharge.data ?? null,
+    createdByMrp: createdByMrp.data?.createdByMrp ?? false,
+    // A failed read only hides the Pick List menu items; it is logged above.
+    pickingLists: (pickingLists.data ?? []).map(({ id, pickingListId }) => ({
+      id,
+      pickingListId
+    })),
+    receiptHolds:
+      job.data.status === "Completed" &&
+      !job.data.fixedAssetId &&
+      !job.data.fixedAssetClassId &&
+      !projectCharge.data?.consumeToProject &&
+      job.data.itemTrackingType !== "Non-Inventory" &&
+      (job.data.quantityReceivedToInventory ?? 0) < (job.data.quantity ?? 0)
+        ? await getJobReceiptHolds(getDatabaseClient(), jobId, companyId)
+        : [],
     unbatchedBatchableOperations,
     tags: tags.data ?? [],
-    trackedEntities: getTrackedEntitiesByJobId(client, jobId),
+    trackedEntities: getJobTrackedEntitiesPreview(client, jobId),
     method: getJobMethodTree(client, jobId), // returns a promise
     orderStatus: getJobOrderStatus(
       client,
@@ -169,6 +203,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 }
 
 export default function JobRoute() {
+  const { t } = useLingui();
   const params = useParams();
   const { jobId } = params;
   if (!jobId) throw new Error("Could not find jobId");
@@ -178,10 +213,12 @@ export default function JobRoute() {
   return (
     <PanelProvider>
       <div className="flex flex-col h-[calc(100dvh-var(--topbar-height)-var(--content-inset))] overflow-hidden w-full">
-        <JobHeader />
+        {/* Keyed by job: a Pause confirmation open on one job must not carry its timers to the next. */}
+        <JobHeader key={jobId} />
         <div className="flex h-[calc(100dvh-var(--topbar-height)-var(--header-height)-var(--content-inset))] overflow-hidden w-full">
           <div className="flex flex-grow overflow-hidden">
             <ResizablePanels
+              explorerLabel={t`Structure`}
               explorer={
                 <div className="w-full h-full p-2">
                   <Suspense fallback={<ExplorerSkeleton />}>
@@ -205,7 +242,7 @@ export default function JobRoute() {
               }
               content={
                 <div className="bg-card h-[calc(100dvh-var(--topbar-height)-var(--header-height)-var(--content-inset))] overflow-hidden w-full">
-                  <Outlet />
+                  <RecordOutlet />
                 </div>
               }
               properties={<JobProperties key={jobId} />}

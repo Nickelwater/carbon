@@ -13,7 +13,7 @@
     "@types/node": "catalog:",
     "@types/ws": "8.18.1",
     "rimraf": "catalog:",
-    "tsx": "catalog:",
+    "tsx": "4.21.0",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },
@@ -29,7 +29,7 @@
     "start": "tsx src/bin.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsgo --noEmit"
+    "typecheck": "tsc --noEmit"
   },
   "sideEffects": false,
   "version": "0.0.0"

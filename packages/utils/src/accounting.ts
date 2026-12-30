@@ -2,14 +2,10 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import {
-  type AccountClass,
-  type AccountType,
-  credit,
-  debit
-} from "@carbon/database/ledger";
+import type { AccountClass } from "@carbon/database/ledger";
 import type { CalendarDate } from "@internationalized/date";
 import { endOfMonth, parseDate } from "@internationalized/date";
+import { z } from "zod";
 import { formatDate } from "./date";
 
 export {
@@ -18,7 +14,8 @@ export {
   accountTypeFromClass,
   credit,
   debit,
-  isAccountClass
+  isAccountClass,
+  toStoredAmount
 } from "@carbon/database/ledger";
 
 function isNaturalDebitAccount(cls: AccountClass): boolean {
@@ -43,20 +40,12 @@ export function toDisplayCredit(
   return isCredit ? Math.abs(amount) : 0;
 }
 
-export function toStoredAmount(
-  debitAmount: number,
-  creditAmount: number,
-  accountClass: AccountClass
-): number {
-  const type = accountClass.toLowerCase() as AccountType;
-  if (debitAmount > 0) return debit(type, debitAmount);
-  return credit(type, creditAmount);
-}
-
-// Posting source distinguishes operational documents (receipts, shipments,
-// invoices) from accounting entries (manual JEs, depreciation, disposals).
-// Locked periods reject operational posting but still accept accounting
-// adjustments; Closed periods reject both. See period-closing spec §Enforcement.
+/**
+ * Posting source distinguishes operational documents (receipts, shipments,
+ * invoices) from accounting entries (manual JEs, depreciation, disposals).
+ * Locked periods reject operational posting but still accept accounting
+ * adjustments; Closed periods reject both. See period-closing spec §Enforcement.
+ */
 export type PeriodPostingSource = "operational" | "accounting";
 
 export const MONTH_NUMBER: Record<string, number> = {
@@ -74,8 +63,10 @@ export const MONTH_NUMBER: Record<string, number> = {
   December: 12
 };
 
-// Fiscal year is named by its ending calendar year (FY2026 = the year that
-// ends in 2026). periodNumber is 1..12 counted from the fiscal start month.
+/**
+ * Fiscal year is named by its ending calendar year (FY2026 = the year that
+ * ends in 2026). periodNumber is 1..12 counted from the fiscal start month.
+ */
 export function fiscalYearAndPeriodFor(
   year: number,
   month: number, // 1-12
@@ -87,8 +78,10 @@ export function fiscalYearAndPeriodFor(
   return { fiscalYear, periodNumber };
 }
 
-// Display label for a monthly accounting period — its start date as a localized
-// month + year (e.g. "July 2026"), no day.
+/**
+ * Display label for a monthly accounting period — its start date as a localized
+ * month + year (e.g. "July 2026"), no day.
+ */
 export function formatPeriodLabel(startDate: string, locale?: string): string {
   return formatDate(startDate, { year: "numeric", month: "long" }, locale);
 }
@@ -114,6 +107,17 @@ export function defaultReportRange(endDate: string): {
   };
 }
 
+/**
+ * Whether a date from a report URL is one the reports can read: a real
+ * `YYYY-MM-DD` calendar day from 1900 on. No ledger holds an earlier day, and
+ * the default range stepped back from year 1 lands in year 0, which Postgres
+ * refuses. The report loaders and the period selector read any other value as
+ * no date.
+ */
+export function isReportDate(value: string): boolean {
+  return z.iso.date().safeParse(value).success && value >= "1900-01-01";
+}
+
 export type ReportColumnGranularity = "month" | "quarter" | "year";
 
 export type ReportPeriodBucket = {
@@ -125,11 +129,14 @@ export type ReportPeriodBucket = {
   isPartial: boolean; // end was clamped before the bucket's natural end
 };
 
-// Guards a monthly bucketing of a very wide range; when exceeded the MOST
-// RECENT buckets are kept (the trailing periods are what reports compare).
+/**
+ * Guards a monthly bucketing of a very wide range; when exceeded the MOST
+ * RECENT buckets are kept (the trailing periods are what reports compare).
+ */
 export const MAX_REPORT_PERIOD_BUCKETS = 60;
 
-function fiscalYearStartFor(
+/** The first day of the fiscal year that holds `date`. */
+export function fiscalYearStartFor(
   date: CalendarDate,
   startMonth: number
 ): CalendarDate {
@@ -165,12 +172,14 @@ function bucketNaturalEnd(
   }
 }
 
-// Splits [startDate, endDate] into contiguous fiscal-aware buckets. Bucket ends
-// after the first fall on natural boundaries (month/fiscal-quarter/fiscal-year
-// ends); the trailing bucket is clamped to endDate and flagged isPartial when
-// clamped early. The result is the ONLY valid producer of the p_period_ends
-// argument to the accountTreeBalancePeriodSeries RPC (sorted ascending,
-// distinct, all >= startDate).
+/**
+ * Splits [startDate, endDate] into contiguous fiscal-aware buckets. Bucket ends
+ * after the first fall on natural boundaries (month/fiscal-quarter/fiscal-year
+ * ends); the trailing bucket is clamped to endDate and flagged isPartial when
+ * clamped early. The result is the ONLY valid producer of the p_period_ends
+ * argument to the accountTreeBalancePeriodSeries RPC (sorted ascending,
+ * distinct, all >= startDate).
+ */
 export function computeReportPeriodBuckets(
   startDate: string,
   endDate: string,

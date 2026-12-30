@@ -13,11 +13,13 @@ import {
   LabelWithHelp,
   MultiSelect as MultiSelectBase
 } from "@carbon/react";
+import { getTestId } from "@carbon/testing";
 
 import type { ReactNode } from "react";
-import { useEffect } from "react";
-import { useControlField, useField } from "../hooks";
+import { useField } from "../hooks";
+import { useControlFieldWithValue } from "../internal/controlledValue";
 import { useFormStateContext } from "../internal/formStateContext";
+import { useInlineField } from "../internal/inlineField";
 
 export type MultiSelectProps = Omit<
   MultiSelectBaseProps,
@@ -78,23 +80,27 @@ const MultiSelect = ({
   ...props
 }: MultiSelectProps) => {
   const { error, isOptional: fieldIsOptional } = useField(name);
-  const [value, setValue] = useControlField<string[]>(name);
+  const [value, setValue] = useControlFieldWithValue<string[]>(
+    name,
+    props.value
+  );
   const formState = useFormStateContext();
   const isReadOnly =
     formState.isReadOnly || formState.isDisabled || props.isReadOnly;
-
-  useEffect(() => {
-    if (props.value !== null && props.value !== undefined)
-      setValue(props.value);
-  }, [props.value, setValue]);
+  const inlineField = useInlineField({
+    inline: !!props.inline,
+    label,
+    isEmpty: (value ?? []).filter(Boolean).length === 0,
+    isReadOnly
+  });
 
   const onChange = (value: string[]) => {
     props?.onChange?.(props.options.filter((o) => value.includes(o.value)));
   };
 
   return (
-    <FormControl isInvalid={!!error}>
-      {label && (
+    <FormControl data-testid={getTestId("field", name)} isInvalid={!!error}>
+      {label && inlineField.showLabel && (
         <FormLabel htmlFor={name} isOptional={fieldIsOptional ?? false}>
           <LabelWithHelp termId={termId}>{label}</LabelWithHelp>
         </FormLabel>
@@ -118,6 +124,7 @@ const MultiSelect = ({
         }}
         isReadOnly={isReadOnly}
         emptyMessage={emptyMessage}
+        inlinePlaceholder={props.inlinePlaceholder ?? inlineField.placeholder}
         className="w-full"
       />
 

@@ -3,32 +3,33 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
-import { redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { data, useLoaderData, useParams } from "react-router";
 import invariant from "tiny-invariant";
 import {
+  itemInspectionDocumentAssignmentValidator,
+  itemInspectionPolicyValidator
+} from "~/modules/quality/quality.models";
+import {
   getInspectionDocumentsForPart,
-getInspectionDocumentsForItem,
   getItemInspectionDocumentAssignments,
   getItemInspectionPolicies,
-  itemInspectionDocumentAssignmentValidator,
-  itemInspectionPolicyValidator,
   upsertItemInspectionDocumentAssignment,
   upsertItemInspectionPolicy
-} from "~/modules/quality";
+} from "~/modules/quality/quality.service";
 import type { ItemInspectionDocumentAssignment } from "~/modules/quality/types";
 import ItemQualityView from "~/modules/quality/ui/Item/ItemQualityView";
 import InspectionPolicyForm from "~/modules/quality/ui/SamplingPlan/InspectionPolicyForm";
-import { getCompanySettings } from "~/modules/settings";
+import { getCompanySettings } from "~/modules/settings/settings.service";
 import { path } from "~/utils/path";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "parts"
+  const { client, companyId, api } = await authorize(request, {
+    "parts.parts": "View"
   });
   const { itemId } = params;
   invariant(itemId, "itemId is required");
@@ -38,7 +39,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       getItemInspectionPolicies(client, itemId, companyId),
       getCompanySettings(client, companyId),
       getInspectionDocumentsForPart(client, companyId, itemId),
-      getInspectionDocumentsForItem(client, itemId, companyId),
+      api.quality.getInspectionDocumentsForItem({ itemId }),
       getItemInspectionDocumentAssignments(client, itemId, companyId)
     ]);
 
@@ -56,8 +57,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    update: "quality"
+  const { client, companyId, userId } = await authorize(request, {
+    "quality.inspectionPlans": "Edit"
   });
   const { itemId } = params;
   invariant(itemId, "itemId is required");

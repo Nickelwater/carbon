@@ -13,7 +13,7 @@ import {
   ModalHeader,
   ModalOverlay,
   ModalTitle,
-  useCloseRoute,
+  useRouteDialog,
   VStack
 } from "@carbon/react";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -21,8 +21,8 @@ import { useFetcher } from "react-router";
 import { Hidden, Input, Location, Select, Submit } from "~/components/Form";
 import { useUser } from "~/hooks";
 import { usePlanGate } from "~/hooks/usePlanGate";
-import type { getEmployeeTypes } from "~/modules/users";
-import { createBasicEmployeeValidator } from "~/modules/users";
+import { createBasicEmployeeValidator } from "~/modules/users/users.models";
+import type { getEmployeeTypes } from "~/modules/users/users.service";
 import type { Result } from "~/types";
 import { path } from "~/utils/path";
 
@@ -30,7 +30,7 @@ const CreateBasicEmployeeModal = () => {
   const { t } = useLingui();
   const { defaults } = useUser();
   const { isGated: permissionsGated } = usePlanGate({ feature: "PERMISSIONS" });
-  const closeRoute = useCloseRoute();
+  const dialog = useRouteDialog();
   const formFetcher = useFetcher<Result>();
   const employeeTypeFetcher = useLoaderQuery<
     Awaited<ReturnType<typeof getEmployeeTypes>>
@@ -51,9 +51,9 @@ const CreateBasicEmployeeModal = () => {
 
   return (
     <Modal
-      open
+      open={dialog.open}
       onOpenChange={(open) => {
-        if (!open) closeRoute();
+        if (!open) dialog.close();
       }}
     >
       <ModalOverlay />

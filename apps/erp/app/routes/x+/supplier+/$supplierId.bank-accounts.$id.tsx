@@ -3,18 +3,17 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
-import { redirect } from "@carbon/utils";
+import { useRouteDialog } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs } from "react-router";
-import { useNavigate, useParams } from "react-router";
+import { useParams } from "react-router";
 import { useRouteData } from "~/hooks";
-import type { SupplierBankAccount } from "~/modules/purchasing";
-import {
-  supplierBankAccountValidator,
-  upsertSupplierBankAccount
-} from "~/modules/purchasing";
+import { supplierBankAccountValidator } from "~/modules/purchasing/purchasing.models";
+import { upsertSupplierBankAccount } from "~/modules/purchasing/purchasing.service";
+import type { SupplierBankAccount } from "~/modules/purchasing/types";
 import SupplierBankAccountForm from "~/modules/purchasing/ui/Supplier/SupplierBankAccountForm";
 import { getDatabaseClient } from "~/services/database.server";
 import { setCustomFields } from "~/utils/form";
@@ -22,8 +21,8 @@ import { path } from "~/utils/path";
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { companyId, userId } = await requirePermissions(request, {
-    update: "accounting"
+  const { companyId, userId } = await authorize(request, {
+    "accounting.bankAccounts": "Edit"
   });
 
   const { supplierId } = params;
@@ -65,10 +64,10 @@ export async function action({ request, params }: ActionFunctionArgs) {
 }
 
 export default function EditSupplierBankAccountRoute() {
-  const navigate = useNavigate();
   const { supplierId, id } = useParams();
   if (!supplierId) throw new Error("Could not find supplierId");
   if (!id) throw new Error("Could not find id");
+  const dialog = useRouteDialog(path.to.supplierBankAccounts(supplierId));
 
   const routeData = useRouteData<{ bankAccounts: SupplierBankAccount[] }>(
     path.to.supplierBankAccounts(supplierId)
@@ -98,7 +97,8 @@ export default function EditSupplierBankAccountRoute() {
     <SupplierBankAccountForm
       key={initialValues.id}
       initialValues={initialValues}
-      onClose={() => navigate(path.to.supplierBankAccounts(supplierId))}
+      open={dialog.open}
+      onClose={dialog.close}
     />
   );
 }

@@ -3,15 +3,20 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import type { DB } from "@carbon/database/client";
-import type { BatchType } from "@carbon/utils";
-import { batchDuration, datetime } from "@carbon/utils";
+import type { BatchType } from "@carbon/utils/batch-duration";
+import { batchDuration } from "@carbon/utils/batch-duration";
+import { datetime } from "@carbon/utils/datetime";
 import type { Kysely } from "kysely";
 import type { CalendarWindow } from "./calendar-utils.ts";
 import { nextWorkingInstant } from "./calendar-utils.ts";
 import { composeBatchNoEstimatesConflict } from "./conflict-messages.ts";
 import { msToInstantIso, toInstantMs } from "./date-utils.ts";
 import { calculateDurationBreakdown } from "./duration-calculator.ts";
-import type { KyselyMasterDataProvider } from "./master-data-provider.ts";
+import type {
+  KyselyMasterDataProvider,
+  LiveReservation
+} from "./master-data-provider.ts";
+import { claimLocationSave, lockLocationSchedule } from "./persist-location.ts";
 import { allocateOperation, isConflict } from "./slot-allocator.ts";
 
 /**
@@ -324,6 +329,38 @@ export function planBatchPlacements(args: {
 }
 
 /**
+ * The work-center bookings a released batch places around. The pre-pass runs
+ * before the per-job passes, so the stored bookings of jobs this run re-plans
+ * are about to be replaced and must not block the batch. This location's own
+ * batch rows are rewritten here; other batches' rows always block.
+ */
+export function batchBlockingReservations(args: {
+  reservations: LiveReservation[];
+  batchIds: string[];
+  rerunJobIds: string[];
+}): Map<string, WorkCenterReservationInterval[]> {
+  const batchIds = new Set(args.batchIds);
+  const rerunJobIds = new Set(args.rerunJobIds);
+  const byWorkCenter = new Map<string, WorkCenterReservationInterval[]>();
+  for (const r of args.reservations) {
+    if (r.resourceKind !== "WorkCenter") continue;
+    if (r.jobOperationBatchId) {
+      if (batchIds.has(r.jobOperationBatchId)) continue;
+    } else if (rerunJobIds.has(r.jobId)) {
+      continue;
+    }
+    const list = byWorkCenter.get(r.resourceId) ?? [];
+    list.push({
+      startAt: r.startAt,
+      endAt: r.endAt,
+      readableJobId: r.readableJobId
+    });
+    byWorkCenter.set(r.resourceId, list);
+  }
+  return byWorkCenter;
+}
+
+/**
  * I/O wrapper: load Released batches + members + predecessors + availability,
  * run the pure core, and (when `persist`) rewrite the batch-tagged
  * `capacityReservation` rows in one transaction.
@@ -341,7 +378,12 @@ export async function placeReleasedBatches(args: {
   userId: string;
   orderedJobIds: string[];
   horizonEnd: number;
-  persist: boolean;
+  /**
+   * False for a what-if: mirror the stored batch rows. Otherwise the run's
+   * start (`databaseNow`): the write is skipped when a run that started
+   * later already saved the location (`claimLocationSave`).
+   */
+  persist: false | { runStartedAt: string };
 }): Promise<Map<string, BatchPlacement>> {
   const {
     db,
@@ -573,25 +615,11 @@ export async function placeReleasedBatches(args: {
       .executeTakeFirst()
   ]);
 
-  // Existing reservations per work center, MINUS this location's own batch
-  // rows (they are being rewritten below and must not block themselves).
-  const reservationsByWorkCenter = new Map<
-    string,
-    WorkCenterReservationInterval[]
-  >();
-  for (const r of liveReservations) {
-    if (r.resourceKind !== "WorkCenter") continue;
-    if (r.jobOperationBatchId && batchIds.includes(r.jobOperationBatchId)) {
-      continue;
-    }
-    const list = reservationsByWorkCenter.get(r.resourceId) ?? [];
-    list.push({
-      startAt: r.startAt,
-      endAt: r.endAt,
-      readableJobId: r.readableJobId
-    });
-    reservationsByWorkCenter.set(r.resourceId, list);
-  }
+  const reservationsByWorkCenter = batchBlockingReservations({
+    reservations: liveReservations,
+    batchIds,
+    rerunJobIds: orderedJobIds
+  });
 
   const { placements, reservations, selectedWorkCenters } = planBatchPlacements(
     {
@@ -607,7 +635,17 @@ export async function placeReleasedBatches(args: {
 
   // One transaction: the old batch rows disappear only together with the new
   // ones appearing — the per-job runs that follow read a consistent set.
+  const { runStartedAt } = persist;
   await db.transaction().execute(async (trx) => {
+    await lockLocationSchedule(trx, locationId);
+    // A newer run already saved: its batch rows stand. This run's own save
+    // is skipped the same way, so its placements are never stored.
+    if (
+      !(await claimLocationSave(trx, { companyId, locationId, runStartedAt }))
+    ) {
+      return;
+    }
+
     // Persist auto-selected work centers to the batch (and its members —
     // mirroring the server fn's "assigning a work center writes it to every
     // member"). The IS NULL guard defers to a human pick that landed after

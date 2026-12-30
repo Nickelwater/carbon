@@ -11,7 +11,8 @@ import type {
 export type IntegrationAction = {
   id: string;
   label: string;
-  description: string;
+  /** Shown under the label. Omit when the label says enough. */
+  description?: string;
   endpoint: string;
   /**
    * Name of a boolean setting that must be enabled for this action to be shown.
@@ -170,13 +171,28 @@ export type IntegrationServerHooks = {
    */
   onUninstall?: (companyId: string) => void | Promise<void>;
   /**
+   * Workflow pieces only: after the connect callback saves a NEW account (not a
+   * Reconnect). Best-effort: the connection is already saved.
+   */
+  onConnect?: (connection: {
+    accessToken: string;
+    metadata: Record<string, unknown>;
+  }) => Promise<void>;
+  /**
    * Server-side validation hook to check integration health/credentials.
-   * Returns true if the integration is healthy, false otherwise.
+   * Returns true if the integration is healthy, false otherwise, or a result
+   * whose `reason` tells the person what failed and where to fix it.
    */
   onHealthcheck?: (
     companyId: string,
     metadata: Record<string, unknown>
-  ) => Promise<boolean>;
+  ) => Promise<boolean | IntegrationHealthcheckResult>;
+};
+
+export type IntegrationHealthcheckResult = {
+  healthy: boolean;
+  /** Shown with an unhealthy status. */
+  reason?: string;
 };
 
 /**
@@ -189,10 +205,19 @@ export type IntegrationConfig = {
   id: string;
   /**
    * Whether the integration is available for use.
-   * For OAuth integrations, this must be true AND the OAuth clientId must be configured.
-   * Defaults to true if not specified.
+   * For OAuth integrations, this must be true AND the OAuth clientId must be configured,
+   * unless the integration declares a `connectStep`. Defaults to true if not specified.
    */
   active?: boolean;
+  /**
+   * Installable on Carbon Cloud by Carbon staff, in any company, and by the
+   * users the `integration-early-access` flag is on for, in the companies its
+   * rules name, while the integration is rolled out. Everyone else sees a
+   * "Coming soon" card. The install then works for that company like any
+   * other. See `isIntegrationComingSoon` (`plan.ts`) and
+   * `hasIntegrationEarlyAccess` (`plan.server.ts`).
+   */
+  internalOnly?: boolean;
   /** Category for grouping in the UI (e.g., "Accounting", "CAD", "Email") */
   category: string;
   /**
@@ -209,9 +234,10 @@ export type IntegrationConfig = {
    * Email and Stripe Connect declare no role and are never in conflict with
    * anything.
    */
-  providerRole?: "accounting" | "spend";
-  /** Logo component for the integration */
-  logo: React.FC<React.ComponentProps<"svg">>;
+  providerRole?: "accounting" | "spend" | "oee";
+  /** Logo component for the integration. Consumers pass only `className`, so an
+   * SVG component and a piece's CDN `<img>` (`pieceLogo`) both satisfy it. */
+  logo: React.FC<{ className?: string }>;
   /** Brief one-liner description */
   shortDescription: string;
   /** Full description explaining the integration */
@@ -284,8 +310,59 @@ export type IntegrationConfig = {
   resolveInstallCapabilities?: (
     metadata: unknown
   ) => SyncProviderCapabilities | undefined;
+  /**
+   * A second pre-consent step: which of the provider's environments to connect
+   * to, and through whose OAuth app. Declared by a provider whose sandbox and
+   * production need separate apps. With it, Install asks for both, and the
+   * connect route takes them in a POST, because the company's own app comes
+   * with a client secret. Like the mode, the choice is fixed for the install.
+   */
+  connectStep?: OAuthConnectStep;
+  /**
+   * Which environment and app THIS install connected with, for read-only
+   * display. The metadata keys are the integration's own.
+   */
+  resolveConnectTarget?: (metadata: unknown) => OAuthConnectTarget;
   /** Available actions that can be triggered on an installed integration */
   actions?: IntegrationAction[];
+};
+
+/** One environment of the provider, with its own consent screen. */
+export type OAuthEnvironment = {
+  id: string;
+  label: string;
+  /** The consent URL of this environment. */
+  authUrl: string;
+  /**
+   * The provider's test environment, filled with its demo data. What the
+   * integration pulls from it posts to the company's books like real data, so
+   * a connect here needs the person to confirm the company is a test company.
+   */
+  testData?: boolean;
+};
+
+export type OAuthConnectStep = {
+  /** The first is the default. */
+  environments: readonly OAuthEnvironment[];
+  /**
+   * The one environment the deployment's own app (`oauth.clientId`) is
+   * registered in, when the deployment has one. Every other environment, and
+   * every deployment without one, connects through the company's own app.
+   */
+  carbonAppEnvironment: string;
+  /**
+   * The `externalIntegrationMapping` entity types that only link setup, such
+   * as accounts and vendors, which a connect in another environment creates
+   * again. A mapping of any other type is a document that synced, and keeps
+   * the company in the environment it synced with.
+   */
+  setupEntityTypes: readonly string[];
+};
+
+export type OAuthConnectTarget = {
+  environment: string;
+  /** The company's own app's client id; undefined for the deployment's app. */
+  clientId?: string;
 };
 
 /**
@@ -313,9 +390,7 @@ export type IntegrationInstallMode = {
  * This is what you pass to defineIntegration().
  */
 export interface IntegrationOptions
-  extends IntegrationConfig,
-    IntegrationClientHooks,
-    IntegrationServerHooks {}
+  extends IntegrationConfig, IntegrationClientHooks, IntegrationServerHooks {}
 
 /**
  * The return type of defineIntegration().

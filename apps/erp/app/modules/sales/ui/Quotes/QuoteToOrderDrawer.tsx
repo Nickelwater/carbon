@@ -4,6 +4,7 @@
 
 import { useCarbon } from "@carbon/auth";
 import { useRuleViolations } from "@carbon/ee/rules";
+import { getDocumentType } from "@carbon/files";
 import { SelectControlled, ValidatedForm } from "@carbon/form";
 import { getLogger } from "@carbon/logger";
 import {
@@ -36,9 +37,14 @@ import {
   Tr,
   TruncatedTooltipText,
   toast,
-  VStack
+  toastError,
+  VStack,
+  MoneyText
 } from "@carbon/react";
-import { INPUT_FORMAT, pluralize } from "@carbon/utils";
+import { INPUT_FORMAT } from "@carbon/utils/format";
+import { distinctItemText } from "@carbon/utils/items";
+import { requireAffected } from "@carbon/utils/require-affected";
+import { pluralize } from "@carbon/utils/string";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useMemo, useState } from "react";
@@ -65,7 +71,6 @@ import { useShippingMethod } from "~/components/Form/ShippingMethod";
 import { useCurrencyDecimals, useRouteData, useUser } from "~/hooks";
 import { useCurrencyFormatter } from "~/hooks/useCurrencyFormatter";
 import { useIntegrations } from "~/hooks/useIntegrations";
-import { getDocumentType } from "~/modules/shared";
 import { getPrivateUrl, path } from "~/utils/path";
 import type { selectedLineSchema } from "../../sales.models";
 import { salesConfirmValidator } from "../../sales.models";
@@ -77,6 +82,8 @@ import type {
   QuotationShipment
 } from "../../types";
 import { useOpportunityDocuments } from "../Opportunity/OpportunityDocuments";
+import { QuoteDeliveryDateBadge } from "./QuoteDeliveryDateBadge";
+import { useQuoteDeliveryDateCheck } from "./useQuoteDeliveryDateCheck";
 
 const logger = getLogger("erp", "quotetoorderdrawer");
 
@@ -112,7 +119,14 @@ const QuoteToOrderDrawer = ({
 
   const quoteData = useRouteData<{
     opportunity: { id: string };
+    sendViaEmail: boolean;
   }>(path.to.quote(quoteId));
+  // Starts from the Send Via picked at finalize. The form's default and
+  // NotificationOptionsForm's state must be equal: a mismatch changes the
+  // select on mount, and Radix then clears it to "".
+  const canEmail = useIntegrations().has("email");
+  const defaultNotification: "Email" | "None" =
+    canEmail && quoteData?.sendViaEmail ? "Email" : "None";
   const { deleteAttachment, getPath, upload } = useOpportunityDocuments({
     opportunityId: quoteData?.opportunity.id!,
     type: "Quote",
@@ -147,22 +161,26 @@ const QuoteToOrderDrawer = ({
       }
 
       const purchaseOrderDocumentPath = getPath(file);
-      const { error } = await carbon
-        .from("opportunity")
-        .update({
-          purchaseOrderDocumentPath
-        })
-        .eq("id", quoteData?.opportunity?.id!);
+      const { error } = await requireAffected(
+        carbon
+          .from("opportunity")
+          .update({
+            purchaseOrderDocumentPath
+          })
+          .eq("id", quoteData?.opportunity?.id!)
+          .select("id")
+      );
 
       if (error) {
-        logger.error("Error updating opportunity:", error);
-        toast.error(t`Failed to update opportunity with purchase order`);
+        logger.error("Failed to update the opportunity", { error });
+        toastError(t`Failed to update opportunity with purchase order`, error);
       } else {
+        // Stays on this step: the PO number was filled from the file name and
+        // is checked or corrected here before Next.
         setTimeout(() => {
           setPurchaseOrder(file);
           setUploading(false);
         }, 2000);
-        setStep(1);
       }
     }
   };
@@ -176,18 +194,21 @@ const QuoteToOrderDrawer = ({
     setUploading(true);
 
     const [opportunityDelete] = await Promise.all([
-      carbon
-        .from("opportunity")
-        .update({
-          purchaseOrderDocumentPath: null
-        })
-        .eq("id", quoteData?.opportunity.id!),
+      requireAffected(
+        carbon
+          .from("opportunity")
+          .update({
+            purchaseOrderDocumentPath: null
+          })
+          .eq("id", quoteData?.opportunity.id!)
+          .select("id")
+      ),
       // @ts-expect-error
       deleteAttachment(purchaseOrder!)
     ]);
 
     if (opportunityDelete.error) {
-      toast.error(t`Failed to remove purchase order`);
+      toastError(t`Failed to remove purchase order`, opportunityDelete.error);
     } else {
       setPurchaseOrder(null);
       setPoNumber("");
@@ -326,7 +347,11 @@ const QuoteToOrderDrawer = ({
             <CustomerDetailsForm poNumber={poNumber} />
             <PaymentDetailsForm />
             <ShippingDetailsForm />
-            <NotificationOptionsForm quote={quote} />
+            <NotificationOptionsForm
+              quote={quote}
+              defaultNotification={defaultNotification}
+              onEmailBlockedChange={setEmailBlocked}
+            />
           </VStack>
         );
       default:
@@ -343,6 +368,7 @@ const QuoteToOrderDrawer = ({
     onSuccess: onClose
   });
   const isSubmitting = ruleViolations.fetcher.state !== "idle";
+  const [emailBlocked, setEmailBlocked] = useState(false);
 
   const isNextButtonDisabled =
     step === 1 && Object.keys(selectedLines).length === 0;
@@ -368,8 +394,9 @@ const QuoteToOrderDrawer = ({
             action={path.to.convertQuoteToOrder(quote.id!)}
             validator={salesConfirmValidator}
             fetcher={ruleViolations.fetcher}
+            className="flex flex-col flex-1 min-h-0"
             defaultValues={{
-              notification: "None",
+              notification: defaultNotification,
               customerContact: quote.customerContactId ?? undefined,
               cc: []
             }}
@@ -381,7 +408,7 @@ const QuoteToOrderDrawer = ({
               </Button>
               <Button
                 type="submit"
-                isDisabled={isSubmitting}
+                isDisabled={isSubmitting || emailBlocked}
                 isLoading={isSubmitting}
               >
                 <Trans>Convert</Trans>
@@ -413,7 +440,7 @@ const QuoteToOrderDrawer = ({
           </>
         )}
       </DrawerContent>
-      <ruleViolations.ViolationModal />
+      {ruleViolations.violationModal}
     </Drawer>
   );
 };
@@ -481,12 +508,14 @@ const LinePricingForm = ({
                 the card edge. min-w-0 is what lets truncate bite. */}
             <VStack spacing={0} className="flex-1 min-w-0">
               <Heading className="min-w-0">{line.itemReadableId}</Heading>
-              <TruncatedTooltipText
-                className="text-muted-foreground text-base truncate"
-                tooltip={line.description}
-              >
-                {line.description}
-              </TruncatedTooltipText>
+              {distinctItemText(line.itemReadableId, line.description) && (
+                <TruncatedTooltipText
+                  className="text-muted-foreground text-base truncate"
+                  tooltip={line.description}
+                >
+                  {line.description}
+                </TruncatedTooltipText>
+              )}
             </VStack>
           </HStack>
           <LinePricingOptions
@@ -523,8 +552,20 @@ const LinePricingOptions = ({
   formatter,
   setSelectedLines
 }: LinePricingOptionsProps) => {
+  const { t } = useLingui();
   const [selectedValue, setSelectedValue] = useState("");
   const currencyDecimals = useCurrencyDecimals(quoteCurrency);
+  // Each break at its saved lead time, the one the conversion promises. Sent
+  // in the URL, so a lead time changed since the last check is asked again.
+  const delivery = useQuoteDeliveryDateCheck({
+    quoteId: line.quoteId ?? "",
+    entries: (options ?? []).map((option) => ({
+      quoteLineId: line.id!,
+      quantity: option.quantity,
+      leadTime: option.leadTime
+    })),
+    enabled: Boolean(line.id && line.quoteId)
+  });
   const [showOverride, setShowOverride] = useState(false);
   const [overridePricing, setOverridePricing] = useState<SelectedLine>({
     quantity: 1,
@@ -537,7 +578,6 @@ const LinePricingOptions = ({
     convertedShippingCost: 0
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   useEffect(() => {
     if (selectedValue === "custom") {
       setSelectedLines((prev) => ({
@@ -702,27 +742,68 @@ const LinePricingOptions = ({
                       </Td>
                       <Td>{option.quantity}</Td>
                       <Td>
-                        {formatter.format(option.convertedNetUnitPrice ?? 0)}
+                        <MoneyText
+                          value={option.convertedNetUnitPrice ?? 0}
+                          formatter={formatter}
+                        />
                       </Td>
                       <Td>
-                        {formatter.format(option.convertedShippingCost ?? 0)}
+                        <MoneyText
+                          value={option.convertedShippingCost ?? 0}
+                          formatter={formatter}
+                        />
                       </Td>
                       <Td>
-                        {formatter.format(
-                          convertedAdditionalChargesByQuantity[option.quantity]
-                        )}
+                        <MoneyText
+                          value={
+                            convertedAdditionalChargesByQuantity[
+                              option.quantity
+                            ]
+                          }
+                          formatter={formatter}
+                        />
                       </Td>
                       <Td>
-                        {option.leadTime} {pluralize(option.leadTime, "day")}
+                        {/* Stacked under the days, so the badge widens the
+                            column as little as it can. */}
+                        <div className="flex flex-col items-start gap-1 whitespace-nowrap">
+                          <span>
+                            {option.leadTime}{" "}
+                            {pluralize(option.leadTime, "day")}
+                          </span>
+                          {delivery.failed ? (
+                            <span className="text-xs text-muted-foreground">
+                              <Trans>Couldn't check the delivery date.</Trans>
+                            </span>
+                          ) : delivery.isChecked ? (
+                            <QuoteDeliveryDateBadge
+                              check={delivery.checkFor(
+                                line.id!,
+                                option.quantity
+                              )}
+                              isUpdating={delivery.isUpdating}
+                            />
+                          ) : (
+                            delivery.showSpinner && (
+                              <Spinner
+                                className="h-3 w-3"
+                                aria-label={t`Checking the delivery date`}
+                              />
+                            )
+                          )}
+                        </div>
                       </Td>
                       <Td>
-                        {formatter.format(
-                          (option.convertedNetExtendedPrice ?? 0) +
+                        <MoneyText
+                          value={
+                            (option.convertedNetExtendedPrice ?? 0) +
                             (option.convertedShippingCost ?? 0) +
                             convertedAdditionalChargesByQuantity[
                               option.quantity
                             ]
-                        )}
+                          }
+                          formatter={formatter}
+                        />
                       </Td>
                     </Tr>
                   )
@@ -732,14 +813,14 @@ const LinePricingOptions = ({
               <Tr>
                 <Td>
                   <RadioGroupItem value="custom" id={`${line.id}:custom`} />
-                  <label
-                    htmlFor={`${line.id}:custom`}
-                    className="sr-only"
-                  ></label>
+                  <label htmlFor={`${line.id}:custom`} className="sr-only">
+                    <Trans>Custom pricing</Trans>
+                  </label>
                 </Td>
                 <Td>
                   <NumberField
                     className="w-[120px]"
+                    aria-label={t`Custom quantity`}
                     value={overridePricing.quantity}
                     onChange={(quantity) =>
                       setOverridePricing((v) => ({
@@ -757,6 +838,7 @@ const LinePricingOptions = ({
                 <Td>
                   <NumberField
                     className="w-[120px]"
+                    aria-label={t`Custom unit price`}
                     value={
                       shouldConvertCurrency
                         ? overridePricing.convertedNetUnitPrice
@@ -787,6 +869,7 @@ const LinePricingOptions = ({
                 <Td>
                   <NumberField
                     className="w-[120px]"
+                    aria-label={t`Custom shipping cost`}
                     value={
                       shouldConvertCurrency
                         ? overridePricing.convertedShippingCost
@@ -817,6 +900,7 @@ const LinePricingOptions = ({
                 <Td>
                   <NumberField
                     className="w-[120px]"
+                    aria-label={t`Custom add-ons`}
                     value={
                       shouldConvertCurrency
                         ? overridePricing.convertedAddOn
@@ -847,6 +931,7 @@ const LinePricingOptions = ({
                 <Td>
                   <NumberField
                     className="w-[120px]"
+                    aria-label={t`Custom lead time`}
                     formatOptions={{
                       style: "unit",
                       unit: "day",
@@ -867,17 +952,20 @@ const LinePricingOptions = ({
                   </NumberField>
                 </Td>
                 <Td>
-                  {formatter.format(
-                    shouldConvertCurrency
-                      ? overridePricing.convertedNetUnitPrice *
-                          overridePricing.quantity +
+                  <MoneyText
+                    value={
+                      shouldConvertCurrency
+                        ? overridePricing.convertedNetUnitPrice *
+                            overridePricing.quantity +
                           (overridePricing.convertedShippingCost ?? 0) +
                           (overridePricing.convertedAddOn ?? 0)
-                      : overridePricing.netUnitPrice *
-                          overridePricing.quantity +
+                        : overridePricing.netUnitPrice *
+                            overridePricing.quantity +
                           (overridePricing.shippingCost ?? 0) +
                           (overridePricing.addOn ?? 0)
-                  )}
+                    }
+                    formatter={formatter}
+                  />
                 </Td>
               </Tr>
             )}
@@ -1077,14 +1165,28 @@ function ShippingDetailsForm() {
   );
 }
 
-function NotificationOptionsForm({ quote }: { quote: Quotation }) {
+function NotificationOptionsForm({
+  quote,
+  defaultNotification,
+  onEmailBlockedChange
+}: {
+  quote: Quotation;
+  defaultNotification: "Email" | "None";
+  /** Called when an Email send is blocked by a contact with no email. */
+  onEmailBlockedChange: (blocked: boolean) => void;
+}) {
   const { t } = useLingui();
   const [isExpanded, setIsExpanded] = useState(true);
   const integrations = useIntegrations();
   const canEmail = integrations.has("email");
-  const [notificationType, setNotificationType] = useState(
-    canEmail ? "Email" : "None"
-  );
+  const [notificationType, setNotificationType] =
+    useState<string>(defaultNotification);
+  const [contactMissingEmail, setContactMissingEmail] = useState(false);
+  const emailBlocked = notificationType === "Email" && contactMissingEmail;
+
+  useEffect(() => {
+    onEmailBlockedChange(emailBlocked);
+  }, [emailBlocked, onEmailBlockedChange]);
 
   if (!canEmail) return null;
 
@@ -1104,31 +1206,40 @@ function NotificationOptionsForm({ quote }: { quote: Quotation }) {
           className={`transition-transform ${isExpanded ? "rotate-180" : ""}`}
         />
       </HStack>
-      {isExpanded && (
-        <VStack spacing={4}>
-          <SelectControlled
-            label={t`Send Via`}
-            name="notification"
-            options={[
-              { label: "None", value: "None" },
-              { label: "Email", value: "Email" }
-            ]}
-            value={notificationType}
-            onChange={(t) => {
-              if (t) setNotificationType(t.value);
-            }}
-          />
-          {notificationType === "Email" && (
-            <>
-              <CustomerContact
-                name="customerContact"
-                customer={quote.customerId ?? undefined}
-              />
-              <EmailRecipients name="cc" label={t`CC`} type="employee" />
-            </>
-          )}
-        </VStack>
-      )}
+      {/* Hidden, not unmounted, so collapsing keeps the field values. */}
+      <VStack spacing={4} className={isExpanded ? undefined : "hidden"}>
+        <SelectControlled
+          label={t`Send Via`}
+          name="notification"
+          options={[
+            { label: "None", value: "None" },
+            { label: "Email", value: "Email" }
+          ]}
+          value={notificationType}
+          onChange={(t) => {
+            if (t) setNotificationType(t.value);
+          }}
+        />
+        {notificationType === "Email" && (
+          <>
+            <CustomerContact
+              name="customerContact"
+              customer={quote.customerId ?? undefined}
+              warnIfNoEmail
+              onMissingEmailChange={setContactMissingEmail}
+              emailNotice={(name) =>
+                t`This will email the sales order to ${name}.`
+              }
+            />
+            <EmailRecipients
+              name="cc"
+              label={t`CC`}
+              type="employee"
+              customerId={quote.customerId ?? undefined}
+            />
+          </>
+        )}
+      </VStack>
     </div>
   );
 }

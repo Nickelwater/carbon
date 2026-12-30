@@ -2,10 +2,13 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
+import { getIntegrationIdsByRole } from "@carbon/ee";
 import { useLingui } from "@lingui/react/macro";
 import {
   LuChartBarBig,
+  LuChartCandlestick,
   LuChartLine,
+  LuCirclePause,
   LuCirclePlay,
   LuLayers,
   LuListChecks,
@@ -13,17 +16,30 @@ import {
   LuSquareChartGantt,
   LuSquareKanban,
   LuStepForward,
+  LuTimerOff,
   LuTrash,
   LuTruck
 } from "react-icons/lu";
+import { GroupedContentSidebar } from "~/components/Layout";
 import { usePermissions } from "~/hooks";
+import { useIntegrations } from "~/hooks/useIntegrations";
 import { useSavedViews } from "~/hooks/useSavedViews";
 import type { AuthenticatedRouteGroup } from "~/types";
+import { visibleGroups } from "~/utils/nav";
 import { path } from "~/utils/path";
 
 export default function useProductionSubmodules() {
   const { t } = useLingui();
   const permissions = usePermissions();
+  // Unattributed Time only exists once an OEE provider is reporting machines.
+  const integrations = useIntegrations();
+  const oeeIntegrationIds = new Set<string>(getIntegrationIdsByRole("oee"));
+  const hasOeeProvider = integrations.list.some(
+    (integration) =>
+      integration.active &&
+      integration.id !== null &&
+      oeeIntegrationIds.has(integration.id)
+  );
 
   const productionRoutes: AuthenticatedRouteGroup[] = [
     {
@@ -40,7 +56,21 @@ export default function useProductionSubmodules() {
           to: path.to.operationBatches,
           icon: <LuLayers />,
           table: "jobOperationBatch"
-        }
+        },
+        {
+          name: t`Time Analysis`,
+          to: path.to.timeAnalysis,
+          icon: <LuChartCandlestick />
+        },
+        ...(hasOeeProvider
+          ? [
+              {
+                name: t`Unattributed Time`,
+                to: path.to.unattributedMachineTimes,
+                icon: <LuTimerOff />
+              }
+            ]
+          : [])
       ]
     },
     {
@@ -91,15 +121,13 @@ export default function useProductionSubmodules() {
         {
           name: t`Assemblies`,
           to: path.to.assemblyInstructions,
-          icon: <LuStepForward />,
-          role: "employee"
+          icon: <LuStepForward />
         },
         {
           name: t`Procedures`,
           to: path.to.procedures,
           icon: <LuListChecks />,
-          table: "procedure",
-          role: "employee"
+          table: "procedure"
         }
       ]
     },
@@ -107,9 +135,13 @@ export default function useProductionSubmodules() {
       name: t`Configure`,
       routes: [
         {
+          name: t`Pause Reasons`,
+          to: path.to.pauseReasons,
+          icon: <LuCirclePause />
+        },
+        {
           name: t`Scrap Reasons`,
           to: path.to.scrapReasons,
-          role: "employee",
           icon: <LuTrash />
         }
       ]
@@ -117,19 +149,17 @@ export default function useProductionSubmodules() {
   ];
   const { addSavedViewsToRoutes } = useSavedViews();
 
-  const isRouteVisible = (route: AuthenticatedRouteGroup["routes"][number]) => {
-    if (route.role && !permissions.is(route.role)) return false;
-    if (route.permission && !permissions.can("view", route.permission))
-      return false;
-    return true;
-  };
-
   return {
-    groups: productionRoutes
-      .filter((group) => group.routes.some(isRouteVisible))
-      .map((group) => ({
-        ...group,
-        routes: group.routes.filter(isRouteVisible).map(addSavedViewsToRoutes)
-      }))
+    groups: visibleGroups(productionRoutes, permissions).map((group) => ({
+      ...group,
+      routes: group.routes.map(addSavedViewsToRoutes)
+    }))
   };
+}
+
+/** The module sidebar for its boards outside the module layout
+ *  (`handle.boardSidebar`): the phone switcher, and the desktop sidebar when shown. */
+export function ProductionSections() {
+  const { groups } = useProductionSubmodules();
+  return <GroupedContentSidebar groups={groups} />;
 }

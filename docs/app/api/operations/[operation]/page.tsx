@@ -6,27 +6,24 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Breadcrumb } from "@/components/api/breadcrumb";
 import { CodeBlock } from "@/components/api/code-block";
-import { DocPage, H2, P } from "@/components/api/doc";
+import { DocPage, H2, Prose } from "@/components/api/doc";
 import { OperationPanel } from "@/components/api/operation-panel";
 import {
   type JsonSchemaNode,
   SchemaTable
 } from "@/components/api/schema-table";
 import { highlight } from "@/lib/highlight";
+import { operationLabel } from "@/lib/operation-label";
 import {
   buildOperationSamples,
+  MCP_CALL_TOOL,
   operationPath,
   SAMPLE_GRAMMAR,
   SAMPLE_KEYS,
   type SampleKey
 } from "@/lib/operation-samples";
 import { pageSeo } from "@/lib/seo";
-import {
-  allToolParams,
-  getTool,
-  operationLabel,
-  type ToolClass
-} from "@/lib/tools-data";
+import { allToolParams, getTool, type ToolClass } from "@/lib/tools-data";
 
 type Params = { params: Promise<{ operation: string }> };
 
@@ -83,8 +80,13 @@ function exampleFromSchema(schema: unknown, depth = 0): unknown {
         }
         return out;
       }
-      if (s.additionalProperties && typeof s.additionalProperties === "object") {
-        return { [OMITTED]: exampleFromSchema(s.additionalProperties, depth + 1) };
+      if (
+        s.additionalProperties &&
+        typeof s.additionalProperties === "object"
+      ) {
+        return {
+          [OMITTED]: exampleFromSchema(s.additionalProperties, depth + 1)
+        };
       }
       // A bare `{type:"object"}` is the walker's own truncation (cycle or cap).
       return OMITTED;
@@ -157,8 +159,14 @@ export default async function OperationPage(props: Params) {
   if (!found) notFound();
   const { module: mod, tool: t } = found;
 
-  const samples = buildOperationSamples(t.name, mod.slug, t.schema);
-  const httpPath = operationPath(t.name, mod.slug);
+  const samples = buildOperationSamples(
+    t.name,
+    mod.slug,
+    t.schema,
+    t.classification,
+    t.path
+  );
+  const httpPath = operationPath(t.name, mod.slug, t.path);
   const schemaJson = JSON.stringify(t.schema, null, 2);
 
   const responseJson = responseBody(t.responseSchema);
@@ -178,10 +186,7 @@ export default async function OperationPage(props: Params) {
   return (
     <DocPage wide>
       <Breadcrumb
-        items={[
-          { label: "Carbon API", href: "/api" },
-          { label: mod.name }
-        ]}
+        items={[{ label: "Carbon API", href: "/api" }, { label: mod.name }]}
       />
       <div className="mt-2 flex flex-wrap items-center gap-3">
         <h1 className="m-0 break-all font-mono text-ed-24 font-semibold tracking-tight leading-[120%] text-ed-ink">
@@ -193,7 +198,11 @@ export default async function OperationPage(props: Params) {
           {t.classification}
         </span>
       </div>
-      {description && <P>{description}.</P>}
+      {description && (
+        <Prose
+          text={/[.!?:]$/.test(description) ? description : `${description}.`}
+        />
+      )}
 
       {/* The request sample runs full width: in a half column the Python and
           JavaScript samples had to wrap so hard they broke mid-token. Below it the
@@ -204,6 +213,7 @@ export default async function OperationPage(props: Params) {
           samples={samples}
           highlighted={highlighted}
           httpPath={httpPath}
+          mcpTool={MCP_CALL_TOOL[t.classification]}
           responseHtml={responseHtml}
         />
       </div>
@@ -211,14 +221,13 @@ export default async function OperationPage(props: Params) {
       <div className="mt-2 grid grid-cols-1 items-start gap-x-12 gap-y-8 lg:grid-cols-2">
         <div className="min-w-0">
           <H2 id="parameters">Parameters</H2>
-          <SchemaTable schema={t.schema} />
+          <SchemaTable schema={t.schema} lookups={t.lookups} />
         </div>
         <div className="min-w-0">
           <H2 id="schema">Input schema</H2>
           <CodeBlock html={schemaHtml} code={schemaJson} label="schema" />
         </div>
       </div>
-
     </DocPage>
   );
 }

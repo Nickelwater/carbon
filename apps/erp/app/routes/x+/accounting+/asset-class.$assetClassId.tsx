@@ -3,42 +3,29 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, notFound, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
-import { useCloseRoute } from "@carbon/react";
-import { isUnaffectedByNavigation, redirect } from "@carbon/utils";
-import type {
-  ActionFunctionArgs,
-  LoaderFunctionArgs,
-  ShouldRevalidateFunction
-} from "react-router";
+import { useRouteDialog } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
-import {
-  fixedAssetClassValidator,
-  getFixedAssetClass,
-  upsertFixedAssetClass
-} from "~/modules/accounting";
+import { fixedAssetClassValidator } from "~/modules/accounting/accounting.models";
+import { upsertFixedAssetClass } from "~/modules/accounting/accounting.service";
 import { AssetClassForm } from "~/modules/accounting/ui/FixedAssets";
-import { getCompanySettings } from "~/modules/settings";
 import { path } from "~/utils/path";
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args, { params: ["assetClassId"] })
-    ? false
-    : args.defaultShouldRevalidate;
-
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "accounting"
+  const { api } = await authorize(request, {
+    "accounting.assetClasses": "View"
   });
 
   const { assetClassId } = params;
   if (!assetClassId) throw notFound("Asset Class ID was not found");
 
   const [assetClass, companySettings] = await Promise.all([
-    getFixedAssetClass(client, assetClassId),
-    getCompanySettings(client, companyId)
+    api.accounting.getFixedAssetClass({ id: assetClassId }),
+    api.settings.getCompanySettings({})
   ]);
 
   if (assetClass.error) {
@@ -57,8 +44,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
 export async function action({ request }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, userId } = await requirePermissions(request, {
-    update: "accounting"
+  const { client, userId } = await authorize(request, {
+    "accounting.assetClasses": "Edit"
   });
 
   const formData = await request.formData();
@@ -94,7 +81,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
 export default function AssetClassRoute() {
   const { assetClass, taxDepreciationEnabled } = useLoaderData<typeof loader>();
-  const closeRoute = useCloseRoute();
+  const dialog = useRouteDialog();
 
   const initialValues = {
     id: assetClass.id,
@@ -127,7 +114,8 @@ export default function AssetClassRoute() {
 
   return (
     <AssetClassForm
-      onClose={() => closeRoute()}
+      open={dialog.open}
+      onClose={dialog.close}
       key={initialValues.id}
       initialValues={initialValues}
       taxDepreciationEnabled={taxDepreciationEnabled}

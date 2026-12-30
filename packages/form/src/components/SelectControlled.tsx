@@ -10,10 +10,12 @@ import {
   FormLabel,
   LabelWithHelp
 } from "@carbon/react";
-import { useEffect } from "react";
+import { getTestId } from "@carbon/testing";
 
-import { useControlField, useField } from "../hooks";
+import { useField } from "../hooks";
+import { useControlFieldWithValue } from "../internal/controlledValue";
 import { useFormStateContext } from "../internal/formStateContext";
+import { useInlineField } from "../internal/inlineField";
 import type { SelectBaseProps } from "./Select";
 import { SelectBase } from "./Select";
 
@@ -47,16 +49,15 @@ const SelectControlled = ({
   const isDisabled = formState.isDisabled || props.isDisabled;
   const isReadOnly = formState.isReadOnly || props.isReadOnly;
   const resolvedIsOptional = isOptional ?? fieldIsOptional ?? false;
-  const [controlValue, setControlValue] = useControlField<string | undefined>(
-    name
-  );
-
-  const { defaultValue: _defaultValue, ...inputProps } = getInputProps();
-
-  useEffect(() => {
-    if (props.value !== null && props.value !== undefined)
-      setControlValue(props.value);
-  }, [props.value, setControlValue]);
+  const [controlValue, setControlValue] = useControlFieldWithValue<
+    string | undefined
+  >(name, props.value);
+  const inlineField = useInlineField({
+    inline: !!props.inline,
+    label,
+    isEmpty: !controlValue,
+    isReadOnly: isReadOnly || isDisabled
+  });
 
   const onChange = (value: string) => {
     if (value) {
@@ -67,8 +68,8 @@ const SelectControlled = ({
   };
 
   return (
-    <FormControl isInvalid={!!error}>
-      {label && (
+    <FormControl data-testid={getTestId("field", name)} isInvalid={!!error}>
+      {label && inlineField.showLabel && (
         <FormLabel
           htmlFor={name}
           isConfigured={isConfigured}
@@ -79,11 +80,13 @@ const SelectControlled = ({
         </FormLabel>
       )}
       <input
-        {...inputProps}
+        {...getInputProps({
+          id: name,
+          value: controlValue ?? ""
+        })}
         type="hidden"
         name={name}
         id={name}
-        value={controlValue ?? ""}
       />
       <SelectBase
         {...props}
@@ -96,6 +99,7 @@ const SelectControlled = ({
         isClearable={resolvedIsOptional && !isReadOnly}
         isDisabled={isDisabled}
         isReadOnly={isReadOnly}
+        inlinePlaceholder={inlineField.placeholder}
         className="w-full"
       />
 

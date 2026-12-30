@@ -29,8 +29,9 @@ import { DateTime, EmployeeAvatar, Hyperlink, Table } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
 import { JournalEntrySourceTypeIcon } from "~/components/Icons";
 import { ConfirmDelete } from "~/components/Modals";
+import Money from "~/components/Money";
+import type { InfiniteOptions } from "~/components/Table";
 import { usePermissions, useUser } from "~/hooks";
-import { useCurrencyFormatter } from "~/hooks/useCurrencyFormatter";
 import { usePeople } from "~/stores/people";
 import { path } from "~/utils/path";
 import {
@@ -43,6 +44,7 @@ import JournalEntryStatus from "./JournalEntryStatus";
 type JournalEntriesTableProps = {
   data: JournalEntryListItem[];
   count: number;
+  infinite: InfiniteOptions;
   primaryAction?: ReactNode;
 };
 
@@ -55,15 +57,12 @@ const defaultColumnVisibility = {
 };
 
 const JournalEntriesTable = memo(
-  ({ data, count, primaryAction }: JournalEntriesTableProps) => {
+  ({ data, count, primaryAction, infinite }: JournalEntriesTableProps) => {
     const { t } = useLingui();
     const navigate = useNavigate();
     const permissions = usePermissions();
     const { company } = useUser();
     const [people] = usePeople();
-    const currencyFormatter = useCurrencyFormatter({
-      currency: company.baseCurrencyCode
-    });
     const [selectedEntry, setSelectedEntry] =
       useState<JournalEntryListItem | null>(null);
     const deleteModal = useDisclosure();
@@ -81,6 +80,7 @@ const JournalEntriesTable = memo(
             </Hyperlink>
           ),
           meta: {
+            mobile: "P1",
             icon: <LuBookmark />
           }
         },
@@ -91,6 +91,9 @@ const JournalEntriesTable = memo(
             <DateTime value={row.original.postingDate} variant="date" />
           ),
           meta: {
+            filter: {
+              type: "dateRange"
+            },
             icon: <LuCalendar />
           }
         },
@@ -117,6 +120,9 @@ const JournalEntriesTable = memo(
             </HStack>
           ),
           meta: {
+            mobile: "P3",
+            // Phones: plain text on the row's context line.
+            mobileCell: ({ row }) => row.original.description || "—",
             icon: <LuFileText />
           }
         },
@@ -146,6 +152,7 @@ const JournalEntriesTable = memo(
             />
           ),
           meta: {
+            mobile: "P2",
             filter: {
               type: "static",
               options: journalEntryStatuses.map((v) => ({
@@ -159,17 +166,26 @@ const JournalEntriesTable = memo(
         {
           accessorKey: "totalDebits",
           header: t`Debits`,
-          cell: ({ row }) =>
-            currencyFormatter.format(Number(row.original.totalDebits)),
+          cell: ({ row }) => (
+            <Money
+              value={Number(row.original.totalDebits)}
+              currency={company.baseCurrencyCode}
+            />
+          ),
           meta: {
+            mobile: "P2",
             icon: <LuCircleDollarSign />
           }
         },
         {
           accessorKey: "totalCredits",
           header: t`Credits`,
-          cell: ({ row }) =>
-            currencyFormatter.format(Number(row.original.totalCredits)),
+          cell: ({ row }) => (
+            <Money
+              value={Number(row.original.totalCredits)}
+              currency={company.baseCurrencyCode}
+            />
+          ),
           meta: {
             icon: <LuCircleDollarSign />
           }
@@ -230,7 +246,7 @@ const JournalEntriesTable = memo(
         }
       ];
       return defaultColumns;
-    }, [currencyFormatter, people, t]);
+    }, [people, t, company.baseCurrencyCode]);
 
     const renderContextMenu = useCallback(
       (row: JournalEntryListItem) => {
@@ -241,7 +257,9 @@ const JournalEntriesTable = memo(
               shortcut={
                 isDraft ? MENU_ITEM_SHORTCUTS.edit : MENU_ITEM_SHORTCUTS.view
               }
-              disabled={!permissions.can("view", "accounting")}
+              disabled={
+                !permissions.has({ "accounting.journalEntries": "View" })
+              }
               onClick={() => {
                 navigate(path.to.journalEntryDetails(row.id?.toString()!));
               }}
@@ -251,7 +269,10 @@ const JournalEntriesTable = memo(
             </MenuItem>
             <MenuItem
               shortcut={MENU_ITEM_SHORTCUTS.delete}
-              disabled={!isDraft || !permissions.can("delete", "accounting")}
+              disabled={
+                !isDraft ||
+                !permissions.has({ "accounting.journalEntries": "Full" })
+              }
               destructive
               onClick={() => {
                 setSelectedEntry(row);
@@ -270,13 +291,22 @@ const JournalEntriesTable = memo(
     return (
       <>
         <Table<JournalEntryListItem>
+          infinite={infinite}
           data={data}
           columns={columns}
           count={count}
           defaultColumnVisibility={defaultColumnVisibility}
+          importCSV={
+            // The import creates and updates entries.
+            permissions.has({ "accounting.journalEntries": "Edit" })
+              ? [{ table: "journalEntry" as const, label: t`Journal Entries` }]
+              : undefined
+          }
           primaryAction={primaryAction}
           renderContextMenu={renderContextMenu}
           title={t`Journal Entries`}
+          table="journal"
+          withSavedView
         />
         {selectedEntry && selectedEntry.id && (
           <ConfirmDelete
@@ -286,11 +316,9 @@ const JournalEntriesTable = memo(
             text={t`Are you sure you want to delete ${selectedEntry.journalEntryId}?`}
             onCancel={() => {
               deleteModal.onClose();
-              setSelectedEntry(null);
             }}
             onSubmit={() => {
               deleteModal.onClose();
-              setSelectedEntry(null);
             }}
           />
         )}

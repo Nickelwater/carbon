@@ -2,7 +2,7 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { requireFeature } from "@carbon/ee/plan.server";
 import { readWorkflowVersion } from "@carbon/ee/workflows";
 import {
@@ -12,7 +12,8 @@ import {
   useDisclosure,
   VStack
 } from "@carbon/react";
-import { redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
+import { deferRootActionPost } from "@carbon/utils/revalidate";
 import { msg } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { ReactFlowProvider } from "@xyflow/react";
@@ -21,16 +22,11 @@ import { LuTriangleAlert } from "react-icons/lu";
 import type {
   LinksFunction,
   LoaderFunctionArgs,
+  MetaFunction,
   ShouldRevalidateFunctionArgs
 } from "react-router";
 import { useLoaderData } from "react-router";
 import { usePermissions } from "~/hooks";
-import {
-  getWorkflow,
-  getWorkflowVersion,
-  getWorkflowVersions,
-  workflowCanvasStateSchema
-} from "~/modules/workflows";
 import { Autosave } from "~/modules/workflows/ui/Builder/Autosave";
 import { BuilderHeader } from "~/modules/workflows/ui/Builder/BuilderHeader";
 import { WorkflowBuilderProvider } from "~/modules/workflows/ui/Builder/context";
@@ -41,8 +37,15 @@ import { LiveValidation } from "~/modules/workflows/ui/Builder/LiveValidation";
 import { TestRunDialog } from "~/modules/workflows/ui/Builder/TestRun/TestRunDialog";
 import { WorkflowBuilder } from "~/modules/workflows/ui/Builder/WorkflowBuilder";
 import WorkflowLockModal from "~/modules/workflows/ui/WorkflowLockModal";
+import { workflowCanvasStateSchema } from "~/modules/workflows/workflows.models";
+import {
+  getWorkflow,
+  getWorkflowVersion,
+  getWorkflowVersions
+} from "~/modules/workflows/workflows.service";
 import type { Handle } from "~/utils/handle";
 import { detailBreadcrumb } from "~/utils/handle";
+import { recordMeta } from "~/utils/meta";
 import { path } from "~/utils/path";
 
 export const links: LinksFunction = () => [
@@ -54,24 +57,27 @@ export const handle: Handle = {
   breadcrumb: detailBreadcrumb(
     { breadcrumb: msg`Workflows`, to: path.to.workflows },
     (data) => data?.workflow?.name
-  ),
-  module: "workflows"
+  )
 };
 
-// Neither write may revalidate the loader: a save would re-seed the canvas mid-edit
-// and lose the selection, a canvas write would snap the viewport back.
-export function shouldRevalidate({ formAction }: ShouldRevalidateFunctionArgs) {
-  return (
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  recordMeta(data?.workflow?.name, "Workflow");
+
+/**
+ * No builder write may revalidate the loader: a save would re-seed the canvas
+ * mid-edit and lose the selection, a canvas or positions write would snap the
+ * viewport back.
+ */
+export const shouldRevalidate = deferRootActionPost(
+  ({ formAction }: ShouldRevalidateFunctionArgs) =>
     !formAction?.includes("/save") &&
     !formAction?.includes("/canvas") &&
     !formAction?.includes("/positions")
-  );
-}
+);
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId, userId } = await requirePermissions(request, {
-    view: "workflows",
-    role: "employee"
+  const { client, companyId, userId } = await authorize(request, {
+    "workflows.workflows": "View"
   });
   await requireFeature({
     request,
@@ -95,10 +101,12 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const all = versions.data ?? [];
 
   const requested = new URL(request.url).searchParams.get("version");
+  // Ranked by `versionNumber`, which is what "latest" MEANS here and is never null.
+  // Sorting on `updatedAt` alone read a never-edited version as epoch 0, so creating
+  // a new version left the builder still showing the older one that happened to have
+  // been edited — and a test run then posted that stale id.
   const mostRecent = [...all].sort(
-    (a, b) =>
-      new Date(b.updatedAt ?? 0).getTime() -
-      new Date(a.updatedAt ?? 0).getTime()
+    (a, b) => (b.versionNumber ?? 0) - (a.versionNumber ?? 0)
   )[0];
   const versionId =
     (requested && all.some((version) => version.id === requested)
@@ -171,7 +179,7 @@ export default function WorkflowBuilderRoute() {
 
   // Two reasons, two behaviours: a locked version still allows dragging to tidy the
   // layout, a missing permission does not.
-  const canEdit = permissions.can("update", "workflows");
+  const canEdit = permissions.has({ "workflows.workflows": "Edit" });
   const isOwner = workflow.ownerId === userId;
 
   if (!definition || !versionId) {
@@ -207,14 +215,20 @@ export default function WorkflowBuilderRoute() {
             versionId={versionId}
             onIssues={issuesDisclosure.onOpen}
           />
-          {isVersionLocked && permissions.can("create", "workflows") && (
-            <WorkflowLockModal workflowId={workflow.id} versionId={versionId} />
-          )}
+          {isVersionLocked &&
+            permissions.has({ "workflows.workflows": "Create" }) && (
+              <WorkflowLockModal
+                workflowId={workflow.id}
+                versionId={versionId}
+              />
+            )}
           <div className="relative flex flex-1 overflow-hidden">
             <WorkflowBuilder
               workflowId={workflow.id}
               canvasState={canvasState}
-              canPersistCanvasState={permissions.can("update", "workflows")}
+              canPersistCanvasState={permissions.has({
+                "workflows.workflows": "Edit"
+              })}
             />
             {issuesDisclosure.isOpen && (
               <IssuesPanel onDismiss={issuesDisclosure.onClose} />

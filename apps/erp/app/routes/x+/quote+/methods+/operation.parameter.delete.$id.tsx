@@ -3,17 +3,15 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import type { ActionFunctionArgs } from "react-router";
 import { data } from "react-router";
-import { deleteQuoteOperationParameter } from "~/modules/sales";
+import { deleteQuoteOperationParameter } from "~/modules/sales/sales.service";
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client } = await requirePermissions(request, {
-    delete: "parts"
-  });
+  const { client } = await authorize(request, { "sales.quotes": "Full" });
 
   const { id } = params;
   if (!id) {
@@ -33,7 +31,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
         request,
         error(
           deleteOperationParameter.error,
-          "Failed to delete quote operation tool"
+          "Failed to delete quote operation parameter"
         )
       )
     );

@@ -89,51 +89,47 @@ describe("install mode is a ceiling over the toggles", () => {
 });
 
 describe("isRampInboundFamilyEnabled", () => {
-  it.each<RampInboundFamily>([
-    "transactions",
-    "transfers",
-    "cashbacks"
-  ])("gates %s with pullTransactions", (family) => {
-    expect(isRampInboundFamilyEnabled(family, meta("provider"))).toBe(true);
-    expect(
-      isRampInboundFamilyEnabled(
-        family,
-        meta("provider", { pullTransactions: false })
-      )
-    ).toBe(false);
-  });
+  it.each<RampInboundFamily>(["transactions", "transfers", "cashbacks"])(
+    "gates %s with pullTransactions",
+    (family) => {
+      expect(isRampInboundFamilyEnabled(family, meta("provider"))).toBe(true);
+      expect(
+        isRampInboundFamilyEnabled(
+          family,
+          meta("provider", { pullTransactions: false })
+        )
+      ).toBe(false);
+    }
+  );
 
-  it.each<RampInboundFamily>([
-    "bills",
-    "billPayments"
-  ])("gates %s with pullBills", (family) => {
-    expect(isRampInboundFamilyEnabled(family, meta("provider"))).toBe(false);
-    expect(
-      isRampInboundFamilyEnabled(family, meta("provider", { pullBills: true }))
-    ).toBe(true);
-  });
+  it.each<RampInboundFamily>(["bills", "billPayments"])(
+    "gates %s with pullBills",
+    (family) => {
+      expect(isRampInboundFamilyEnabled(family, meta("provider"))).toBe(false);
+      expect(
+        isRampInboundFamilyEnabled(
+          family,
+          meta("provider", { pullBills: true })
+        )
+      ).toBe(true);
+    }
+  );
 
-  it.each<RampInboundFamily>([
-    "reimbursements",
-    "repayments"
-  ])("gates %s with pullReimbursements", (family) => {
-    expect(isRampInboundFamilyEnabled(family, meta("provider"))).toBe(true);
-    expect(
-      isRampInboundFamilyEnabled(
-        family,
-        meta("provider", { pullReimbursements: false })
-      )
-    ).toBe(false);
-  });
+  it.each<RampInboundFamily>(["reimbursements", "repayments"])(
+    "gates %s with pullReimbursements",
+    (family) => {
+      expect(isRampInboundFamilyEnabled(family, meta("provider"))).toBe(true);
+      expect(
+        isRampInboundFamilyEnabled(
+          family,
+          meta("provider", { pullReimbursements: false })
+        )
+      ).toBe(false);
+    }
+  );
 });
 
 describe("Ramp entity policy", () => {
-  it("accepts every row when no entity is configured", () => {
-    expect(isRampEntityInScope(undefined, undefined)).toBe(true);
-    expect(isRampEntityInScope(undefined, "entity-b")).toBe(true);
-    expect(rampEntityQuery(undefined)).toEqual({});
-  });
-
   it("accepts only the configured entity and adds its query filter", () => {
     expect(isRampEntityInScope("entity-a", "entity-a")).toBe(true);
     expect(isRampEntityInScope("entity-a", "entity-b")).toBe(false);

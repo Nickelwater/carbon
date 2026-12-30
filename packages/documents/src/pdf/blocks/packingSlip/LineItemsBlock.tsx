@@ -3,15 +3,18 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import type { Database } from "@carbon/database";
-import type { TrackedEntityAttributes } from "@carbon/utils";
 import { Image, Text, View } from "@react-pdf/renderer";
 import { generateBarcode } from "../../../qr/barcode";
 import { generateQRCode } from "../../../qr/qr-code";
 import {
   DEFAULT_LINE_ITEMS_OPTIONS,
   type LineItemsOptions,
-  type LineItemsBlock as LineItemsSectionBlock
+  type LineItemsBlock as LineItemsSectionBlock,
+  makeText,
+  packingSlipTexts
 } from "../../../template";
+import { Cell, TextCell } from "../Cell";
+import { columnWidths } from "../columns";
 import { itemTextOverflowStyle } from "../itemText";
 import { useTw } from "../tw";
 import type { PackingSlipData } from "./types";
@@ -23,6 +26,7 @@ import {
   resolvePackingSlipColumnInset,
   resolvePackingSlipPartIdentity
 } from "./utils";
+import { buildPackingSlipRentalUnitVars } from "./vars";
 
 type ShipmentLine = Database["public"]["Views"]["shipmentLines"]["Row"];
 
@@ -41,17 +45,100 @@ export function LineItemsBlock({
     shipment,
     customerReference,
     shipmentLines,
-    trackedEntities,
+    trackedEntitiesByLine,
     thumbnails,
     lineCustomerReferences,
     linePurchaseOrderLines,
-    lineCustomerParts
+    lineCustomerParts,
+    theme
   } = data;
   const opts: LineItemsOptions = {
     ...DEFAULT_LINE_ITEMS_OPTIONS,
     ...block.options
   };
   const overflow = itemTextOverflowStyle(opts);
+  const t = makeText(packingSlipTexts.lineItems, block, data.vars);
+
+  // A rental shipment or receiving report lists its units instead of shipment
+  // lines: one unit per row, with its quantity and serial number.
+  if (data.rentalUnits && data.rentalUnits.length > 0) {
+    const rw = columnWidths(
+      [
+        { key: "rentalDescription", width: 50 },
+        { key: "rentalQty", width: 100 / 6 },
+        { key: "serial", width: 100 / 3 }
+      ],
+      t.shows,
+      "rentalDescription"
+    );
+    return (
+      <View style={tw("mb-4")}>
+        <View
+          style={[
+            tw("flex flex-row py-2 px-3 text-[9px] font-bold"),
+            { backgroundColor: theme.accent, color: theme.accentForeground }
+          ]}
+        >
+          <TextCell width={rw.rentalDescription} style={tw("text-left")}>
+            {t("rentalDescription")}
+          </TextCell>
+          <TextCell width={rw.rentalQty} style={tw("text-right")}>
+            {t("rentalQty")}
+          </TextCell>
+          <TextCell width={rw.serial} style={tw("text-right")}>
+            {t("serial")}
+          </TextCell>
+        </View>
+        {data.rentalUnits.map((unit, index) => {
+          const rowBg =
+            !opts.zebra || index % 2 === 0 ? "bg-white" : "bg-gray-50";
+          const row = data.values.row(
+            "unit",
+            unit.id,
+            buildPackingSlipRentalUnitVars(unit)
+          );
+          return (
+            <View
+              key={unit.id}
+              style={tw(
+                `flex flex-row py-2 px-3 border-b border-gray-200 text-[10px] ${rowBg}`
+              )}
+              wrap={false}
+            >
+              <Cell width={rw.rentalDescription} style={tw("pr-2")}>
+                <Text style={{ ...tw("text-gray-800"), ...overflow }}>
+                  {t("rentalNameCell", row)}
+                </Text>
+                {t.prints("rentalAssetCell", row) ? (
+                  <Text
+                    style={{
+                      ...tw("text-[8px] text-gray-400 mt-0.5"),
+                      ...overflow
+                    }}
+                  >
+                    {t("rentalAssetCell", row)}
+                  </Text>
+                ) : null}
+              </Cell>
+              <TextCell
+                width={rw.rentalQty}
+                style={tw("text-right text-gray-600")}
+              >
+                {t("rentalQtyCell", row)}
+              </TextCell>
+              <TextCell
+                width={rw.serial}
+                style={tw("text-right text-gray-600")}
+              >
+                {t("serialCell", row)}
+              </TextCell>
+            </View>
+          );
+        })}
+      </View>
+    );
+  }
+
   const col = buildPackingSlipColumnStyles(
     resolvePackingSlipColumnInset(opts.packingSlipColumnInset)
   );
@@ -104,12 +191,8 @@ export function LineItemsBlock({
             )
           : null;
 
-        const trackedEntitiesForLine = trackedEntities.filter(
-          (entity) =>
-            (entity.attributes as TrackedEntityAttributes)?.[
-              "Shipment Line"
-            ] === line.id
-        );
+        const trackedEntitiesForLine =
+          (line.id && trackedEntitiesByLine[line.id]) || [];
         const customerPo =
           (line.id != null ? lineCustomerReferences?.[line.id] : undefined) ??
           customerReference;

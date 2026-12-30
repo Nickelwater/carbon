@@ -3,27 +3,34 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error, notFound, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
-import { getLogger } from "@carbon/logger";
-import { isInternalEmail, redirect } from "@carbon/utils";
+import { flags } from "@carbon/env/flags.server";
+import { useRouteDialog } from "@carbon/react";
+import { isInternalEmail } from "@carbon/utils/const";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { useLoaderData, useNavigate, useParams } from "react-router";
+import { useLoaderData, useParams } from "react-router";
 import { ConfirmDelete } from "~/components/Modals";
-import { deleteSubsidiary, getSubsidiary } from "~/modules/settings";
+import {
+  deleteSubsidiary,
+  getSubsidiary
+} from "~/modules/settings/settings.service";
 import { path } from "~/utils/path";
 
-const logger = getLogger("erp", "settings-companies-delete");
-
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, email } = await requirePermissions(request, {
-    view: "settings"
+  const { client, companyId, email } = await authorize(request, {
+    "settings.companies": "View"
   });
 
-  // Multi-company management is gated to internal (Carbon) users for now.
-  if (!isInternalEmail(email)) {
-    throw redirect(path.to.settings);
+  // Multi-company management: Carbon staff, and the companies the
+  // `multi-company-management` flag turns it on for.
+  if (
+    !isInternalEmail(email) &&
+    !(await flags.bool("multi-company-management", { companyId, email }))
+  ) {
+    throw redirect(path.to.authenticatedRoot);
   }
 
   const { id } = params;
@@ -41,20 +48,24 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 }
 
 export async function action({ request, params }: ActionFunctionArgs) {
-  const { companyGroupId, email } = await requirePermissions(request, {
-    delete: "settings"
+  const { companyGroupId, companyId, email } = await authorize(request, {
+    "settings.companies": "Full"
   });
 
-  // Multi-company management is gated to internal (Carbon) users for now.
-  if (!isInternalEmail(email)) {
-    throw redirect(path.to.settings);
+  // Multi-company management: Carbon staff, and the companies the
+  // `multi-company-management` flag turns it on for.
+  if (
+    !isInternalEmail(email) &&
+    !(await flags.bool("multi-company-management", { companyId, email }))
+  ) {
+    throw redirect(path.to.authenticatedRoot);
   }
 
   const { id } = params;
   if (!id) {
     throw redirect(
       path.to.companies,
-      await flash(request, error(params, "Failed to get subsidiary id"))
+      await flash(request, error(null, "Failed to get subsidiary id"))
     );
   }
 
@@ -69,14 +80,15 @@ export async function action({ request, params }: ActionFunctionArgs) {
     .eq("companyGroupId", companyGroupId)
     .maybeSingle();
   if (subsidiary.error || !subsidiary.data) {
-    logger.error("Subsidiary not found in the caller's company group", {
-      companyGroupId,
-      subsidiaryId: id,
-      error: subsidiary.error
-    });
     throw redirect(
       path.to.companies,
-      await flash(request, error(subsidiary.error, "Subsidiary not found"))
+      await flash(
+        request,
+        error(subsidiary.error, "Subsidiary not found", {
+          companyGroupId,
+          subsidiaryId: id
+        })
+      )
     );
   }
 
@@ -97,7 +109,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
 export default function DeleteSubsidiaryRoute() {
   const { id } = useParams();
   const { subsidiary } = useLoaderData<typeof loader>();
-  const navigate = useNavigate();
+  const dialog = useRouteDialog(path.to.companies);
 
   if (!id || !subsidiary) return null;
 
@@ -106,7 +118,8 @@ export default function DeleteSubsidiaryRoute() {
       action={path.to.deleteCompany(id)}
       name={subsidiary.name}
       text={`Are you sure you want to delete ${subsidiary.name}? Any child companies will be promoted to this company's parent level. This cannot be undone.`}
-      onCancel={() => navigate(path.to.companies)}
+      isOpen={dialog.open}
+      onCancel={dialog.close}
     />
   );
 }

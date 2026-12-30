@@ -9,11 +9,11 @@ import { forwardRef } from "react";
 
 import { cn } from "./utils/cn";
 
-const subheadingVariants = cva("uppercase tracking-wide", {
+const subheadingVariants = cva("text-muted-foreground text-sm", {
   variants: {
     variant: {
-      heavy: "text-xs font-medium text-muted-foreground",
-      light: "text-[11px]/[13px] font-light text-foreground/70"
+      heavy: "font-medium",
+      light: "font-normal"
     }
   },
   defaultVariants: {
@@ -22,7 +22,8 @@ const subheadingVariants = cva("uppercase tracking-wide", {
 });
 
 export interface SubheadingProps
-  extends Omit<ComponentProps<"span">, "color">,
+  extends
+    Omit<ComponentProps<"span">, "color">,
     VariantProps<typeof subheadingVariants> {
   /**
    * The element to render. Defaults to `span` (inline, no document semantics).

@@ -24,7 +24,7 @@ import { useNavigate } from "react-router";
 import { EmployeeAvatar, New, Table } from "~/components";
 import { useFilters } from "~/components/Table/components/Filter/useFilters";
 import { useDateFormatter, usePermissions } from "~/hooks";
-import type { Ability } from "~/modules/resources";
+import type { Ability } from "~/modules/resources/types";
 import { path } from "~/utils/path";
 import EmployeeAbilityStatus, {
   getEmployeeAbilityStatus
@@ -69,6 +69,7 @@ const AbilityEmployeesTable = memo(
             <EmployeeAvatar employeeId={row.original.employeeId} />
           ),
           meta: {
+            mobile: "P1",
             icon: <LuUser />
           }
         },
@@ -79,6 +80,7 @@ const AbilityEmployeesTable = memo(
             <EmployeeAbilityStatus employeeAbility={row.original} />
           ),
           meta: {
+            mobile: "P2",
             filterHeader: t`Status`,
             icon: <LuAward />,
             // Values must match getEmployeeAbilityStatus's `kind`.
@@ -103,6 +105,7 @@ const AbilityEmployeesTable = memo(
               <span className="text-muted-foreground">&mdash;</span>
             ),
           meta: {
+            mobile: "P3",
             icon: <LuCalendarDays />
           }
         },
@@ -116,6 +119,7 @@ const AbilityEmployeesTable = memo(
               <span className="text-muted-foreground">&mdash;</span>
             ),
           meta: {
+            mobile: "P2",
             icon: <LuCalendarClock />
           }
         }
@@ -129,7 +133,7 @@ const AbilityEmployeesTable = memo(
         <>
           <MenuItem
             shortcut={MENU_ITEM_SHORTCUTS.edit}
-            disabled={!permissions.can("update", "resources")}
+            disabled={!permissions.has({ "resources.abilities": "Edit" })}
             onClick={() => {
               navigate(path.to.employeeAbility(ability.id, row.id));
             }}
@@ -139,7 +143,7 @@ const AbilityEmployeesTable = memo(
           </MenuItem>
           <MenuItem
             destructive
-            disabled={!permissions.can("update", "resources")}
+            disabled={!permissions.has({ "resources.abilities": "Edit" })}
             onClick={() => {
               navigate(path.to.deleteEmployeeAbility(ability.id, row.id));
             }}
@@ -167,7 +171,7 @@ const AbilityEmployeesTable = memo(
             >
               <Trans>Edit Ability</Trans>
             </Button>
-            {permissions.can("update", "resources") && (
+            {permissions.has({ "resources.abilities": "Edit" }) && (
               <New
                 label={t`Employee`}
                 to={path.to.newEmployeeAbility(ability.id)}

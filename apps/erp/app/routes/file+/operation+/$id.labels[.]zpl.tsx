@@ -2,31 +2,27 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { generateProductLabelZPL } from "@carbon/documents/zpl";
-import { labelSizes, redirect } from "@carbon/utils";
+import { labelSizes } from "@carbon/utils/labels";
+import { redirect } from "@carbon/utils/redirect";
 import type { LoaderFunctionArgs } from "react-router";
-import { getTrackedEntitiesByMakeMethodId } from "~/modules/inventory";
-import {
-  getCompanySettings,
-  getDocumentTemplateConfig
-} from "~/modules/settings";
 import {
   getCompanyLogoForLabel,
+  getDocumentTemplateConfig,
   resolveLabelLogo
-} from "~/modules/settings/labelLogo.server";
-
+} from "~/modules/settings/settings.service";
 import { path } from "~/utils/path";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {});
+  const { client, companyId, api } = await authorize(request);
 
   const { id } = params;
   if (!id) throw new Error("Could not find id");
 
   const [companySettings, trackedEntities] = await Promise.all([
-    getCompanySettings(client, companyId),
-    getTrackedEntitiesByMakeMethodId(client, id, companyId)
+    api.settings.getCompanySettings({}),
+    api.inventory.getTrackedEntitiesByMakeMethodId({ jobMakeMethodId: id })
   ]);
 
   const url = new URL(request.url);
@@ -103,7 +99,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
   // Generate ZPL for each item
   const zplCommands = items.map((item) =>
-    generateProductLabelZPL(item, labelSize, template, logo)
+    generateProductLabelZPL(item, labelSize, template, logo, companyLogo)
   );
   const zplOutput = zplCommands.join("\n");
 

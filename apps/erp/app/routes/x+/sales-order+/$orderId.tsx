@@ -2,42 +2,37 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
+import { dataOrThrow } from "@carbon/api/carbon.server";
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
-import { VStack } from "@carbon/react";
-import { isUnaffectedByNavigation, redirect } from "@carbon/utils";
+import { RecordOutlet, VStack } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
-import type {
-  LoaderFunctionArgs,
-  ShouldRevalidateFunction
-} from "react-router";
-import { Outlet, useParams } from "react-router";
+import type { LoaderFunctionArgs, MetaFunction } from "react-router";
+import { useParams } from "react-router";
 import { PanelProvider, ResizablePanels } from "~/components/Layout/Panels";
 import {
-  getCustomer,
   getCustomerPartsForCustomer,
-  getOpportunity,
-  getOpportunityDocuments,
-  getQuote,
-  getSalesOrder,
-  getSalesOrderInvoiceLines,
-  getSalesOrderInvoicePaymentsByIds,
-  getSalesOrderInvoicesByIds,
-  getSalesOrderLines,
-  getSalesOrderRelatedItems
-} from "~/modules/sales";
+  resolveSalesDocumentTaxes
+} from "~/modules/sales/sales.service";
+import {
+  type SalesOrderInvoiceSummary,
+  summarizeSalesOrderInvoices
+} from "~/modules/sales/sales.utils";
 import {
   SalesOrderExplorer,
   SalesOrderHeader,
   SalesOrderProperties
 } from "~/modules/sales/ui/SalesOrder";
-import { getCompanySettings } from "~/modules/settings";
+import { getCompanySettings } from "~/modules/settings/settings.service";
 import { detailBreadcrumb, type Handle } from "~/utils/handle";
+import { recordMeta } from "~/utils/meta";
 import { path } from "~/utils/path";
 
 export const handle: Handle = {
+  appBarSubtitle: msg`Sales Order`,
   realtime: [
     { table: "salesOrder", column: "id", param: "orderId" },
     { table: "salesOrderLine", column: "salesOrderId", param: "orderId" },
@@ -63,20 +58,18 @@ export const handle: Handle = {
   breadcrumb: detailBreadcrumb(
     { breadcrumb: msg`Orders`, to: path.to.salesOrders },
     (data) => data?.salesOrder?.salesOrderId
-  ),
-  module: "sales"
+  )
 };
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args, { params: ["orderId"] })
-    ? false
-    : args.defaultShouldRevalidate;
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  recordMeta(data?.salesOrder?.salesOrderId, "Sales Order");
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "sales",
-    bypassRls: true
-  });
+  const { client, companyId, api } = await authorize(
+    request,
+    { "sales.salesOrders": "View" },
+    { bypassRls: true }
+  );
 
   const { orderId } = params;
   if (!orderId) throw new Error("Could not find orderId");
@@ -86,10 +79,10 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // the originating quote waits for the opportunity.
   const serviceRole = getCarbonServiceRole();
   const [salesOrder, lines, companySettings, invoiceLines] = await Promise.all([
-    getSalesOrder(client, orderId),
-    getSalesOrderLines(client, orderId),
+    api.sales.getSalesOrder({ salesOrderId: orderId }),
+    api.sales.getSalesOrderLines({ salesOrderId: orderId }),
     getCompanySettings(serviceRole, companyId),
-    getSalesOrderInvoiceLines(client, orderId)
+    api.sales.getSalesOrderInvoiceLines({ salesOrderId: orderId })
   ]);
 
   if (salesOrder.error) {
@@ -109,17 +102,23 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     )
   ) as string[];
 
-  const [opportunity, customer, invoices, payments] = await Promise.all([
-    getOpportunity(client, salesOrder.data?.opportunityId ?? null),
+  const [opportunity, customer, invoices, payments, tax] = await Promise.all([
+    api.sales.getOpportunity({
+      opportunityId: salesOrder.data?.opportunityId ?? null
+    }),
     salesOrder.data?.customerId
-      ? getCustomer(client, salesOrder.data.customerId)
+      ? api.sales.getCustomer({ customerId: salesOrder.data.customerId })
       : null,
     invoiceIds.length > 0
-      ? getSalesOrderInvoicesByIds(client, invoiceIds)
+      ? api.sales.getSalesOrderInvoicesByIds({ invoiceIds })
       : null,
     invoiceIds.length > 0
-      ? getSalesOrderInvoicePaymentsByIds(client, companyId, invoiceIds)
-      : null
+      ? api.sales.getSalesOrderInvoicePaymentsByIds({ invoiceIds })
+      : null,
+    resolveSalesDocumentTaxes(client, companyId, {
+      document: "salesOrder",
+      documentId: orderId
+    })
   ]);
 
   if (opportunity.error) {
@@ -159,12 +158,14 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   }
 
   const quote = opportunity.data.quotes[0]?.id
-    ? await getQuote(client, opportunity.data.quotes[0].id)
+    ? await api.sales.getQuote({ quoteId: opportunity.data.quotes[0].id })
     : null;
 
-  let invoicedAmount = 0;
-  let paidAmount = 0;
-  let currencyMismatchCount = 0;
+  let invoiceSummary: SalesOrderInvoiceSummary = {
+    invoicedAmount: 0,
+    paidAmount: 0,
+    currencyMismatchCount: 0
+  };
 
   if (invoices && payments) {
     if (invoices.error) {
@@ -187,45 +188,11 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       );
     }
 
-    const paidBaseByInvoiceId = new Map<string, number>();
-    for (const payment of payments.data ?? []) {
-      if (!payment.targetSalesInvoiceId) continue;
-      paidBaseByInvoiceId.set(
-        payment.targetSalesInvoiceId,
-        (paidBaseByInvoiceId.get(payment.targetSalesInvoiceId) ?? 0) +
-          payment.appliedAmount
-      );
-    }
-
-    const orderCurrency = salesOrder.data?.currencyCode;
-
-    for (const invoice of invoices.data ?? []) {
-      // A voided invoice was never billed — it must not inflate the invoiced
-      // total, nor contribute any payments to the paid total.
-      if (invoice.status === "Voided") {
-        continue;
-      }
-
-      const invoiceTotal = invoice.invoiceTotal ?? 0;
-      const invoiceCurrency = invoice.currencyCode;
-
-      // Avoid mixing currencies in the same displayed number.
-      if (
-        orderCurrency &&
-        invoiceCurrency &&
-        invoiceCurrency !== orderCurrency
-      ) {
-        currencyMismatchCount += 1;
-        continue;
-      }
-
-      invoicedAmount += invoiceTotal * (invoice.exchangeRate ?? 1);
-      if (invoice.id) {
-        paidAmount +=
-          (paidBaseByInvoiceId.get(invoice.id) ?? 0) *
-          (invoice.exchangeRate ?? 1);
-      }
-    }
+    invoiceSummary = summarizeSalesOrderInvoices(
+      salesOrder.data?.currencyCode,
+      invoices.data ?? [],
+      payments.data ?? []
+    );
   }
 
   const defaultCc = customer?.data?.defaultCc?.length
@@ -235,23 +202,31 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   return {
     salesOrder: salesOrder.data,
     lines: lines.data ?? [],
-    files: getOpportunityDocuments(client, companyId, opportunity.data.id),
-    relatedItems: getSalesOrderRelatedItems(
-      client,
-      orderId,
-      opportunity.data.id
-    ),
+    files: api.sales
+      .getOpportunityDocuments({ opportunityId: opportunity.data.id })
+      .then(dataOrThrow),
+    relatedItems: api.sales
+      .getSalesOrderRelatedItems({
+        salesOrderId: orderId,
+        opportunityId: opportunity.data.id
+      })
+      .then(dataOrThrow),
     opportunity: opportunity.data,
     customer: customerData,
     customerParts: customerParts?.data ?? null,
     quote: quote?.data ?? null,
-    invoiceSummary: {
-      invoicedAmount,
-      paidAmount,
-      currencyMismatchCount
-    },
+    invoiceSummary,
     originatedFromQuote: !!opportunity.data.quotes[0]?.id,
-    defaultCc
+    defaultCc,
+    // The tax a new line opens with (customer, ship-to, no item).
+    resolvedTax: tax.data
+      ? {
+          taxCodeId: tax.data.document.taxCodeId,
+          taxPercent: tax.data.document.taxPercent
+        }
+      : null,
+    // The date the line forms read a picked code's rate on.
+    taxDate: tax.data?.date ?? null
   };
 }
 
@@ -271,7 +246,7 @@ export default function SalesOrderRoute() {
               content={
                 <div className="bg-card h-[calc(100dvh-var(--topbar-height)-var(--header-height)-var(--content-inset))] overflow-y-auto scrollbar-thin scrollbar-track-transparent scrollbar-thumb-accent w-full">
                   <VStack spacing={4} className="p-4">
-                    <Outlet />
+                    <RecordOutlet />
                   </VStack>
                 </div>
               }

@@ -47,10 +47,11 @@ import {
   LuTrash,
   LuUser
 } from "react-icons/lu";
-import { Outlet, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import { DateTime, EmployeeAvatar, Hyperlink, New, Table } from "~/components";
+import type { InfiniteOptions } from "~/components/Table";
 import { usePermissions, useUrlParams, useUser } from "~/hooks";
-import type { Webhook } from "~/modules/settings";
+import type { Webhook } from "~/modules/settings/types";
 import { usePeople } from "~/stores";
 import { path } from "~/utils/path";
 import { useWebhookTables } from "./WebhookForm";
@@ -58,9 +59,11 @@ import { useWebhookTables } from "./WebhookForm";
 type WebhooksTableProps = {
   data: Webhook[];
   count: number;
+  infinite: InfiniteOptions;
 };
 
-const WebhooksTable = memo(({ data, count }: WebhooksTableProps) => {
+const WebhooksTable = memo((props: WebhooksTableProps) => {
+  const { data, count, infinite } = props;
   const { t } = useLingui();
   const navigate = useNavigate();
   const [params] = useUrlParams();
@@ -89,6 +92,7 @@ const WebhooksTable = memo(({ data, count }: WebhooksTableProps) => {
           </div>
         ),
         meta: {
+          mobile: "P1",
           icon: <LuTag />
         }
       },
@@ -116,6 +120,7 @@ const WebhooksTable = memo(({ data, count }: WebhooksTableProps) => {
           </div>
         ),
         meta: {
+          mobile: "P3",
           icon: <LuDatabase />,
           filter: {
             type: "static",
@@ -133,6 +138,7 @@ const WebhooksTable = memo(({ data, count }: WebhooksTableProps) => {
           />
         ),
         meta: {
+          mobile: "P2",
           icon: <LuPercent />
         }
       },
@@ -166,7 +172,6 @@ const WebhooksTable = memo(({ data, count }: WebhooksTableProps) => {
     ];
   }, [people, webhookTables, t]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   const renderContextMenu = useCallback(
     (row: (typeof data)[number]) => {
       return (
@@ -196,6 +201,7 @@ const WebhooksTable = memo(({ data, count }: WebhooksTableProps) => {
       );
     },
 
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
     [navigate, params, permissions]
   );
 
@@ -205,6 +211,7 @@ const WebhooksTable = memo(({ data, count }: WebhooksTableProps) => {
     <>
       <Table<Webhook>
         data={data}
+        infinite={infinite}
         columns={columns}
         count={count ?? 0}
         defaultColumnVisibility={{
@@ -213,7 +220,7 @@ const WebhooksTable = memo(({ data, count }: WebhooksTableProps) => {
         }}
         primaryAction={
           <HStack>
-            {permissions.can("update", "users") && (
+            {permissions.has({ "settings.webhooks": "Edit" }) && (
               <New
                 label={t`Webhook`}
                 to={`${path.to.newWebhook}?${params.toString()}`}
@@ -231,7 +238,6 @@ const WebhooksTable = memo(({ data, count }: WebhooksTableProps) => {
         renderContextMenu={renderContextMenu}
         title={t`Webhooks`}
       />
-      <Outlet />
       <WebhookDocs
         open={docsDisclosure.isOpen}
         onClose={docsDisclosure.onClose}
@@ -315,6 +321,7 @@ fetch(url, {
 };
 
 function WebhookDocs({ open, onClose }: WebhookDocsProps) {
+  const { t } = useLingui();
   const webhookTables = useWebhookTables();
   const [activeTable, setActiveTable] = useState<string>("quote");
   const { company } = useUser();
@@ -347,7 +354,11 @@ function WebhookDocs({ open, onClose }: WebhookDocsProps) {
                   value={activeTable}
                   onValueChange={(val) => setActiveTable(val)}
                 >
-                  <SelectTrigger id="table" className="min-w-[200px]">
+                  <SelectTrigger
+                    id="table"
+                    className="min-w-[200px]"
+                    aria-label={t`Table`}
+                  >
                     <SelectValue placeholder="Select a table" />
                   </SelectTrigger>
                   <SelectContent>

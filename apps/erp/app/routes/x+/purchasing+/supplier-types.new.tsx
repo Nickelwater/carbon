@@ -3,33 +3,29 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
-import { useCloseRoute } from "@carbon/react";
-import { redirect } from "@carbon/utils";
+import { useRouteDialog } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { data } from "react-router";
-import {
-  supplierTypeValidator,
-  upsertSupplierType
-} from "~/modules/purchasing";
+import { supplierTypeValidator } from "~/modules/purchasing/purchasing.models";
+import { upsertSupplierType } from "~/modules/purchasing/purchasing.service";
 import { SupplierTypeForm } from "~/modules/purchasing/ui/SupplierTypes";
 import { setCustomFields } from "~/utils/form";
 import { getParams, path } from "~/utils/path";
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  await requirePermissions(request, {
-    create: "purchasing"
-  });
+  await authorize(request, { "purchasing.types": "Create" });
 
   return null;
 }
 
 export async function action({ request }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    create: "purchasing"
+  const { client, companyId, userId } = await authorize(request, {
+    "purchasing.types": "Create"
   });
 
   const formData = await request.formData();
@@ -41,7 +37,6 @@ export async function action({ request }: ActionFunctionArgs) {
     return validationError(validation.error);
   }
 
-  // biome-ignore lint/correctness/noUnusedVariables: suppressed due to migration
   const { id, ...d } = validation.data;
 
   const insertSupplierType = await upsertSupplierType(client, {
@@ -71,7 +66,7 @@ export async function action({ request }: ActionFunctionArgs) {
 }
 
 export default function NewSupplierTypesRoute() {
-  const closeRoute = useCloseRoute();
+  const dialog = useRouteDialog();
   const initialValues = {
     name: ""
   };
@@ -79,7 +74,8 @@ export default function NewSupplierTypesRoute() {
   return (
     <SupplierTypeForm
       initialValues={initialValues}
-      onClose={() => closeRoute()}
+      open={dialog.open}
+      onClose={dialog.close}
     />
   );
 }

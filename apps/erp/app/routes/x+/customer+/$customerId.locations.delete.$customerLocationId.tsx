@@ -3,26 +3,22 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
-import { redirect } from "@carbon/utils";
+import { getDatabaseErrorMessage } from "@carbon/utils/errors";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs } from "react-router";
-import { deleteCustomerLocation } from "~/modules/sales";
+import { deleteCustomerLocation } from "~/modules/sales/sales.service";
 import { path } from "~/utils/path";
 
 export async function action({ request, params }: ActionFunctionArgs) {
-  const { client } = await requirePermissions(request, {
-    delete: "sales"
-  });
+  const { client } = await authorize(request, { "sales.customers": "Full" });
 
   const { customerId, customerLocationId } = params;
   if (!customerId || !customerLocationId) {
     throw redirect(
       path.to.customers,
-      await flash(
-        request,
-        error(params, "Failed to get a customer location id")
-      )
+      await flash(request, error(null, "Failed to get a customer location id"))
     );
   }
 
@@ -32,10 +28,11 @@ export async function action({ request, params }: ActionFunctionArgs) {
     customerLocationId
   );
   if (deleteCustomerLocationError) {
-    const errorMessage =
-      deleteCustomerLocationError.code === "23503"
-        ? "Customer location is used elsewhere, cannot delete"
-        : "Failed to delete customer location";
+    const errorMessage = getDatabaseErrorMessage(
+      deleteCustomerLocationError,
+      "Failed to delete customer location",
+      { referenced: "Customer location is used elsewhere, cannot delete" }
+    );
 
     throw redirect(
       path.to.customerLocations(customerId),

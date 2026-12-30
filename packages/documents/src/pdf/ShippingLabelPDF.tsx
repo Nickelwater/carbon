@@ -1,4 +1,4 @@
-import type { LabelSize } from "@carbon/utils";
+import type { LabelSize } from "@carbon/utils/labels";
 import { Document, Image, Page, Text, View } from "@react-pdf/renderer";
 import type { ResolvedLabelLogo } from "../labels/labelLogo";
 import { generateBarcode } from "../qr/barcode";

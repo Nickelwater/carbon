@@ -2,28 +2,21 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { assertIsPost, error, notFound, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
-import { flash } from "@carbon/auth/session.server";
-import { validationError, validator } from "@carbon/form";
-import { serverFns } from "@carbon/server-functions";
-import { redirect } from "@carbon/utils";
+import { respond } from "@carbon/api/carbon.server";
+import { notFound } from "@carbon/auth";
+import { authorize } from "@carbon/auth/auth.server";
+import { validator } from "@carbon/form";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { data, useLoaderData } from "react-router";
-import {
-  getJobOperations,
-  getProductionEvent,
-  productionEventValidator,
-  upsertProductionEvent
-} from "~/modules/production";
+import { useLoaderData } from "react-router";
+import { productionEventValidator } from "~/modules/production/production.models";
+import { getProductionEvent } from "~/modules/production/production.service";
 import { ProductionEventForm } from "~/modules/production/ui/Jobs";
-import { getWorkCentersList } from "~/modules/resources";
-import { getDatabaseClient } from "~/services/database.server";
+import { getWorkCentersList } from "~/modules/resources/resources.service";
 import { getParams, path } from "~/utils/path";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    create: "production"
+  const { client, companyId, api } = await authorize(request, {
+    "production.jobs": "Create"
   });
 
   const { id, jobId } = params;
@@ -31,12 +24,12 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   if (!jobId) throw notFound("jobId not found");
 
   const [jobOperations, workCenters, productionEvent] = await Promise.all([
-    getJobOperations(client, jobId),
+    api.production.getJobOperations({ jobId }),
     getWorkCentersList(client, companyId),
     getProductionEvent(client, id)
   ]);
 
-  const operationOptions = jobOperations.data?.map((operation) => ({
+  const operationOptions = jobOperations.data?.rows?.map((operation) => ({
     label: `${operation.description} - ${
       workCenters.data?.find((center) => center.id === operation.workCenterId)
         ?.name
@@ -52,67 +45,31 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   return { productionEvent: productionEvent.data, operationOptions };
 }
 
-export async function action({ request, params }: ActionFunctionArgs) {
-  assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    update: "production"
+export async function action(args: ActionFunctionArgs) {
+  const input = await validator(productionEventValidator).request(args, {
+    params: ["jobId", "id"]
   });
-
-  const { jobId } = params;
-  if (!jobId) throw notFound("jobId or id not found");
-
-  const formData = await request.formData();
-  const validation = await validator(productionEventValidator).validate(
-    formData
-  );
-
-  if (validation.error) {
-    return validationError(validation.error);
-  }
-
-  const { id, ...d } = validation.data;
-  if (!id) throw new Error("id not found");
-
-  const update = await upsertProductionEvent(client, {
-    id,
-    ...d,
-    companyId,
-    updatedBy: userId
+  if ("invalid" in input) return input.invalid;
+  const { api } = await authorize(args.request);
+  const result = await api.production.updateProductionEvent({
+    ...input.data,
+    id: input.params.id
   });
-
-  if (update.error) {
-    return data(
-      {},
-      await flash(
-        request,
-        error(update.error, "Failed to update production event")
-      )
-    );
-  }
-
-  let postingError: string | null = null;
-  if (d.endTime) {
-    const posting = await serverFns
-      .system({ db: getDatabaseClient(), companyId, userId })
-      .invoke("post-production-event", { productionEventId: id });
-    if (posting.error) {
-      postingError = posting.error.message || "unknown error";
-    } else if (posting.data.success === false) {
-      postingError = posting.data.reason ?? "unknown reason";
-    }
-  }
-
-  throw redirect(
-    `${path.to.jobProductionEvents(jobId)}?${getParams(request)}`,
-    await flash(
-      request,
-      postingError
-        ? error(
-            postingError,
-            `Production event updated, but no journal entry was posted: ${postingError}`
-          )
-        : success("Updated production event")
-    )
+  const postingError = result.data?.postingError;
+  return respond(
+    args.request,
+    postingError
+      ? {
+          error: {
+            message: `Production event updated, but no journal entry was posted: ${postingError}`
+          }
+        }
+      : result
+  ).redirect(
+    result.error
+      ? `${new URL(args.request.url).pathname}?${getParams(args.request)}`
+      : `${path.to.jobProductionEvents(input.params.jobId)}?${getParams(args.request)}`,
+    { message: "Updated production event" }
   );
 }
 
@@ -127,7 +84,8 @@ export default function EditProductionEventRoute() {
     employeeId: productionEvent?.employeeId ?? "",
     workCenterId: productionEvent?.workCenterId ?? "",
     endTime: productionEvent?.endTime ?? "",
-    notes: productionEvent?.notes ?? ""
+    notes: productionEvent?.notes ?? "",
+    pauseReasonId: productionEvent?.pauseReasonId ?? undefined
   };
 
   return (

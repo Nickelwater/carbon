@@ -3,10 +3,10 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import type { Database } from "@carbon/database";
-import type { KyselyDatabase } from "@carbon/database/client";
-import { serverFns } from "@carbon/server-functions";
+import { maintenanceDispatchStatus } from "@carbon/database/lifecycle";
+import { requireAffected } from "@carbon/utils/require-affected";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Kysely } from "kysely";
+import { erpPosting } from "#/services/erp";
 
 export async function getActiveMaintenanceDispatchesByLocation(
   client: SupabaseClient<Database>,
@@ -43,19 +43,6 @@ export async function getBlockedWorkCenters(
     .eq("isBlocked", true);
 }
 
-export async function getWorkCenterWithBlockingStatus(
-  client: SupabaseClient<Database>,
-  workCenterId: string
-) {
-  return client
-    .from("workCentersWithBlockingStatus")
-    .select(
-      "id, name, isBlocked, blockingDispatchId, blockingDispatchReadableId"
-    )
-    .eq("id", workCenterId)
-    .single();
-}
-
 export async function getMaintenanceDispatch(
   client: SupabaseClient<Database>,
   dispatchId: string
@@ -77,10 +64,12 @@ export async function getMaintenanceDispatch(
     .single();
 }
 
-// The employee's open event on ONE dispatch. Scoped to the dispatch (an open
-// event elsewhere must not hide this one) and tolerant of duplicates: a bare
-// `.maybeSingle()` errored on a second open row, the page read "not working",
-// and every Play click stacked another open event.
+/**
+ * The employee's open event on ONE dispatch. Scoped to the dispatch (an open
+ * event elsewhere must not hide this one) and tolerant of duplicates: a bare
+ * `.maybeSingle()` errored on a second open row, the page read "not working",
+ * and every Play click stacked another open event.
+ */
 export async function getActiveMaintenanceEventByEmployee(
   client: SupabaseClient<Database>,
   args: { dispatchId: string; employeeId: string; companyId: string }
@@ -147,8 +136,10 @@ export async function startMaintenanceEvent(
     .single();
 }
 
-// Ends every open event the employee has on the dispatch, not just one id, so
-// a pause also closes any duplicate an earlier double-start left open.
+/**
+ * Ends every open event the employee has on the dispatch, not just one id, so
+ * a pause also closes any duplicate an earlier double-start left open.
+ */
 export async function endMaintenanceEvent(
   client: SupabaseClient<Database>,
   args: {
@@ -172,17 +163,20 @@ export async function endMaintenanceEvent(
     .select("id");
 }
 
-// Reconcile the dispatches' labor postings with their time entries (the
-// post-maintenance-event server function — idempotent, so call it after any
-// entry ends or the dispatch completes).
+/**
+ * Reconcile the dispatches' labor postings with their time entries (the
+ * post-maintenance-event posting — idempotent, so call it after any
+ * entry ends or the dispatch completes).
+ */
 export async function postMaintenanceLabor(
   client: SupabaseClient<Database>,
-  db: Kysely<KyselyDatabase>,
   args: { maintenanceDispatchIds: string[]; companyId: string; userId: string }
 ) {
-  return serverFns
-    .as({ client, db, companyId: args.companyId, userId: args.userId })
-    .invoke("post-maintenance-event", args);
+  return erpPosting(
+    "post-maintenance-event",
+    { client, companyId: args.companyId, userId: args.userId },
+    args
+  );
 }
 
 export async function updateMaintenanceDispatchStatus(
@@ -197,7 +191,7 @@ export async function updateMaintenanceDispatchStatus(
     companyId: string;
   }
 ) {
-  return client
+  const updated = await client
     .from("maintenanceDispatch")
     .update({
       status: args.status,
@@ -208,8 +202,16 @@ export async function updateMaintenanceDispatchStatus(
     })
     .eq("id", args.dispatchId)
     .eq("companyId", args.companyId)
+    .in("status", maintenanceDispatchStatus.from(args.status))
     .select("id")
-    .single();
+    .maybeSingle();
+  if (!updated.error && !updated.data) {
+    return {
+      data: null,
+      error: { message: maintenanceDispatchStatus.refusal(null, args.status) }
+    };
+  }
+  return updated;
 }
 
 export async function assignMaintenanceDispatch(
@@ -221,7 +223,7 @@ export async function assignMaintenanceDispatch(
     companyId: string;
   }
 ) {
-  return client
+  const assigned = await client
     .from("maintenanceDispatch")
     .update({
       assignee: args.assignee,
@@ -230,8 +232,16 @@ export async function assignMaintenanceDispatch(
     })
     .eq("id", args.dispatchId)
     .eq("companyId", args.companyId)
+    .in("status", maintenanceDispatchStatus.from("Assigned"))
     .select("id")
-    .single();
+    .maybeSingle();
+  if (!assigned.error && !assigned.data) {
+    return {
+      data: null,
+      error: { message: maintenanceDispatchStatus.refusal(null, "Assigned") }
+    };
+  }
+  return assigned;
 }
 
 export async function getMaintenanceDispatchEvents(
@@ -307,11 +317,14 @@ export async function deleteMaintenanceDispatchItem(
   itemId: string,
   companyId: string
 ) {
-  return client
-    .from("maintenanceDispatchItem")
-    .delete()
-    .eq("id", itemId)
-    .eq("companyId", companyId);
+  return requireAffected(
+    client
+      .from("maintenanceDispatchItem")
+      .delete()
+      .eq("id", itemId)
+      .eq("companyId", companyId)
+      .select("id")
+  );
 }
 
 export async function getMaintenanceDispatchItemTrackedEntities(

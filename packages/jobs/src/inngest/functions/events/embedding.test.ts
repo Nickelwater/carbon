@@ -2,17 +2,9 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-vi.mock("@carbon/auth/client.server", () => ({
-  getCarbonServiceRole: vi.fn()
-}));
-vi.mock("../../client.js", () => ({
-  inngest: { createFunction: () => ({}) }
-}));
-vi.mock("../../../db", () => ({ getJobDatabaseClient: vi.fn() }));
-
-const { embedInBatches, toEmbeddedText } = await import("./embedding");
+import { embedInBatches, toEmbeddedText } from "./embedding";
 
 describe("toEmbeddedText", () => {
   it("joins the parts and strips what the embedding function would refuse", () => {

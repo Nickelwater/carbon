@@ -9,8 +9,8 @@ import {
   isHeic,
   MediaUploader
 } from "@carbon/files/media";
-import { cn, toast } from "@carbon/react";
-import { useLingui } from "@lingui/react/macro";
+import { Button, cn, toastError, useViewport } from "@carbon/react";
+import { Trans, useLingui } from "@lingui/react/macro";
 import type React from "react";
 import { useState } from "react";
 import { useDropzone } from "react-dropzone";
@@ -19,22 +19,31 @@ import { useUser } from "~/hooks";
 
 interface FileDropzoneProps {
   onDrop: (acceptedFiles: File[]) => void;
+  label?: string;
   accept?: Record<string, string[]>;
   multiple?: boolean;
   /** Disable dropping/clicking (e.g. while a file is being processed). */
   disabled?: boolean;
   /** Override the wrapper classes (e.g. drop the default top margin). */
   className?: string;
+  /**
+   * The phone Upload button's variant. Pass `primary` where the dropzone is
+   * the only way to fill an empty slot; keep `secondary` beside a list.
+   */
+  phoneButtonVariant?: "primary" | "secondary";
 }
 
 const FileDropzone: React.FC<FileDropzoneProps> = ({
   onDrop,
+  label,
   accept,
   multiple = true,
   disabled = false,
-  className = "mt-4"
+  className = "mt-4",
+  phoneButtonVariant = "secondary"
 }) => {
   const { t } = useLingui();
+  const { isPhone } = useViewport();
   const { carbon } = useCarbon();
   const { company } = useUser();
   const [isConverting, setIsConverting] = useState(false);
@@ -51,10 +60,11 @@ const FileDropzone: React.FC<FileDropzoneProps> = ({
       try {
         files = await uploader.prepareForUpload(files);
       } catch (error) {
-        toast.error(
+        toastError(
           error instanceof DuplicateFileNameError
             ? t`Duplicate file names after image conversion`
-            : t`Failed to convert image`
+            : t`Failed to convert image`,
+          error
         );
         return;
       } finally {
@@ -65,16 +75,35 @@ const FileDropzone: React.FC<FileDropzoneProps> = ({
   };
 
   const isDisabled = disabled || isConverting;
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({
+  const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
     onDrop: onDropWithConversion,
     accept,
     multiple,
     disabled: isDisabled
   });
 
+  // Phones cannot drag files in: one Upload button opens the same picker.
+  if (isPhone) {
+    return (
+      <div className={className}>
+        <input {...getInputProps()} />
+        <Button
+          variant={phoneButtonVariant}
+          size="lg"
+          leftIcon={<LuCloudUpload />}
+          isDisabled={isDisabled}
+          className="w-full"
+          onClick={() => open()}
+        >
+          {label ?? <Trans>Upload</Trans>}
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <div
-      {...getRootProps()}
+      {...getRootProps(label ? { role: "button", "aria-label": label } : {})}
       className={cn(
         "border-2 border-dashed rounded-md p-6 text-center transition-colors",
         isDisabled
@@ -88,6 +117,7 @@ const FileDropzone: React.FC<FileDropzoneProps> = ({
     >
       <input {...getInputProps()} />
       <LuCloudUpload className="mx-auto h-12 w-12 text-muted-foreground" />
+      {label && <p className="mt-2 text-sm font-medium">{label}</p>}
       <p className="mt-2 text-sm text-muted-foreground">
         {multiple
           ? "Drag and drop some files here, or click to select files"

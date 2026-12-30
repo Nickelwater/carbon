@@ -4,13 +4,13 @@
 
 import {
   Badge,
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
   HStack,
   MENU_ITEM_SHORTCUTS,
   MenuIcon,
-  MenuItem
+  MenuItem,
+  Popover,
+  PopoverContent,
+  PopoverTrigger
 } from "@carbon/react";
 import { useLingui } from "@lingui/react/macro";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -34,12 +34,14 @@ import { CustomerAvatar, Hyperlink, New, Table } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
 import { useCustomerTypes } from "~/components/Form/CustomerType";
 import { useItemPostingGroups } from "~/components/Form/ItemPostingGroup";
+import Money from "~/components/Money";
+import type { InfiniteOptions } from "~/components/Table";
 import {
-  useCurrencyFormatter,
   useDateFormatter,
   usePercentFormatter,
   usePermissions,
-  useUrlParams
+  useUrlParams,
+  useBaseCurrency
 } from "~/hooks";
 import { useCustomers } from "~/stores/customers";
 import { useItems } from "~/stores/items";
@@ -50,6 +52,7 @@ import type { PricingRule } from "../../types";
 type PricingRulesTableProps = {
   data: PricingRule[];
   count: number;
+  infinite: InfiniteOptions;
 };
 
 const defaultColumnVisibility = {
@@ -59,16 +62,17 @@ const defaultColumnVisibility = {
   itemPostingGroupId: false
 };
 
-const PricingRulesTable = memo(({ data, count }: PricingRulesTableProps) => {
+const PricingRulesTable = memo((props: PricingRulesTableProps) => {
+  const { data, count, infinite } = props;
   const [params] = useUrlParams();
   const navigate = useNavigate();
   const { t } = useLingui();
   const permissions = usePermissions();
   const { formatDate } = useDateFormatter();
-  const canCreate = permissions.can("create", "sales");
-  const canUpdate = permissions.can("update", "sales");
-  const canDelete = permissions.can("delete", "sales");
-  const currencyFormatter = useCurrencyFormatter();
+  const canCreate = permissions.has({ "sales.pricingRules": "Create" });
+  const canUpdate = permissions.has({ "sales.pricingRules": "Edit" });
+  const canDelete = permissions.has({ "sales.pricingRules": "Full" });
+  const baseCurrency = useBaseCurrency();
   const percentFormatter = usePercentFormatter();
   const fetcher = useFetcher();
   const [customers] = useCustomers();
@@ -100,6 +104,7 @@ const PricingRulesTable = memo(({ data, count }: PricingRulesTableProps) => {
           </Hyperlink>
         ),
         meta: {
+          mobile: "P1",
           icon: <LuTag />
         }
       },
@@ -119,13 +124,16 @@ const PricingRulesTable = memo(({ data, count }: PricingRulesTableProps) => {
               {amountType === "Percentage" ? (
                 <span>{percentFormatter.format(amount)}</span>
               ) : (
-                <span>{currencyFormatter.format(amount)}</span>
+                <span>
+                  <Money value={amount} currency={baseCurrency} />
+                </span>
               )}
               {ruleType === "Discount" ? <LuArrowDown /> : <LuArrowUp />}
             </Badge>
           );
         },
         meta: {
+          mobile: "P2",
           filter: {
             type: "static",
             options: pricingRuleTypes.map((type) => ({
@@ -270,6 +278,7 @@ const PricingRulesTable = memo(({ data, count }: PricingRulesTableProps) => {
           return <div className="flex flex-col items-start gap-1">{parts}</div>;
         },
         meta: {
+          mobile: "P3",
           icon: <LuSquareUser />,
           exportValue: (row) => {
             const labels: string[] = [];
@@ -320,13 +329,19 @@ const PricingRulesTable = memo(({ data, count }: PricingRulesTableProps) => {
                 </Badge>
               )}
               {remainingItems.length > 0 && (
-                <HoverCard>
-                  <HoverCardTrigger>
+                <Popover>
+                  <PopoverTrigger
+                    aria-label={t`More items for ${row.original.name}: ${remainingItems.length}`}
+                    className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
                     <Badge variant="secondary" className="cursor-pointer">
                       +{remainingItems.length}
                     </Badge>
-                  </HoverCardTrigger>
-                  <HoverCardContent className="w-[260px]">
+                  </PopoverTrigger>
+                  <PopoverContent
+                    className="w-[260px]"
+                    aria-label={t`Items for ${row.original.name}`}
+                  >
                     <div className="flex flex-col items-start gap-1 text-sm">
                       {remainingItems.map((id) => {
                         const item = items?.find((i) => i.id === id);
@@ -337,8 +352,8 @@ const PricingRulesTable = memo(({ data, count }: PricingRulesTableProps) => {
                         );
                       })}
                     </div>
-                  </HoverCardContent>
-                </HoverCard>
+                  </PopoverContent>
+                </Popover>
               )}
             </HStack>
           );
@@ -393,6 +408,7 @@ const PricingRulesTable = memo(({ data, count }: PricingRulesTableProps) => {
           </Badge>
         ),
         meta: {
+          mobile: "P2",
           filter: {
             type: "static",
             options: [
@@ -406,7 +422,6 @@ const PricingRulesTable = memo(({ data, count }: PricingRulesTableProps) => {
     ];
     return defaultColumns;
   }, [
-    currencyFormatter,
     customers,
     customerTypes,
     itemPostingGroups,
@@ -414,7 +429,8 @@ const PricingRulesTable = memo(({ data, count }: PricingRulesTableProps) => {
     params,
     percentFormatter,
     t,
-    formatDate
+    formatDate,
+    baseCurrency
   ]);
 
   const renderContextMenu = useCallback(
@@ -471,6 +487,7 @@ const PricingRulesTable = memo(({ data, count }: PricingRulesTableProps) => {
       data={data}
       columns={columns}
       count={count}
+      infinite={infinite}
       defaultColumnVisibility={defaultColumnVisibility}
       primaryAction={
         canCreate && (

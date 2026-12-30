@@ -3,25 +3,19 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import type { LoaderFunctionArgs } from "react-router";
 import { data } from "react-router";
-import { getUserSelectGroupMembers } from "~/modules/users";
+import { getUserSelectGroupMembers } from "~/modules/users/users.service";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    role: "employee"
-  });
-
+  const { client, companyId } = await authorize(request, {});
   const { groupId } = params;
   if (!groupId) {
     return data(
       { groups: [], users: [] },
-      await flash(
-        request,
-        error(new Error("groupId is required"), "Group id is required")
-      )
+      await flash(request, error(null, "Group id is required"))
     );
   }
 

@@ -3,33 +3,29 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
-import { useCloseRoute } from "@carbon/react";
-import { redirect } from "@carbon/utils";
+import { useRouteDialog } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { data } from "react-router";
-import {
-  materialDimensionValidator,
-  upsertMaterialDimension
-} from "~/modules/items";
+import { materialDimensionValidator } from "~/modules/items/items.models";
+import { upsertMaterialDimension } from "~/modules/items/items.service";
 import MaterialDimensionForm from "~/modules/items/ui/MaterialDimensions/MaterialDimensionForm";
-import { getCompanySettings } from "~/modules/settings";
+import { getCompanySettings } from "~/modules/settings/settings.service";
 import { getParams, path } from "~/utils/path";
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  await requirePermissions(request, {
-    create: "parts"
-  });
+  await authorize(request, { "parts.dimensions": "Create" });
 
   return null;
 }
 
 export async function action({ request }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId } = await requirePermissions(request, {
-    create: "parts"
+  const { client, companyId } = await authorize(request, {
+    "parts.dimensions": "Create"
   });
 
   const formData = await request.formData();
@@ -43,7 +39,6 @@ export async function action({ request }: ActionFunctionArgs) {
     return validationError(validation.error);
   }
 
-  // biome-ignore lint/correctness/noUnusedVariables: suppressed due to migration
   const { id, ...rest } = validation.data;
 
   const settings = await getCompanySettings(client, companyId);
@@ -71,10 +66,7 @@ export async function action({ request }: ActionFunctionArgs) {
   if (!materialDimensionId) {
     return data(
       {},
-      await flash(
-        request,
-        error(insertMaterialDimension, "Failed to insert material dimension")
-      )
+      await flash(request, error(null, "Failed to insert material dimension"))
     );
   }
 
@@ -87,7 +79,7 @@ export async function action({ request }: ActionFunctionArgs) {
 }
 
 export default function NewMaterialDimensionsRoute() {
-  const closeRoute = useCloseRoute();
+  const dialog = useRouteDialog();
   const initialValues = {
     name: "",
     materialFormId: ""
@@ -95,7 +87,8 @@ export default function NewMaterialDimensionsRoute() {
 
   return (
     <MaterialDimensionForm
-      onClose={() => closeRoute()}
+      open={dialog.open}
+      onClose={dialog.close}
       initialValues={initialValues}
     />
   );

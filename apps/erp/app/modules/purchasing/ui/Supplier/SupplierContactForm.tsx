@@ -3,6 +3,7 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { ValidatedForm } from "@carbon/form";
+import { useAction } from "@carbon/query";
 import {
   Button,
   Drawer,
@@ -13,12 +14,12 @@ import {
   DrawerTitle,
   HStack,
   toast,
+  toastError,
   VStack
 } from "@carbon/react";
+import { getTestId } from "@carbon/testing";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { PostgrestResponse } from "@supabase/supabase-js";
-import { useEffect } from "react";
-import { useFetcher } from "react-router";
 import type { z } from "zod";
 import {
   CustomFormFields,
@@ -30,7 +31,10 @@ import {
   TextArea
 } from "~/components/Form";
 import { usePermissions } from "~/hooks";
-import { supplierContactValidator } from "~/modules/purchasing";
+import {
+  supplierContactEmailRequiredValidator,
+  supplierContactValidator
+} from "~/modules/purchasing/purchasing.models";
 import { path } from "~/utils/path";
 
 type SupplierContactFormProps = {
@@ -39,6 +43,8 @@ type SupplierContactFormProps = {
   type?: "modal" | "drawer";
   open?: boolean;
   onClose: () => void;
+  /** Company settings require an email on these contacts. */
+  requireEmail?: boolean;
 };
 
 const SupplierContactForm = ({
@@ -46,29 +52,29 @@ const SupplierContactForm = ({
   initialValues,
   open = true,
   type = "drawer",
-  onClose
+  onClose,
+  requireEmail = false
 }: SupplierContactFormProps) => {
-  const fetcher = useFetcher<PostgrestResponse<{ id: string }>>();
-
-  useEffect(() => {
-    if (type !== "modal") return;
-
-    if (fetcher.state === "loading" && fetcher.data?.data) {
+  const { t } = useLingui();
+  // Only a modal reacts here: the page form's route handles its own result.
+  // A modal closed by hand mid-save already ran onClose: skip it and the toast.
+  const fetcher = useAction<PostgrestResponse<{ id: string }>>({
+    onSuccess: () => {
+      if (type !== "modal" || !open) return;
       onClose?.();
       toast.success(`Created supplier contact`);
-    } else if (fetcher.state === "idle" && fetcher.data?.error) {
-      toast.error(
-        `Failed to create supplier contact: ${fetcher.data.error.message}`
-      );
+    },
+    onError: () => {
+      if (type !== "modal" || !open) return;
+      toastError(t`Failed to create supplier contact`);
     }
-  }, [fetcher.data, fetcher.state, onClose, type]);
+  });
 
-  const { t } = useLingui();
   const permissions = usePermissions();
   const isEditing = !!initialValues?.id;
   const isDisabled = isEditing
-    ? !permissions.can("update", "purchasing")
-    : !permissions.can("create", "purchasing");
+    ? !permissions.has({ "purchasing.suppliers": "Edit" })
+    : !permissions.has({ "purchasing.suppliers": "Create" });
 
   return (
     <Drawer
@@ -79,7 +85,12 @@ const SupplierContactForm = ({
     >
       <DrawerContent>
         <ValidatedForm
-          validator={supplierContactValidator}
+          data-testid={getTestId("form", "supplier.contact")}
+          validator={
+            requireEmail
+              ? supplierContactEmailRequiredValidator
+              : supplierContactValidator
+          }
           method="post"
           action={
             isEditing
@@ -98,7 +109,7 @@ const SupplierContactForm = ({
             <Hidden name="type" value={type} />
             <Hidden name="contactId" />
             <VStack spacing={4}>
-              <Input name="email" label={t`Email`} />
+              <Input name="email" label={t`Email`} isOptional={!requireEmail} />
               <Input name="firstName" label={t`First Name`} />
               <Input name="lastName" label={t`Last Name`} />
               <Input name="title" label={t`Title`} />

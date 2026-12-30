@@ -3,18 +3,17 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
-import { redirect } from "@carbon/utils";
+import { getDatabaseErrorMessage } from "@carbon/utils/errors";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs } from "react-router";
 import { data } from "react-router";
-import { deleteGauge } from "~/modules/quality";
+import { deleteGauge } from "~/modules/quality/quality.service";
 import { path } from "~/utils/path";
 
 export async function action({ request, params }: ActionFunctionArgs) {
-  const { client } = await requirePermissions(request, {
-    delete: "quality"
-  });
+  const { client } = await authorize(request, { "quality.gauges": "Full" });
 
   const { id } = params;
 
@@ -31,9 +30,9 @@ export async function action({ request, params }: ActionFunctionArgs) {
         error(
           mutation.error,
           // A gauge recorded on a closed inspection is kept for traceability.
-          mutation.error.code === "23503"
-            ? "Gauge is used elsewhere. Set it to Inactive instead."
-            : "Failed to delete gauge"
+          getDatabaseErrorMessage(mutation.error, "Failed to delete gauge", {
+            referenced: "Gauge is used elsewhere. Set it to Inactive instead."
+          })
         )
       )
     );

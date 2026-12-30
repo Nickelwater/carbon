@@ -11,23 +11,27 @@ import {
   FormLabel,
   LabelWithHelp
 } from "@carbon/react";
-import { formatDateTime } from "@carbon/utils";
+import { getTestId } from "@carbon/testing";
+import { formatDateTime } from "@carbon/utils/date";
 import type { CalendarDateTime } from "@internationalized/date";
 import {
   getLocalTimeZone,
   parseAbsolute,
-  toCalendarDateTime,
-  toZoned
+  toCalendarDateTime
 } from "@internationalized/date";
 import { useLocale } from "@react-aria/i18n";
 import { useState } from "react";
 import { flushSync } from "react-dom";
 import { useField } from "../hooks";
 import { useFormStateContext } from "../internal/formStateContext";
+import { useInlineField } from "../internal/inlineField";
+import { submittedInstant } from "../internal/submittedInstant";
 
 type DateTimePickerProps = {
   name: string;
   label?: string;
+  /** The field's name for assistive tech when no visible `label` is drawn. */
+  "aria-label"?: string;
   termId?: TermId;
   size?: "sm" | "md" | "lg";
   isDisabled?: boolean;
@@ -35,12 +39,20 @@ type DateTimePickerProps = {
   maxValue?: CalendarDateTime;
   inline?: boolean;
   helperText?: string;
+  /**
+   * The IANA zone the wall-clock value is read and written in. Defaults to
+   * the browser's zone. Pass the company's zone for a time that belongs to the
+   * company's calendar (a visit window), so a dispatcher in another zone
+   * stores the same instant.
+   */
+  timeZone?: string;
   onChange?: (date: CalendarDateTime) => void;
 };
 
 const DateTimePicker = ({
   name,
   label,
+  "aria-label": ariaLabel,
   termId,
   size,
   isDisabled: isDisabledProp = false,
@@ -48,8 +60,10 @@ const DateTimePicker = ({
   maxValue,
   inline = false,
   helperText,
+  timeZone: timeZoneProp,
   onChange
 }: DateTimePickerProps) => {
+  const timeZone = timeZoneProp ?? getLocalTimeZone();
   const { locale } = useLocale();
   const formState = useFormStateContext();
   const isDisabled =
@@ -63,7 +77,7 @@ const DateTimePicker = ({
   } = useField(name);
   const [date, setDate] = useState<CalendarDateTime | undefined>(
     defaultValue
-      ? toCalendarDateTime(parseAbsolute(defaultValue, getLocalTimeZone()))
+      ? toCalendarDateTime(parseAbsolute(defaultValue, timeZone))
       : undefined
   );
 
@@ -84,10 +98,13 @@ const DateTimePicker = ({
     }
   };
 
-  // Convert local time to UTC for storage
-  const utcValue = date
-    ? toZoned(date, getLocalTimeZone()).toAbsoluteString()
-    : "";
+  const utcValue = submittedInstant(defaultValue, date, timeZone);
+  const inlineField = useInlineField({
+    inline,
+    label,
+    isEmpty: !date,
+    isReadOnly: isDisabled
+  });
 
   const DateTimePickerPreview = (
     <span className="flex flex-grow line-clamp-1 items-center">
@@ -96,14 +113,16 @@ const DateTimePicker = ({
   );
 
   return (
-    <FormControl isInvalid={!!error}>
-      {label && (
+    <FormControl data-testid={getTestId("field", name)} isInvalid={!!error}>
+      {label && inlineField.showLabel && (
         <FormLabel htmlFor={name} isOptional={fieldIsOptional ?? false}>
           <LabelWithHelp termId={termId}>{label}</LabelWithHelp>
         </FormLabel>
       )}
       <input type="hidden" name={name} value={utcValue} />
       <DateTimePickerBase
+        label={label}
+        aria-label={ariaLabel}
         value={date}
         onChange={handleChange as any}
         isDisabled={isDisabled}
@@ -111,6 +130,7 @@ const DateTimePicker = ({
         minValue={minValue}
         maxValue={maxValue}
         inline={inline ? DateTimePickerPreview : undefined}
+        inlinePlaceholder={inlineField.placeholder}
         helperText={helperText}
       />
       {error && <FormErrorMessage>{error}</FormErrorMessage>}

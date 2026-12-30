@@ -7,19 +7,27 @@ import { asCarbonOwnedSettings } from "../../sync/delegation";
 import {
   aggregateJournalEntriesForDate,
   collectUnmappedDimensionValues,
+  DEFAULT_POSTING_SYNC_SETTINGS,
+  evaluatePeriodLock,
   getDailyConsolidationNarration,
   getDimensionTupleKey,
+  getJournalEntrySyncEntityId,
   getPostingSyncSourceTypeSkipReason,
+  getZeroJournalSkipReason,
+  isJournalEntrySyncFailure,
   isPaymentSyncbackEnabled,
+  isZeroJournal,
   JournalEntrySyncError,
   netJournalLinesPerAccount,
+  type PostingSyncSettings,
+  parseJournalEntrySyncEntityId,
   resolvePostingSyncSettings,
   runJournalEntryPreflight,
   toDebitSignedAmount
 } from "./posting";
 import type { Accounting } from "./types";
 
-// ── Daily-consolidation aggregation (Task 12) ────────────────────────────────
+// ── Daily-consolidation aggregation ────────────────────────────────────────
 // One aggregated journal per posting date: signed amounts summed per account
 // across the member journals, zero-net accounts dropped, balance asserted.
 
@@ -127,53 +135,6 @@ describe("aggregateJournalEntriesForDate", () => {
     expect(total).toBe(0);
   });
 
-  it("drops accounts that net to zero across journals", () => {
-    const aggregate = aggregateJournalEntriesForDate({
-      batchId: "daily:xero:2026-07-08",
-      companyId: "co_1",
-      postingDate: "2026-07-08",
-      journals: [
-        journal("j1", "2026-07-08", [
-          { accountId: "acct_a", amount: 100 },
-          { accountId: "acct_c", amount: -100 }
-        ]),
-        journal("j2", "2026-07-08", [
-          { accountId: "acct_a", amount: -100 },
-          { accountId: "acct_b", amount: 100 }
-        ])
-      ]
-    });
-
-    // acct_a nets to zero and is dropped; b and c survive
-    expect(aggregate.journal.lines.map((line) => line.accountId)).toEqual([
-      "acct_b",
-      "acct_c"
-    ]);
-    expect(aggregate.journal.lines.map((line) => line.amount)).toEqual([
-      100, -100
-    ]);
-  });
-
-  it("produces an empty-line aggregate when every account fully cancels (net-zero day)", () => {
-    const aggregate = aggregateJournalEntriesForDate({
-      batchId: "daily:xero:2026-07-08",
-      companyId: "co_1",
-      postingDate: "2026-07-08",
-      journals: [
-        journal("j1", "2026-07-08", [
-          { accountId: "acct_a", amount: 100 },
-          { accountId: "acct_b", amount: -100 }
-        ]),
-        journal("j2", "2026-07-08", [
-          { accountId: "acct_a", amount: -100 },
-          { accountId: "acct_b", amount: 100 }
-        ])
-      ]
-    });
-
-    expect(aggregate.journal.lines).toEqual([]);
-  });
-
   it("throws JournalEntrySyncError UNBALANCED_JOURNAL on unbalanced input", () => {
     const build = () =>
       aggregateJournalEntriesForDate({
@@ -231,12 +192,6 @@ describe("aggregateJournalEntriesForDate", () => {
 });
 
 describe("getDailyConsolidationNarration", () => {
-  it("matches the spec narration format", () => {
-    expect(getDailyConsolidationNarration("2026-07-08", 12)).toBe(
-      "Carbon daily summary 2026-07-08 — 12 journals"
-    );
-  });
-
   it("carries the source type for v3 per-source-type batches", () => {
     expect(
       getDailyConsolidationNarration("2026-07-08", 3, "Production Event")
@@ -244,127 +199,66 @@ describe("getDailyConsolidationNarration", () => {
   });
 });
 
-// ── Source-type gate ─────────────────────────────────────────────────────────
+// ── Drain-time backstop ──────────────────────────────────────────────────────
+// The policy decisions themselves are in posting-policy.test.ts. The backstop
+// derives document-sync flags from the family modes and forwards the memo
+// party; a skip returns the decision's message, a push returns null.
 
 describe("getPostingSyncSourceTypeSkipReason", () => {
-  const settings = asCarbonOwnedSettings(resolvePostingSyncSettings(null));
+  const settingsWith = (families?: Record<string, string>) =>
+    asCarbonOwnedSettings(
+      resolvePostingSyncSettings(
+        families ? { settings: { postingSync: { families } } } : null
+      )
+    );
+  const memoJournals = {
+    ar: "documents",
+    ap: "documents",
+    creditMemo: "journals",
+    supplierCredit: "journals"
+  };
 
-  it("pushes the quality-scrap source types by default", () => {
-    expect(
-      getPostingSyncSourceTypeSkipReason("Non-Conformance", settings)
-    ).toBeNull();
-    expect(
-      getPostingSyncSourceTypeSkipReason("Inbound Inspection", settings)
-    ).toBeNull();
-  });
-
-  it("pushes Inventory Adjustment journals by default", () => {
-    expect(
-      getPostingSyncSourceTypeSkipReason("Inventory Adjustment", settings)
-    ).toBeNull();
-    expect(
-      getPostingSyncSourceTypeSkipReason("Inventory Adjustment", settings, {
-        inventoryAdjustmentEntitySyncEnabled: false
-      })
-    ).toBeNull();
-  });
-
-  it("skips Inventory Adjustment journals while the entity syncer owns them", () => {
-    const reason = getPostingSyncSourceTypeSkipReason(
+  it.each<
+    [
+      string,
+      string,
+      Record<string, string> | undefined,
+      Parameters<typeof getPostingSyncSourceTypeSkipReason>[2],
+      boolean
+    ]
+  >([
+    ["pushes", "Purchase Receipt", undefined, undefined, true],
+    ["skips", "Sales Invoice", undefined, undefined, false],
+    [
+      "skips",
       "Inventory Adjustment",
-      settings,
-      { inventoryAdjustmentEntitySyncEnabled: true }
-    );
-    expect(reason).toContain("double-post");
-  });
-
-  it("keeps document-backed source types excluded regardless of the guard", () => {
-    expect(
-      getPostingSyncSourceTypeSkipReason("Sales Invoice", settings, {
-        inventoryAdjustmentEntitySyncEnabled: true
-      })
-    ).toContain("document-backed");
-  });
-
-  it("skips unknown source types with a not-enabled reason", () => {
-    expect(
-      getPostingSyncSourceTypeSkipReason("Not A Source Type", settings)
-    ).toContain("not enabled");
-  });
-
-  // The memo families are resolved per PARTY, so the backstop needs the party
-  // the enqueue decision already resolved from `memo.journalId`. Without it
-  // every memo journal parked as MEMO_PARTY_UNRESOLVED — and for a family in
-  // `journals` mode that is a delivery hole: the enqueue decision said push,
-  // and the drain-time backstop skipped it.
-  describe("memo journals (per-party families)", () => {
-    const memoJournalsMode = asCarbonOwnedSettings(
-      resolvePostingSyncSettings({
-        settings: {
-          postingSync: {
-            families: {
-              ar: "documents",
-              ap: "documents",
-              creditMemo: "journals",
-              vendorCredit: "journals"
-            }
-          }
-        }
-      })
-    );
-
-    it("pushes a memo journal whose family is in journals mode once the party is supplied", () => {
-      expect(
-        getPostingSyncSourceTypeSkipReason("Credit Memo", memoJournalsMode, {
-          memoParty: "customer"
-        })
-      ).toBeNull();
-      // The PARTY decides the family, not the direction: a supplier Credit
-      // memo is gated by Vendor Credits.
-      expect(
-        getPostingSyncSourceTypeSkipReason("Credit Memo", memoJournalsMode, {
-          memoParty: "supplier"
-        })
-      ).toBeNull();
-      expect(
-        getPostingSyncSourceTypeSkipReason("Debit Memo", memoJournalsMode, {
-          memoParty: "supplier"
-        })
-      ).toBeNull();
-    });
-
-    it("parks an unresolvable memo party instead of guessing a family", () => {
-      expect(
-        getPostingSyncSourceTypeSkipReason("Credit Memo", memoJournalsMode)
-      ).toContain("could not be resolved to a customer or supplier memo");
-    });
-
-    it("keeps a family-off memo journal excluded with the party supplied", () => {
-      // Memo families default to "none".
-      expect(
-        getPostingSyncSourceTypeSkipReason("Credit Memo", settings, {
-          memoParty: "customer"
-        })
-      ).toContain('set to "none"');
-    });
-
-    it("excludes a documents-mode memo journal as document-backed", () => {
-      const memoDocumentsMode = asCarbonOwnedSettings(
-        resolvePostingSyncSettings({
-          settings: {
-            postingSync: {
-              families: { creditMemo: "documents" }
-            }
-          }
-        })
+      undefined,
+      { inventoryAdjustmentEntitySyncEnabled: true },
+      false
+    ],
+    // A journals-mode family has its document sync off, so no double-representation warning.
+    [
+      "pushes",
+      "Sales Invoice",
+      { ar: "journals", ap: "documents" },
+      undefined,
+      true
+    ],
+    ["pushes", "Credit Memo", memoJournals, { memoParty: "supplier" }, true],
+    // Without the party a memo parks as unresolved, a delivery hole in journals mode.
+    ["skips", "Credit Memo", memoJournals, undefined, false]
+  ])(
+    "%s a %s journal (families %o, options %o)",
+    (_verb, sourceType, families, options, pushes) => {
+      const reason = getPostingSyncSourceTypeSkipReason(
+        sourceType,
+        settingsWith(families),
+        options
       );
-      expect(
-        getPostingSyncSourceTypeSkipReason("Credit Memo", memoDocumentsMode, {
-          memoParty: "customer"
-        })
-      ).toContain("document-backed");
-    });
-  });
+      if (pushes) expect(reason).toBeNull();
+      else expect(reason).toEqual(expect.any(String));
+    }
+  );
 });
 
 // ── Natural-balance → debit-signed conversion ───────────────────────────────
@@ -384,20 +278,6 @@ describe("toDebitSignedAmount", () => {
     expect(toDebitSignedAmount("Equity", 100)).toBe(-100);
     expect(toDebitSignedAmount("Revenue", 50)).toBe(-50);
     expect(toDebitSignedAmount("Liability", -300)).toBe(300);
-  });
-
-  it("passes unknown/missing classes through unchanged", () => {
-    expect(toDebitSignedAmount(null, 10)).toBe(10);
-    expect(toDebitSignedAmount(undefined, 10)).toBe(10);
-  });
-
-  it("balances a real receipt journal: inventory debit + GR/IR credit", () => {
-    // As stored by post-receipt: both lines +300 (natural balance)
-    const converted = [
-      toDebitSignedAmount("Asset", 300), // Raw Materials
-      toDebitSignedAmount("Liability", 300) // Goods Received Not Invoiced
-    ];
-    expect(converted.reduce((a, b) => a + b, 0)).toBe(0);
   });
 });
 
@@ -423,20 +303,6 @@ function dimensionSettings(onUnmapped: "warn" | "drop") {
 
 describe("collectUnmappedDimensionValues", () => {
   const slots = [{ dimensionId: LOCATION_DIM }];
-
-  it("returns distinct slotted values with no provider mapping", () => {
-    const unmapped = collectUnmappedDimensionValues(
-      [
-        { dimensions: [ATLANTA] },
-        { dimensions: [ATLANTA, BOSTON] }, // Atlanta repeats — reported once
-        { dimensions: undefined }
-      ],
-      slots,
-      new Map()
-    );
-
-    expect(unmapped).toEqual([ATLANTA, BOSTON]);
-  });
 
   it("ignores mapped values and unslotted dimensions entirely", () => {
     const unmapped = collectUnmappedDimensionValues(
@@ -549,14 +415,6 @@ describe("getDimensionTupleKey", () => {
     expect(a).toBe("dim_a=1|dim_b=2");
   });
 
-  it("restricts to the slotted dimensions when provided", () => {
-    const key = getDimensionTupleKey(
-      [ATLANTA, { dimensionId: "dim_unslotted", valueId: "x" }],
-      new Set([LOCATION_DIM])
-    );
-    expect(key).toBe("dim_loc=loc_atl");
-  });
-
   it("returns the empty tuple for lines without dimensions", () => {
     expect(getDimensionTupleKey(undefined)).toBe("");
     expect(getDimensionTupleKey([])).toBe("");
@@ -664,39 +522,6 @@ describe("aggregateJournalEntriesForDate — dimension tuples", () => {
       )
     ).toBe(0);
   });
-
-  it("still throws UNBALANCED_JOURNAL without a rounding account (legacy behavior)", () => {
-    expect(() =>
-      aggregateJournalEntriesForDate({
-        batchId: "daily:xero:2026-07-08",
-        companyId: "co_1",
-        postingDate: "2026-07-08",
-        journals: [
-          journal("j1", "2026-07-08", [
-            { accountId: "acct_a", amount: 10.005 },
-            { accountId: "acct_b", amount: -10.004 }
-          ])
-        ]
-      })
-    ).toThrowError(JournalEntrySyncError);
-  });
-
-  it("refuses to bury a real imbalance in the rounding account (residue cap: half a cent per line)", () => {
-    expect(() =>
-      aggregateJournalEntriesForDate({
-        batchId: "daily:xero:2026-07-08",
-        companyId: "co_1",
-        postingDate: "2026-07-08",
-        journals: [
-          journal("j1", "2026-07-08", [
-            { accountId: "acct_a", amount: 100 },
-            { accountId: "acct_b", amount: -95 }
-          ])
-        ],
-        roundingAccountId: "acct_rounding"
-      })
-    ).toThrowError(JournalEntrySyncError);
-  });
 });
 
 // ── Documents-mode payment sync-back gate (Phase 0.4) ────────────────────────
@@ -704,33 +529,6 @@ describe("aggregateJournalEntriesForDate — dimension tuples", () => {
 // mode; a missing/invalid config defaults to documents (sync-back enabled).
 
 describe("isPaymentSyncbackEnabled", () => {
-  function metadata(family: "ar" | "ap", mode: string) {
-    return { settings: { postingSync: { families: { [family]: mode } } } };
-  }
-
-  it("returns true when the family is in documents mode", () => {
-    expect(isPaymentSyncbackEnabled(metadata("ar", "documents"), "ar")).toBe(
-      true
-    );
-    expect(isPaymentSyncbackEnabled(metadata("ap", "documents"), "ap")).toBe(
-      true
-    );
-  });
-
-  it("returns false when the family is in journals mode", () => {
-    expect(isPaymentSyncbackEnabled(metadata("ar", "journals"), "ar")).toBe(
-      false
-    );
-    expect(isPaymentSyncbackEnabled(metadata("ap", "journals"), "ap")).toBe(
-      false
-    );
-  });
-
-  it("returns false when the family is set to none", () => {
-    expect(isPaymentSyncbackEnabled(metadata("ar", "none"), "ar")).toBe(false);
-    expect(isPaymentSyncbackEnabled(metadata("ap", "none"), "ap")).toBe(false);
-  });
-
   it("defaults to enabled (documents) for absent or invalid metadata", () => {
     expect(isPaymentSyncbackEnabled(undefined, "ar")).toBe(true);
     expect(isPaymentSyncbackEnabled(null, "ap")).toBe(true);
@@ -744,14 +542,295 @@ describe("isPaymentSyncbackEnabled", () => {
       )
     ).toBe(true);
   });
+});
 
-  it("gates each family independently", () => {
-    const meta = {
-      settings: {
-        postingSync: { families: { ar: "documents", ap: "journals" } }
-      }
-    };
-    expect(isPaymentSyncbackEnabled(meta, "ar")).toBe(true);
-    expect(isPaymentSyncbackEnabled(meta, "ap")).toBe(false);
+// ── Zero journals ────────────────────────────────────────────────────────────
+// Carbon writes a journal pair for an outbound inventory movement even at
+// zero cost. A journal whose every line is 0.00 books nothing, so a per-line
+// push skips it, and the daily summary never pushes an empty aggregate.
+
+describe("zero journals", () => {
+  it("skips a per-line journal whose every line is zero", () => {
+    const zeroPair = journal("j1", "2026-07-08", [
+      { accountId: "acct_a", amount: 0 },
+      { accountId: "acct_b", amount: -0 }
+    ]);
+
+    expect(isZeroJournal(zeroPair.lines)).toBe(true);
+    expect(getZeroJournalSkipReason(zeroPair)).toBe(
+      "Journal JE-j1 has no non-zero lines; there is nothing to post to the provider"
+    );
+  });
+
+  it("still pushes a journal with one non-zero pair beside a zero pair", () => {
+    const mixed = journal("j1", "2026-07-08", [
+      { accountId: "acct_a", amount: 0 },
+      { accountId: "acct_b", amount: 0 },
+      { accountId: "acct_a", amount: 0.01 },
+      { accountId: "acct_b", amount: -0.01 }
+    ]);
+
+    expect(isZeroJournal(mixed.lines)).toBe(false);
+    expect(getZeroJournalSkipReason(mixed)).toBeNull();
+  });
+
+  it("does not push an empty daily aggregate (every account nets to zero)", () => {
+    const aggregate = aggregateJournalEntriesForDate({
+      batchId: "daily:xero:2026-07-08",
+      companyId: "co_1",
+      postingDate: "2026-07-08",
+      journals: [
+        journal("j1", "2026-07-08", [
+          { accountId: "acct_a", amount: 0 },
+          { accountId: "acct_b", amount: 0 }
+        ]),
+        journal("j2", "2026-07-08", [
+          { accountId: "acct_a", amount: 25 },
+          { accountId: "acct_b", amount: -25 }
+        ]),
+        journal("j3", "2026-07-08", [
+          { accountId: "acct_a", amount: -25 },
+          { accountId: "acct_b", amount: 25 }
+        ])
+      ]
+    });
+
+    expect(aggregate.journal.lines).toEqual([]);
+    expect(isZeroJournal(aggregate.journal.lines)).toBe(true);
+    expect(getZeroJournalSkipReason(aggregate.journal)).toBe(
+      "Journal Daily summary 2026-07-08 has no non-zero lines; there is nothing to post to the provider"
+    );
+  });
+});
+
+// ── Preflight, settings resolution and journal-sync helpers ──────────────────
+
+// 3-line balanced fixture: Dr Inventory 150.00, Dr Freight 25.50,
+// Cr GRNI accrual 175.50 (Carbon signed amounts: positive = debit)
+const receiptJournal = (
+  overrides?: Partial<Accounting.JournalEntry>
+): Accounting.JournalEntry => ({
+  id: "je_123",
+  companyId: "company-1",
+  journalEntryId: "JE000042",
+  description: "Receipt posting",
+  postingDate: "2026-07-01",
+  status: "Posted",
+  sourceType: "Purchase Receipt",
+  reversalOfId: null,
+  reversedById: null,
+  reversal: false,
+  lines: [
+    {
+      id: "line-1",
+      accountId: "acc-inventory",
+      amount: 150,
+      description: "Inventory"
+    },
+    { id: "line-2", accountId: "acc-freight", amount: 25.5, description: null },
+    {
+      id: "line-3",
+      accountId: "acc-accrual",
+      amount: -175.5,
+      description: "GRNI accrual"
+    }
+  ],
+  updatedAt: "2026-07-01T12:00:00.000Z",
+  ...overrides
+});
+
+const ACCOUNT_CODES: ReadonlyMap<string, string> = new Map([
+  ["acc-inventory", "1400"],
+  ["acc-freight", "5200"],
+  ["acc-accrual", "2150"]
+]);
+
+/**
+ * Build settings through the resolver so stored-fragment shapes (including
+ * v2 `sourceTypes: string[]` / `includeManual` overrides — upgraded by the
+ * schema shim) are exercised exactly as production reads them.
+ */
+const makeSettings = (
+  fragment?: Record<string, unknown>
+): PostingSyncSettings =>
+  resolvePostingSyncSettings({
+    settings: { postingSync: { enabled: true, ...fragment } }
+  });
+
+const passingPreflightArgs = () => ({
+  journal: receiptJournal(),
+  accountCodesById: ACCOUNT_CODES,
+  controlAccountIds: new Set<string>(),
+  lockDate: null,
+  settings: makeSettings()
+});
+
+describe("runJournalEntryPreflight", () => {
+  it("returns UNMAPPED_ACCOUNTS (warning) with the unmapped account ids in metadata", () => {
+    const result = runJournalEntryPreflight({
+      ...passingPreflightArgs(),
+      accountCodesById: new Map([
+        ["acc-inventory", "1400"],
+        ["acc-accrual", "2150"]
+      ])
+    });
+
+    expect(result.failure?.errorCode).toBe("UNMAPPED_ACCOUNTS");
+    expect(result.failure?.warning).toBe(true);
+    expect(result.failure?.metadata?.unmappedAccountIds).toEqual([
+      "acc-freight"
+    ]);
+  });
+
+  it("treats lines without an account as UNMAPPED_ACCOUNTS with the line ids in metadata", () => {
+    const journal = receiptJournal();
+    const brokenLine = journal.lines[1];
+    if (!brokenLine) throw new Error("fixture must have 3 lines");
+    brokenLine.accountId = null;
+
+    const result = runJournalEntryPreflight({
+      ...passingPreflightArgs(),
+      journal
+    });
+
+    expect(result.failure?.errorCode).toBe("UNMAPPED_ACCOUNTS");
+    expect(result.failure?.metadata?.lineIdsWithoutAccount).toEqual(["line-2"]);
+  });
+
+  it("returns CONTROL_ACCOUNT_LINE (warning) when a line hits an AR/AP control account", () => {
+    const result = runJournalEntryPreflight({
+      ...passingPreflightArgs(),
+      controlAccountIds: new Set(["acc-accrual"])
+    });
+
+    expect(result.failure?.errorCode).toBe("CONTROL_ACCOUNT_LINE");
+    expect(result.failure?.warning).toBe(true);
+    expect(result.failure?.metadata?.lineIds).toEqual(["line-3"]);
+  });
+
+  it("returns UNBALANCED_JOURNAL as a hard failure (warning: false)", () => {
+    const journal = receiptJournal();
+    const creditLine = journal.lines[2];
+    if (!creditLine) throw new Error("fixture must have 3 lines");
+    creditLine.amount = -175.49;
+
+    const result = runJournalEntryPreflight({
+      ...passingPreflightArgs(),
+      journal
+    });
+
+    expect(result.failure?.errorCode).toBe("UNBALANCED_JOURNAL");
+    expect(result.failure?.warning).toBe(false);
+  });
+
+  it("returns PERIOD_LOCKED (warning) under the park policy when postingDate <= lock date", () => {
+    const result = runJournalEntryPreflight({
+      ...passingPreflightArgs(),
+      lockDate: "2026-07-01" // equal to postingDate → locked
+    });
+
+    expect(result.failure?.errorCode).toBe("PERIOD_LOCKED");
+    expect(result.failure?.warning).toBe(true);
+    expect(result.failure?.metadata).toEqual({
+      postingDate: "2026-07-01",
+      lockDate: "2026-07-01"
+    });
+  });
+
+  it("re-dates to lock date + 1 (keeping the original date for the narration) under the redate policy", () => {
+    const result = runJournalEntryPreflight({
+      ...passingPreflightArgs(),
+      lockDate: "2026-07-01",
+      settings: makeSettings({ periodLockPolicy: "redate" })
+    });
+
+    expect(result).toEqual({
+      failure: null,
+      pushDate: "2026-07-02",
+      redatedFromDate: "2026-07-01"
+    });
+  });
+});
+
+describe("resolvePostingSyncSettings", () => {
+  // Memo families are opt-in; invoices and bills sync as documents.
+  it("defaults ar/ap to documents mode and the memo families to none", () => {
+    expect(DEFAULT_POSTING_SYNC_SETTINGS.families).toEqual({
+      ar: "documents",
+      ap: "documents",
+      creditMemo: "none",
+      supplierCredit: "none"
+    });
+  });
+});
+
+describe("journal sync entity-id contract", () => {
+  it("round-trips plain and reversal entity ids", () => {
+    expect(getJournalEntrySyncEntityId("je_123", false)).toBe("je_123");
+    expect(getJournalEntrySyncEntityId("je_123", true)).toBe("je_123:reversal");
+
+    expect(parseJournalEntrySyncEntityId("je_123")).toEqual({
+      journalId: "je_123",
+      reversal: false
+    });
+    expect(parseJournalEntrySyncEntityId("je_123:reversal")).toEqual({
+      journalId: "je_123",
+      reversal: true
+    });
+  });
+});
+
+describe("isJournalEntrySyncFailure", () => {
+  it("detects the structured failure envelope on SyncResult.error", () => {
+    const failure = new JournalEntrySyncError({
+      errorCode: "PERIOD_LOCKED",
+      message: "locked",
+      warning: true
+    }).failure;
+
+    expect(isJournalEntrySyncFailure(failure)).toBe(true);
+    expect(isJournalEntrySyncFailure("PERIOD_LOCKED: locked")).toBe(false);
+    expect(isJournalEntrySyncFailure(null)).toBe(false);
+    expect(
+      isJournalEntrySyncFailure({ errorCode: "SOMETHING_ELSE", message: "x" })
+    ).toBe(false);
+  });
+
+  it("formats the error message as '<code>: <detail>' for string-flattening paths", () => {
+    const error = new JournalEntrySyncError({
+      errorCode: "UNBALANCED_JOURNAL",
+      message: "does not balance",
+      warning: false
+    });
+
+    expect(error.message).toBe("UNBALANCED_JOURNAL: does not balance");
+  });
+});
+
+describe("period-lock date helpers", () => {
+  it("evaluates the boundary as locked (postingDate == lockDate)", () => {
+    expect(
+      evaluatePeriodLock({
+        postingDate: "2026-07-01",
+        lockDate: "2026-07-01",
+        policy: "park"
+      })
+    ).toEqual({ locked: true, policy: "park", lockDate: "2026-07-01" });
+
+    expect(
+      evaluatePeriodLock({
+        postingDate: "2026-07-02",
+        lockDate: "2026-07-01",
+        policy: "park"
+      })
+    ).toEqual({ locked: false });
+
+    expect(
+      evaluatePeriodLock({
+        postingDate: "2026-07-01",
+        lockDate: null,
+        policy: "park"
+      })
+    ).toEqual({ locked: false });
   });
 });

@@ -10,7 +10,7 @@ import {
   MenuItem,
   Status
 } from "@carbon/react";
-import type { TransactionSurface } from "@carbon/utils";
+import type { TransactionSurface } from "@carbon/utils/rules";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { ColumnDef } from "@tanstack/react-table";
 import { memo, useCallback, useMemo } from "react";
@@ -69,7 +69,7 @@ const StorageRulesTable = memo(({ data, count }: StorageRulesTableProps) => {
             <Enumerable value={row.original.name} />
           </Hyperlink>
         ),
-        meta: { icon: <LuShieldCheck /> }
+        meta: { mobile: "P1", icon: <LuShieldCheck /> }
       },
       {
         accessorKey: "targetType",
@@ -78,7 +78,8 @@ const StorageRulesTable = memo(({ data, count }: StorageRulesTableProps) => {
           <Badge variant="secondary">
             {TARGET_TYPE_LABELS[row.original.targetType]}
           </Badge>
-        )
+        ),
+        meta: { mobile: "P3" }
       },
       {
         accessorKey: "severity",
@@ -116,7 +117,8 @@ const StorageRulesTable = memo(({ data, count }: StorageRulesTableProps) => {
             <Status color="gray">
               <Trans>Inactive</Trans>
             </Status>
-          )
+          ),
+        meta: { mobile: "P2" }
       },
       {
         accessorKey: "assignmentCount",
@@ -136,7 +138,7 @@ const StorageRulesTable = memo(({ data, count }: StorageRulesTableProps) => {
       <>
         <MenuItem
           shortcut={MENU_ITEM_SHORTCUTS.edit}
-          disabled={!permissions.can("update", "settings")}
+          disabled={!permissions.has({ "inventory.storageRules": "Edit" })}
           onClick={() => {
             navigate(`${path.to.storageRule(row.id)}?${params.toString()}`);
           }}
@@ -146,7 +148,7 @@ const StorageRulesTable = memo(({ data, count }: StorageRulesTableProps) => {
         </MenuItem>
         <MenuItem
           shortcut={MENU_ITEM_SHORTCUTS.delete}
-          disabled={!permissions.can("delete", "settings")}
+          disabled={!permissions.has({ "inventory.storageRules": "Full" })}
           destructive
           onClick={() => {
             navigate(
@@ -168,7 +170,7 @@ const StorageRulesTable = memo(({ data, count }: StorageRulesTableProps) => {
       columns={columns}
       count={count}
       primaryAction={
-        permissions.can("create", "settings") && (
+        permissions.has({ "inventory.storageRules": "Create" }) && (
           <New
             label={t`Rule`}
             to={`${path.to.newStorageRule}?${params.toString()}`}

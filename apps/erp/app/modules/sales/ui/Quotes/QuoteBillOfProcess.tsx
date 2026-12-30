@@ -4,7 +4,13 @@
 
 "use client";
 import { useCarbon } from "@carbon/auth";
-import { Array as ArrayInput, Input, ValidatedForm } from "@carbon/form";
+import {
+  Array as ArrayInput,
+  Input,
+  useAutofillQuery,
+  usePick,
+  ValidatedForm
+} from "@carbon/form";
 import { useAction } from "@carbon/query";
 import type { JSONContent } from "@carbon/react";
 import {
@@ -41,14 +47,15 @@ import {
   VStack
 } from "@carbon/react";
 import { Editor } from "@carbon/react/Editor";
-import { convertFactorUnitForTimeBasis, INPUT_FORMAT } from "@carbon/utils";
+import { INPUT_FORMAT } from "@carbon/utils/format";
+import { convertFactorUnitForTimeBasis } from "@carbon/utils/operation-time";
 import { getLocalTimeZone, today } from "@internationalized/date";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { DragControls } from "motion/react";
 import { motion, Reorder, useDragControls } from "motion/react";
 import { nanoid } from "nanoid";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   LuActivity,
   LuChevronRight,
@@ -62,6 +69,7 @@ import {
   LuListChecks,
   LuMaximize2,
   LuMinimize2,
+  LuTrash,
   LuTriangleAlert
 } from "react-icons/lu";
 import { useFetcher, useFetchers, useParams } from "react-router";
@@ -92,13 +100,15 @@ import AssemblyInstruction from "~/components/Form/AssemblyInstruction";
 import InspectionDocument from "~/components/Form/InspectionDocument";
 import { OperationTimeBasisFields } from "~/components/Form/OperationTimeBasisFields";
 import { OperatorAttentionField } from "~/components/Form/OperatorAttentionField";
+import { PhotoCaptures } from "~/components/Form/PhotoCaptures";
 import Procedure from "~/components/Form/Procedure";
-import { SupplierProcessPreview } from "~/components/Form/SupplierProcess";
+import { useIsDefaultOperationDescription } from "~/components/Form/Process";
 import { getUnitHint, unitForHint } from "~/components/Form/UnitHint";
 import UnitOfMeasure, {
   useUnitOfMeasure
 } from "~/components/Form/UnitOfMeasure";
 import { ProcedureStepTypeIcon } from "~/components/Icons";
+import { MeasurementLimits } from "~/components/MeasurementLimits";
 import { ConfirmDelete } from "~/components/Modals";
 import type { Item, SortableItemRenderProps } from "~/components/SortableList";
 import {
@@ -114,11 +124,16 @@ import {
   useRouteData,
   useUser
 } from "~/hooks";
-import type {
-  OperationParameter,
-  OperationStep,
-  OperationTool
-} from "~/modules/shared";
+import { useItemMentions } from "~/hooks/useItemMentions";
+import { useProcessWorkCenter } from "~/hooks/useProcessWorkCenter";
+import {
+  AddStepActions,
+  AddStepPanel
+} from "~/modules/items/ui/Item/AddStepPanel";
+import {
+  OperationRowDetails,
+  OperationRowTitle
+} from "~/modules/items/ui/Item/MethodRow";
 import {
   methodOperationOrders,
   operationParameterValidator,
@@ -126,13 +141,21 @@ import {
   operationToolValidator,
   operationTypes,
   procedureStepType
-} from "~/modules/shared";
+} from "~/modules/shared/shared.models";
+import type {
+  OperationParameter,
+  OperationStep,
+  OperationTool
+} from "~/modules/shared/types";
+import type { action as editQuoteOperationAction } from "~/routes/x+/quote+/methods+/$quoteId.$lineId.operation.$id";
+import type { action as newQuoteOperationAction } from "~/routes/x+/quote+/methods+/$quoteId.$lineId.operation.new";
 import type { action as editQuoteOperationParameterAction } from "~/routes/x+/quote+/methods+/operation.parameter.$id";
 import type { action as newQuoteOperationParameterAction } from "~/routes/x+/quote+/methods+/operation.parameter.new";
 import type { action as editQuoteOperationStepAction } from "~/routes/x+/quote+/methods+/operation.step.$id";
+import type { action as newQuoteOperationStepAction } from "~/routes/x+/quote+/methods+/operation.step.new";
 import type { action as editQuoteOperationToolAction } from "~/routes/x+/quote+/methods+/operation.tool.$id";
 import type { action as newQuoteOperationToolAction } from "~/routes/x+/quote+/methods+/operation.tool.new";
-import { useItems, useTools } from "~/stores";
+import { useTools } from "~/stores";
 import { path } from "~/utils/path";
 import { quoteOperationValidator } from "../../sales.models";
 import type { Quotation } from "../../types";
@@ -192,49 +215,16 @@ function makeItem(
   return {
     id: operation.id!,
     title: (
-      <VStack spacing={0}>
-        <h3 className="font-semibold max-w-full truncate cursor-pointer">
-          {operation.description}
-        </h3>
-        {operation.operationType === "Outside Processing" && (
-          <SupplierProcessPreview
-            processId={operation.processId}
-            supplierProcessId={operation.operationSupplierProcessId}
-          />
-        )}
-      </VStack>
+      <OperationRowTitle
+        description={operation.description}
+        operationType={operation.operationType}
+        processId={operation.processId}
+        supplierProcessId={operation.operationSupplierProcessId}
+      />
     ),
     checked: false,
     order: operation.operationOrder,
-    details: (
-      <HStack spacing={1}>
-        {operation.operationType === "Outside Processing" ? (
-          <Badge>Outside Processing</Badge>
-        ) : (
-          <>
-            {(operation?.setupTime ?? 0) > 0 && (
-              <Badge variant="secondary">
-                <TimeTypeIcon type="Setup" className="h-3 w-3 mr-1" />
-                {operation.setupTime} {operation.setupUnit}
-              </Badge>
-            )}
-            {(operation?.laborTime ?? 0) > 0 && (
-              <Badge variant="secondary">
-                <TimeTypeIcon type="Labor" className="h-3 w-3 mr-1" />
-                {operation.laborTime} {operation.laborUnit}
-              </Badge>
-            )}
-
-            {(operation?.machineTime ?? 0) > 0 && (
-              <Badge variant="secondary">
-                <TimeTypeIcon type="Machine" className="h-3 w-3 mr-1" />
-                {operation.machineTime} {operation.machineUnit}
-              </Badge>
-            )}
-          </>
-        )}
-      </HStack>
-    ),
+    details: <OperationRowDetails operation={operation} />,
     data: operation
   };
 }
@@ -309,28 +299,12 @@ const QuoteBillOfProcess = ({
 }: QuoteBillOfProcessProps) => {
   const { carbon } = useCarbon();
   const sortOrderFetcher = useFetcher<{}>();
-  const deleteOperationFetcher = useFetcher<{ success: boolean }>();
+  // A failed delete is toasted.
+  const deleteOperationFetcher = useAction();
   const permissions = usePermissions();
   const { id: userId } = useUser();
 
-  const [allItems] = useItems();
-
-  const materialItemIds = useMemo(
-    () => new Set((materials ?? []).map((m) => m.itemId)),
-    [materials]
-  );
-
-  const itemMentions = useMemo(
-    () =>
-      allItems
-        .filter((item) => materialItemIds.has(item.id))
-        .map((item) => ({
-          id: item.id,
-          label: item.name ?? item.readableIdWithRevision,
-          helper: item.name ? item.readableIdWithRevision : undefined
-        })),
-    [allItems, materialItemIds]
-  );
+  const itemMentions = useItemMentions((materials ?? []).map((m) => m.itemId));
 
   const addOperationButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -339,6 +313,7 @@ const QuoteBillOfProcess = ({
   const quoteData = useRouteData<{ quote: Quotation }>(path.to.quote(quoteId));
 
   const isDisabled = quoteData?.quote?.status !== "Draft";
+  const isReadOnly = isDisabled || !permissions.has({ "sales.quotes": "Edit" });
 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [temporaryItems, setTemporaryItems] = useState<TemporaryItems>({});
@@ -352,12 +327,10 @@ const QuoteBillOfProcess = ({
       }, {} as PendingWorkInstructions);
     });
   const [checkedState, setCheckedState] = useState<CheckedState>({});
-  const [orderState, setOrderState] = useState<OrderState>(() => {
-    return initialOperations.reduce((acc, op) => {
-      acc[op.id!] = op.order;
-      return acc;
-    }, {} as OrderState);
-  });
+  // Only the rows this session has reordered. Every other row takes its order
+  // from the loaded data: a copy of all of them taken at mount hid a reorder
+  // made anywhere else until the page was reloaded.
+  const [orderState, setOrderState] = useState<OrderState>({});
 
   const { t } = useLingui();
 
@@ -427,7 +400,7 @@ const QuoteBillOfProcess = ({
   const onUploadImage = useImageUpload(`opportunity-line/${selectedItemId}`);
 
   const onToggleItem = (id: string) => {
-    if (!permissions.can("update", "parts")) return;
+    if (isReadOnly) return;
     setCheckedState((prev) => ({
       ...prev,
       [id]: !prev[id]
@@ -457,36 +430,40 @@ const QuoteBillOfProcess = ({
     setSelectedItemId(operationId);
   };
 
-  const onRemoveItem = async (id: string) => {
-    if (!permissions.can("update", "sales")) return;
+  // One request for every saved row, so "Delete Selected" removes the checked
+  // rows together rather than racing one fetcher submit per row.
+  const onRemoveItems = (ids: string[]) => {
+    if (isReadOnly) return;
 
-    const operation = operationsById.get(id);
-    if (!operation) return;
-
-    if (temporaryItems[id]) {
-      setTemporaryItems((prev) => {
-        const { [id]: _, ...rest } = prev;
-        return rest;
-      });
-    } else {
-      deleteOperationFetcher.submit(
-        { id },
-        {
-          method: "post",
-          action: path.to.quoteOperationsDelete
-        }
+    const without = <T,>(state: Record<string, T>) =>
+      Object.fromEntries(
+        Object.entries(state).filter(([id]) => !ids.includes(id))
       );
+
+    // Temporary rows were never saved: dropping them from state is enough.
+    setTemporaryItems(without);
+    const savedIds = ids.filter((id) => !temporaryItems[id]);
+    if (savedIds.length > 0) {
+      const formData = new FormData();
+      for (const id of savedIds) formData.append("id", id);
+      deleteOperationFetcher.submit(formData, {
+        method: "post",
+        action: path.to.quoteOperationsDelete
+      });
     }
 
     setSelectedItemId(null);
-    setOrderState((prev) => {
-      const { [id]: _, ...rest } = prev;
-      return rest;
-    });
+    setOrderState(without);
+    setCheckedState(without);
   };
 
+  const onRemoveItem = (id: string) => onRemoveItems([id]);
+  const checkedIds = items
+    .filter((item) => item.checked)
+    .map((item) => item.id);
+
   const onReorder = (items: ItemWithData[]) => {
-    if (!permissions.can("update", "sales") || isDisabled) return;
+    if (!permissions.has({ "sales.quotes": "Edit" }) || isDisabled) return;
     const newItems = items.map((item, index) => ({
       ...item,
       data: {
@@ -551,15 +528,7 @@ const QuoteBillOfProcess = ({
         label: t`Details`,
         content: (
           <div className="flex w-full flex-col pr-2 py-2">
-            <motion.div
-              initial={{ opacity: 0, filter: "blur(4px)" }}
-              animate={{ opacity: 1, filter: "blur(0px)" }}
-              transition={{
-                type: "spring",
-                bounce: 0,
-                duration: 0.3
-              }}
-            >
+            <div>
               <OperationForm
                 item={item}
                 itemId={itemId}
@@ -578,7 +547,7 @@ const QuoteBillOfProcess = ({
                   });
                 }}
               />
-            </motion.div>
+            </div>
           </div>
         )
       },
@@ -614,14 +583,15 @@ const QuoteBillOfProcess = ({
         content: (
           <div className="flex flex-col">
             <div>
-              {permissions.can("update", "parts") ? (
+              {permissions.has({ "sales.quotes": "Edit" }) ? (
                 <Editor
+                  label={t`Work Instructions`}
                   initialValue={
                     workInstructions[item.id] ?? ({} as JSONContent)
                   }
                   onUpload={onUploadImage}
                   onChange={(content) => {
-                    if (!permissions.can("update", "sales")) return;
+                    if (!permissions.has({ "sales.quotes": "Edit" })) return;
                     setWorkInstructions((prev) => ({
                       ...prev,
                       [item.id]: content
@@ -772,6 +742,7 @@ const QuoteBillOfProcess = ({
 
     return (
       <SortableListItem<Operation>
+        isReadOnly={isReadOnly}
         item={item}
         items={items}
         order={order}
@@ -810,22 +781,36 @@ const QuoteBillOfProcess = ({
         </CardHeader>
 
         <CardAction>
-          <Button
-            ref={addOperationButtonRef}
-            variant="secondary"
-            isDisabled={
-              !permissions.can("update", "sales") ||
-              selectedItemId !== null ||
-              isDisabled
-            }
-            onClick={onAddItem}
-          >
-            <Trans>Add Operation</Trans>
-          </Button>
+          <div className="flex items-center gap-2">
+            {checkedIds.length > 1 && (
+              <Button
+                variant="destructive"
+                leftIcon={<LuTrash />}
+                isDisabled={isReadOnly}
+                onClick={() => onRemoveItems(checkedIds)}
+              >
+                <Trans>Delete Selected</Trans>
+              </Button>
+            )}
+            <Button
+              ref={addOperationButtonRef}
+              variant="secondary"
+              isDisabled={
+                !permissions.has({ "sales.quotes": "Edit" }) ||
+                selectedItemId !== null ||
+                isDisabled
+              }
+              onClick={onAddItem}
+            >
+              <Trans>Add Operation</Trans>
+            </Button>
+          </div>
         </CardAction>
       </HStack>
       <CardContent>
         <SortableList
+          label={t`Bill of Process`}
+          isReadOnly={isReadOnly}
           items={items}
           onReorder={onReorder}
           onToggleItem={onToggleItem}
@@ -853,8 +838,15 @@ function AttributesForm({
   itemMentions: { id: string; label: string }[];
 }) {
   const { t } = useLingui();
-  const fetcher = useFetcher<typeof newQuoteOperationParameterAction>();
+  const addStepDisclosure = useDisclosure();
+  // Closes once the step exists; a refused save keeps the form open.
+  const fetcher = useAction<typeof newQuoteOperationStepAction>({
+    onSuccess: (data) => {
+      if (data.id) addStepDisclosure.onClose();
+    }
+  });
   const sortOrderFetcher = useFetcher<{ success: boolean }>();
+  const { company } = useUser();
   const [type, setType] = useState<OperationStep["type"]>("Task");
   const [numericControls, setNumericControls] = useState<string[]>([]);
 
@@ -867,7 +859,8 @@ function AttributesForm({
 
   // Update sort order when steps change
   useEffect(() => {
-    if (steps && steps.length > 0) {
+    // Also when the last step is deleted: its id must leave the order.
+    if (steps) {
       const sorted = [...steps]
         .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
         .map((step) => step.id || "");
@@ -917,6 +910,13 @@ function AttributesForm({
     []
   );
 
+  const onCancelAddStep = () => {
+    setType("Task");
+    setDescription({});
+    setNumericControls([]);
+    addStepDisclosure.onClose();
+  };
+
   if (isDisabled && temporaryItems[operationId]) {
     return (
       <Alert className="max-w-[420px] mx-auto my-8">
@@ -937,7 +937,11 @@ function AttributesForm({
       isLoading={fetcher.state !== "idle"}
       // this is a hack to re-render the editor component when the form is submitted with the default values
     >
-      <div className="p-6 border rounded-lg bg-card mb-6">
+      <AddStepPanel
+        isOpen={addStepDisclosure.isOpen}
+        isDisabled={isDisabled}
+        onOpen={addStepDisclosure.onOpen}
+      >
         <ValidatedForm
           action={path.to.newQuoteOperationStep}
           method="post"
@@ -958,8 +962,8 @@ function AttributesForm({
             operationId
           }}
           onSubmit={() => {
-            setType("Value");
-            setDescription([]);
+            setType("Task");
+            setDescription({});
           }}
           className="w-full"
         >
@@ -982,9 +986,15 @@ function AttributesForm({
               <Input name="name" label={t`Name`} />
             </div>
 
-            <VStack spacing={2} className="w-full col-span-2">
-              <Label>Description</Label>
+            <VStack
+              spacing={2}
+              className="w-full col-span-2 max-md:col-span-full"
+            >
+              <Label>
+                <Trans>Description</Trans>
+              </Label>
               <Editor
+                label={t`Description`}
                 initialValue={description}
                 onUpload={onUploadImage}
                 onChange={(value) => {
@@ -1010,11 +1020,11 @@ function AttributesForm({
                 >
                   <ToggleGroupItem size="sm" value="min">
                     <LuMinimize2 className="mr-2" />
-                    Minimum
+                    <Trans>Minimum</Trans>
                   </ToggleGroupItem>
                   <ToggleGroupItem size="sm" value="max">
                     <LuMaximize2 className="mr-2" />
-                    Maximum
+                    <Trans>Maximum</Trans>
                   </ToggleGroupItem>
                 </ToggleGroup>
 
@@ -1041,19 +1051,29 @@ function AttributesForm({
               </div>
             )}
             {type === "List" && (
-              <ArrayInput name="listValues" label={t`List Options`} />
+              <ArrayInput
+                name="listValues"
+                label={t`List Options`}
+                isRequired
+              />
+            )}
+            {type === "Inspection" && (
+              <PhotoCaptures
+                name="photoCaptures"
+                defaultValue={null}
+                companyId={company.id}
+                isDisabled={isDisabled}
+              />
             )}
 
-            <Submit
-              leftIcon={<LuCirclePlus />}
-              isDisabled={isDisabled || fetcher.state !== "idle"}
-              isLoading={fetcher.state !== "idle"}
-            >
-              Save Step
-            </Submit>
+            <AddStepActions
+              onCancel={onCancelAddStep}
+              isDisabled={isDisabled}
+              isSubmitting={fetcher.state !== "idle"}
+            />
           </VStack>
         </ValidatedForm>
-      </div>
+      </AddStepPanel>
 
       {steps.length > 0 && (
         <div className="border rounded-lg">
@@ -1161,6 +1181,7 @@ function AttributesListItem({
       }
     }
   });
+  const { company } = useUser();
 
   const [type, setType] = useState<OperationStep["type"]>(attribute.type);
 
@@ -1202,8 +1223,6 @@ function AttributesListItem({
           resetAfterSubmit
           onSubmit={() => {
             disclosure.onClose();
-            setType("Task");
-            setDescription({});
           }}
           defaultValues={{
             ...attribute,
@@ -1228,9 +1247,15 @@ function AttributesListItem({
               <Input name="name" label={t`Name`} />
             </div>
 
-            <VStack spacing={2} className="w-full col-span-2">
-              <Label>Description</Label>
+            <VStack
+              spacing={2}
+              className="w-full col-span-2 max-md:col-span-full"
+            >
+              <Label>
+                <Trans>Description</Trans>
+              </Label>
               <Editor
+                label={t`Description`}
                 initialValue={description}
                 onUpload={onUploadImage}
                 onChange={(value) => {
@@ -1256,11 +1281,11 @@ function AttributesListItem({
                 >
                   <ToggleGroupItem size="sm" value="min">
                     <LuMinimize2 className="mr-2" />
-                    Minimum
+                    <Trans>Minimum</Trans>
                   </ToggleGroupItem>
                   <ToggleGroupItem size="sm" value="max">
                     <LuMaximize2 className="mr-2" />
-                    Maximum
+                    <Trans>Maximum</Trans>
                   </ToggleGroupItem>
                 </ToggleGroup>
 
@@ -1287,7 +1312,19 @@ function AttributesListItem({
               </div>
             )}
             {type === "List" && (
-              <ArrayInput name="listValues" label={t`List Options`} />
+              <ArrayInput
+                name="listValues"
+                label={t`List Options`}
+                isRequired
+              />
+            )}
+            {type === "Inspection" && (
+              <PhotoCaptures
+                name="photoCaptures"
+                defaultValue={attribute.photoCaptures}
+                companyId={company.id}
+                isDisabled={isDisabled}
+              />
             )}
             <HStack className="w-full justify-end" spacing={2}>
               <Button variant="secondary" onClick={disclosure.onClose}>
@@ -1344,27 +1381,15 @@ function AttributesListItem({
                 </HStack>
                 {attribute.type === "Measurement" && (
                   <span className="text-xs text-muted-foreground">
-                    {attribute.minValue !== null && attribute.maxValue !== null
-                      ? `Must be between ${attribute.minValue} and ${
-                          attribute.maxValue
-                        } ${
-                          unitOfMeasures.find(
-                            (u) => u.value === unitOfMeasureCode
-                          )?.label
-                        }`
-                      : attribute.minValue !== null
-                        ? `Must be > ${attribute.minValue} ${
-                            unitOfMeasures.find(
-                              (u) => u.value === unitOfMeasureCode
-                            )?.label
-                          }`
-                        : attribute.maxValue !== null
-                          ? `Must be < ${attribute.maxValue} ${
-                              unitOfMeasures.find(
-                                (u) => u.value === unitOfMeasureCode
-                              )?.label
-                            }`
-                          : null}
+                    <MeasurementLimits
+                      minValue={attribute.minValue}
+                      maxValue={attribute.maxValue}
+                      unit={
+                        unitOfMeasures.find(
+                          (u) => u.value === unitOfMeasureCode
+                        )?.label
+                      }
+                    />
                   </span>
                 )}
               </VStack>
@@ -1421,20 +1446,18 @@ function AttributesListItem({
           </div>
         </div>
       )}
-      {deleteModalDisclosure.isOpen && (
-        <ConfirmDelete
-          action={path.to.deleteQuoteOperationStep(id)}
-          isOpen={deleteModalDisclosure.isOpen}
-          name={name}
-          text={t`Are you sure you want to delete the ${name} attribute from this operation? This cannot be undone.`}
-          onCancel={() => {
-            deleteModalDisclosure.onClose();
-          }}
-          onSubmit={() => {
-            deleteModalDisclosure.onClose();
-          }}
-        />
-      )}
+      <ConfirmDelete
+        action={path.to.deleteQuoteOperationStep(id)}
+        isOpen={deleteModalDisclosure.isOpen}
+        name={name}
+        text={t`Are you sure you want to delete the ${name} attribute from this operation? This cannot be undone.`}
+        onCancel={() => {
+          deleteModalDisclosure.onClose();
+        }}
+        onSubmit={() => {
+          deleteModalDisclosure.onClose();
+        }}
+      />
     </div>
   );
 }
@@ -1645,20 +1668,18 @@ function ParametersListItem({
           </div>
         </div>
       )}
-      {deleteModalDisclosure.isOpen && (
-        <ConfirmDelete
-          action={path.to.deleteQuoteOperationParameter(id)}
-          isOpen={deleteModalDisclosure.isOpen}
-          name={key}
-          text={t`Are you sure you want to delete the ${key} parameter from this operation? This cannot be undone.`}
-          onCancel={() => {
-            deleteModalDisclosure.onClose();
-          }}
-          onSubmit={() => {
-            deleteModalDisclosure.onClose();
-          }}
-        />
-      )}
+      <ConfirmDelete
+        action={path.to.deleteQuoteOperationParameter(id)}
+        isOpen={deleteModalDisclosure.isOpen}
+        name={key}
+        text={t`Are you sure you want to delete the ${key} parameter from this operation? This cannot be undone.`}
+        onCancel={() => {
+          deleteModalDisclosure.onClose();
+        }}
+        onSubmit={() => {
+          deleteModalDisclosure.onClose();
+        }}
+      />
     </div>
   );
 }
@@ -1690,30 +1711,26 @@ function OperationForm({
   if (!quoteId) throw new Error("quoteId not found");
   if (!lineId) throw new Error("lineId not found");
 
-  const fetcher = useFetcher<{
-    id: string;
-    success: boolean;
-    message: string;
-  }>();
-  const { carbon } = useCarbon();
-
-  const baseCurrency = company?.baseCurrencyCode ?? "USD";
-  const currencyDecimals = useCurrencyDecimals(baseCurrency);
-
-  useEffect(() => {
-    if (fetcher.data && fetcher.data.id) {
-      // Clear temporary item after successful save
+  const isNew = !!temporaryItems[item.id];
+  const fetcher = useAction<
+    typeof newQuoteOperationAction | typeof editQuoteOperationAction
+  >({
+    onSuccess: () => {
+      // The operation is saved: it is no longer a temporary row.
       setTemporaryItems((prev) => {
         const { [item.id]: _, ...rest } = prev;
         return rest;
       });
-
-      if (fetcher.data?.success) {
-        toast.success(fetcher.data.message);
-      }
+      toast.success(isNew ? t`Operation created` : t`Operation updated`);
       onSubmit();
     }
-  }, [item.id, fetcher.data, setTemporaryItems, onSubmit]);
+  });
+  const { carbon } = useCarbon();
+
+  const baseCurrency = company?.baseCurrencyCode ?? "USD";
+  const currencyDecimals = useCurrencyDecimals(baseCurrency);
+  const formId = useId();
+  const keepForProcess = useProcessWorkCenter(formId);
 
   const machineDisclosure = useDisclosure();
   const assemblyDisclosure = useDisclosure();
@@ -1776,140 +1793,144 @@ function OperationForm({
     setupUnitHint: getUnitHint(item.data.setupUnit, item.data.timeBasis)
   });
 
-  const onProcessChange = async (processId: string) => {
-    if (!carbon || !processId) return;
-    const [process, workCenters, supplierProcesses] = await Promise.all([
-      carbon.from("process").select("*").eq("id", processId).single(),
-      carbon
-        .from("workCenterProcess")
-        .select("workCenter(*)")
-        .eq("processId", processId)
-        .eq("workCenter.active", true),
-      carbon.from("supplierProcess").select("*").eq("processId", processId)
-    ]);
+  const isDefaultDescription = useIsDefaultOperationDescription();
 
-    const activeWorkCenters =
-      workCenters?.data?.filter((wc) => Boolean(wc.workCenter)) ?? [];
-
-    if (process.error) throw new Error(process.error.message);
-
-    setProcessData((p) => ({
-      ...p,
-      processId,
-      procedureId: "",
-      description: process.data?.name ?? "",
-      laborUnit: convertFactorUnitForTimeBasis(
-        process.data?.defaultStandardFactor ?? "Hours/Piece",
-        p.timeBasis
-      ),
-      laborUnitHint: getUnitHint(
-        convertFactorUnitForTimeBasis(
-          process.data?.defaultStandardFactor ?? "Hours/Piece",
-          p.timeBasis
+  // Picking a process fills its name (unless the person wrote one), units and
+  // type, and the averages of its work centers' rates and its suppliers'
+  // costs. A cost with nothing to average keeps its value. The work center
+  // stays if it runs the new process, else the process's own.
+  const processAutofill = useAutofillQuery({
+    key: ["quote-operation-process", processData.processId],
+    enabled: Boolean(processData.processId),
+    query: async () => {
+      const [process, workCenters, supplierProcesses] = await Promise.all([
+        carbon
+          .from("process")
+          .select("*")
+          .eq("id", processData.processId)
+          .single(),
+        carbon
+          .from("workCenterProcess")
+          .select("workCenter(*)")
+          .eq("processId", processData.processId)
+          .eq("workCenter.active", true),
+        carbon
+          .from("supplierProcess")
+          .select("*")
+          .eq("processId", processData.processId)
+      ]);
+      if (process.error) throw process.error;
+      // A failed read would leave no work centers, and clear a valid one.
+      if (workCenters.error) throw workCenters.error;
+      return {
+        process: process.data,
+        workCenters: workCenters.data.flatMap((wc) =>
+          wc.workCenter ? [wc.workCenter] : []
         ),
-        p.timeBasis
-      ),
-      setupRate: activeWorkCenters.length
-        ? activeWorkCenters.reduce((acc, workCenter) => {
-            return (acc += workCenter.workCenter?.setupRate ?? 0);
-          }, 0) / activeWorkCenters.length
-        : p.setupRate,
-      laborRate:
-        // get the average labor rate from the work centers
-        activeWorkCenters.length
-          ? activeWorkCenters.reduce((acc, workCenter) => {
-              return (acc += workCenter.workCenter?.laborRate ?? 0);
-            }, 0) / activeWorkCenters.length
-          : p.laborRate,
-      machineUnit: convertFactorUnitForTimeBasis(
-        process.data?.defaultStandardFactor ?? "Hours/Piece",
-        p.timeBasis
-      ),
-      machineUnitHint: getUnitHint(
-        convertFactorUnitForTimeBasis(
-          process.data?.defaultStandardFactor ?? "Hours/Piece",
-          p.timeBasis
+        supplierProcesses: supplierProcesses.data ?? []
+      };
+    },
+    values: processData,
+    fields: ({ process, workCenters, supplierProcesses }) => {
+      const average = (values: number[]) =>
+        values.length
+          ? values.reduce((acc, value) => acc + value, 0) / values.length
+          : undefined;
+      const laborUnit = convertFactorUnitForTimeBasis(
+        process.defaultStandardFactor ?? "Hours/Piece",
+        processData.timeBasis
+      );
+      const machineUnit = convertFactorUnitForTimeBasis(
+        process.defaultStandardFactor ?? "Hours/Piece",
+        processData.timeBasis
+      );
+      return {
+        procedureId: "",
+        description: isDefaultDescription(processData.description)
+          ? (process.name ?? "")
+          : undefined,
+        laborUnit,
+        laborUnitHint: getUnitHint(laborUnit, processData.timeBasis),
+        setupRate: average(workCenters.map((wc) => wc.setupRate ?? 0)),
+        laborRate: average(workCenters.map((wc) => wc.laborRate ?? 0)),
+        machineUnit,
+        machineUnitHint: getUnitHint(machineUnit, processData.timeBasis),
+        machineRate: average(workCenters.map((wc) => wc.machineRate ?? 0)),
+        overheadRate: average(workCenters.map((wc) => wc.overheadRate ?? 0)),
+        operationMinimumCost: average(
+          supplierProcesses.map((sp) => sp.minimumCost ?? 0)
         ),
-        p.timeBasis
-      ),
-      machineRate:
-        // get the average labor rate from the work centers
-        activeWorkCenters.length
-          ? activeWorkCenters.reduce((acc, workCenter) => {
-              return (acc += workCenter.workCenter?.machineRate ?? 0);
-            }, 0) / activeWorkCenters.length
-          : p.machineRate,
-      // get the average quoting rate from the work centers
-      overheadRate: activeWorkCenters.length
-        ? activeWorkCenters?.reduce((acc, workCenter) => {
-            return (acc += workCenter.workCenter?.overheadRate ?? 0);
-          }, 0) / activeWorkCenters.length
-        : p.overheadRate,
-      operationMinimumCost:
-        supplierProcesses.data && supplierProcesses.data.length > 0
-          ? supplierProcesses.data.reduce((acc, sp) => {
-              return (acc += sp.minimumCost ?? 0);
-            }, 0) / supplierProcesses.data.length
-          : p.operationMinimumCost,
-      operationUnitCost: item.data.operationUnitCost ?? 0,
-      operationLeadTime:
-        supplierProcesses.data && supplierProcesses.data.length > 0
-          ? supplierProcesses.data.reduce((acc, sp) => {
-              return (acc += sp.leadTime ?? 0);
-            }, 0) / supplierProcesses.data.length
-          : p.operationLeadTime,
-      // processType and operationType share one enum — the process's type is the
-      // default operation type.
-      operationType: process.data?.processType ?? "Process"
-    }));
-  };
-
-  const onWorkCenterChange = async (workCenterId: string | null) => {
-    if (!carbon) return;
-    if (!workCenterId) {
-      // get the average costs
-      await onProcessChange(processData.processId);
-      return;
+        operationUnitCost: item.data.operationUnitCost ?? 0,
+        operationLeadTime: average(
+          supplierProcesses.map((sp) => sp.leadTime ?? 0)
+        ),
+        // processType and operationType share one enum — the process's type is
+        // the default operation type.
+        operationType: process.processType ?? "Process"
+      };
+    },
+    onFill: (patch, { workCenters }) => {
+      keepForProcess(workCenters);
+      setProcessData((d) => ({ ...d, ...patch }));
     }
+  });
 
-    const { data, error } = await carbon
-      .from("workCenter")
-      .select("*")
-      .eq("id", workCenterId)
-      .single();
+  // Picking a work center fills its rates and units.
+  const [workCenter, pickWorkCenter] = usePick(item.data.workCenterId ?? "");
+  const workCenterAutofill = useAutofillQuery({
+    key: ["quote-operation-work-center", workCenter.value, workCenter.count],
+    enabled: Boolean(workCenter.value),
+    query: async () => {
+      const picked = await carbon
+        .from("workCenter")
+        .select("*")
+        .eq("id", workCenter.value)
+        .single();
+      if (picked.error) throw picked.error;
+      return picked.data;
+    },
+    values: processData,
+    fields: (workCenter) => ({
+      setupRate: workCenter.setupRate ?? 0,
+      laborRate: workCenter.laborRate ?? 0,
+      laborUnit: workCenter.defaultStandardFactor ?? "Hours/Piece",
+      laborUnitHint: getUnitHint(workCenter.defaultStandardFactor),
+      machineRate: workCenter.machineRate ?? 0,
+      machineUnit: workCenter.defaultStandardFactor ?? "Hours/Piece",
+      machineUnitHint: getUnitHint(workCenter.defaultStandardFactor),
+      overheadRate: workCenter.overheadRate ?? 0
+    }),
+    onFill: (patch) => setProcessData((d) => ({ ...d, ...patch }))
+  });
 
-    if (error) throw new Error(error.message);
-
-    setProcessData((d) => ({
-      ...d,
-      setupRate: data?.setupRate ?? 0,
-      laborRate: data?.laborRate ?? 0,
-      laborUnit: data?.defaultStandardFactor ?? "Hours/Piece",
-      laborUnitHint: getUnitHint(data?.defaultStandardFactor),
-      machineRate: data?.machineRate ?? 0,
-      machineUnit: data?.defaultStandardFactor ?? "Hours/Piece",
-      machineUnitHint: getUnitHint(data?.defaultStandardFactor),
-      overheadRate: data?.overheadRate ?? 0
-    }));
-  };
-
-  const onSupplierProcessChange = async (supplierProcessId: string) => {
-    if (!carbon) return;
-    const { data, error } = await carbon
-      .from("supplierProcess")
-      .select("*")
-      .eq("id", supplierProcessId)
-      .single();
-
-    if (error) throw new Error(error.message);
-
-    setProcessData((d) => ({
-      ...d,
-      operationMinimumCost: data?.minimumCost ?? 0,
+  // Picking a supplier process fills its minimum cost and lead time.
+  const [supplierProcess, pickSupplierProcess] = usePick(
+    item.data.operationSupplierProcessId ?? ""
+  );
+  const supplierProcessAutofill = useAutofillQuery({
+    key: [
+      "quote-operation-supplier-process",
+      supplierProcess.value,
+      supplierProcess.count
+    ],
+    enabled: Boolean(supplierProcess.value),
+    query: async () => {
+      const picked = await carbon
+        .from("supplierProcess")
+        .select("*")
+        .eq("id", supplierProcess.value)
+        .single();
+      if (picked.error) throw picked.error;
+      return picked.data;
+    },
+    values: processData,
+    fields: (supplierProcess) => ({
+      operationMinimumCost: supplierProcess.minimumCost ?? 0,
       operationUnitCost: 0, // TODO: get the unit cost from the purchase order history
-      operationLeadTime: data?.leadTime ?? 0
-    }));
-  };
+      operationLeadTime: supplierProcess.leadTime ?? 0
+    }),
+    onFill: (patch) => setProcessData((d) => ({ ...d, ...patch }))
+  });
 
   return (
     <ValidatedForm
@@ -1918,6 +1939,7 @@ function OperationForm({
           ? path.to.newQuoteOperation(quoteId, lineId)
           : path.to.quoteOperation(quoteId, lineId, item.id!)
       }
+      id={formId}
       method="post"
       defaultValues={item.data}
       validator={quoteOperationValidator}
@@ -1933,8 +1955,10 @@ function OperationForm({
         <Process
           name="processId"
           label={t`Process`}
+          isLoading={processAutofill.isFetching}
           onChange={(value) => {
-            onProcessChange(value?.value as string);
+            const processId = value?.value as string;
+            if (processId) setProcessData((d) => ({ ...d, processId }));
           }}
         />
         <SelectControlled
@@ -1987,9 +2011,10 @@ function OperationForm({
               label={t`Supplier`}
               processId={processData.processId}
               isOptional
+              isLoading={supplierProcessAutofill.isFetching}
               onChange={(value) => {
                 if (value) {
-                  onSupplierProcessChange(value?.value as string);
+                  pickSupplierProcess(value?.value as string);
                 }
               }}
             />
@@ -2038,9 +2063,10 @@ function OperationForm({
             label={t`Work Center`}
             isOptional
             processId={processData.processId}
+            isLoading={workCenterAutofill.isFetching}
             onChange={(value) => {
               if (value) {
-                onWorkCenterChange(value?.value as string);
+                pickWorkCenter(value?.value as string);
               }
             }}
             termId="work-center"
@@ -2054,7 +2080,7 @@ function OperationForm({
           onChange={(newValue) => {
             setProcessData((d) => ({ ...d, description: newValue }));
           }}
-          className="col-span-2"
+          className="col-span-2 max-md:col-span-full"
         />
 
         <Select
@@ -2093,6 +2119,7 @@ function OperationForm({
                   </Badge>
                 )}
                 <IconButton
+                  aria-expanded={setupDisclosure.isOpen}
                   icon={<LuChevronRight />}
                   aria-label={
                     setupDisclosure.isOpen ? t`Collapse Setup` : t`Expand Setup`
@@ -2175,6 +2202,7 @@ function OperationForm({
                   </Badge>
                 )}
                 <IconButton
+                  aria-expanded={laborDisclosure.isOpen}
                   icon={<LuChevronRight />}
                   aria-label={
                     laborDisclosure.isOpen ? t`Collapse Labor` : t`Expand Labor`
@@ -2259,6 +2287,7 @@ function OperationForm({
                     </Badge>
                   )}
                   <IconButton
+                    aria-expanded={machineDisclosure.isOpen}
                     icon={<LuChevronRight />}
                     aria-label={
                       machineDisclosure.isOpen
@@ -2345,6 +2374,7 @@ function OperationForm({
                 <Label>Costing</Label>
               </HStack>
               <IconButton
+                aria-expanded={costingDisclosure.isOpen}
                 icon={<LuChevronRight />}
                 aria-label={
                   costingDisclosure.isOpen
@@ -2454,6 +2484,7 @@ function OperationForm({
                     </Badge>
                   )}
                   <IconButton
+                    aria-expanded={procedureDisclosure.isOpen}
                     icon={<LuChevronRight />}
                     aria-label={
                       procedureDisclosure.isOpen
@@ -2514,6 +2545,7 @@ function OperationForm({
                     </Badge>
                   )}
                   <IconButton
+                    aria-expanded={assemblyDisclosure.isOpen}
                     icon={<LuChevronRight />}
                     aria-label={
                       assemblyDisclosure.isOpen
@@ -2589,16 +2621,7 @@ function OperationForm({
           )}
         </>
       )}
-      <motion.div
-        className="flex w-full items-center justify-end p-2"
-        initial={{ opacity: 0, filter: "blur(4px)" }}
-        animate={{ opacity: 1, filter: "blur(0px)" }}
-        transition={{
-          type: "spring",
-          bounce: 0,
-          duration: 0.25
-        }}
-      >
+      <div className="flex w-full items-center justify-end p-2">
         <motion.div layout className="ml-auto mr-1 pt-2">
           <Submit
             isDisabled={isDisabled || fetcher.state !== "idle"}
@@ -2607,7 +2630,7 @@ function OperationForm({
             <Trans>Save</Trans>
           </Submit>
         </motion.div>
-      </motion.div>
+      </div>
     </ValidatedForm>
   );
 }
@@ -2736,20 +2759,18 @@ function ToolsListItem({
           </div>
         </div>
       )}
-      {deleteModalDisclosure.isOpen && (
-        <ConfirmDelete
-          action={path.to.deleteQuoteOperationTool(id)}
-          isOpen={deleteModalDisclosure.isOpen}
-          name={tool.readableIdWithRevision}
-          text={t`Are you sure you want to delete ${tool.readableIdWithRevision} from this operation? This cannot be undone.`}
-          onCancel={() => {
-            deleteModalDisclosure.onClose();
-          }}
-          onSubmit={() => {
-            deleteModalDisclosure.onClose();
-          }}
-        />
-      )}
+      <ConfirmDelete
+        action={path.to.deleteQuoteOperationTool(id)}
+        isOpen={deleteModalDisclosure.isOpen}
+        name={tool.readableIdWithRevision}
+        text={t`Are you sure you want to delete ${tool.readableIdWithRevision} from this operation? This cannot be undone.`}
+        onCancel={() => {
+          deleteModalDisclosure.onClose();
+        }}
+        onSubmit={() => {
+          deleteModalDisclosure.onClose();
+        }}
+      />
     </div>
   );
 }

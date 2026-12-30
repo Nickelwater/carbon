@@ -2,27 +2,21 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
-import { flash } from "@carbon/auth/session.server";
-import { validationError, validator } from "@carbon/form";
-import { redirect } from "@carbon/utils";
+import { respond } from "@carbon/api/carbon.server";
+import { authorize } from "@carbon/auth/auth.server";
+import { validator } from "@carbon/form";
+import { useRouteDialog } from "@carbon/react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { useLoaderData, useNavigate } from "react-router";
-import { notifyScheduleInputsChanged } from "~/modules/production";
-import {
-  AbilityForm,
-  abilityValidator,
-  ensureProcessAbility,
-  getProcessesWithoutAbility
-} from "~/modules/resources";
+import { useLoaderData } from "react-router";
+import { abilityValidator } from "~/modules/resources/resources.models";
+import { getProcessesWithoutAbility } from "~/modules/resources/resources.service";
+import { AbilityForm } from "~/modules/resources/ui";
 import { path } from "~/utils/path";
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    create: "resources"
+  const { client, companyId } = await authorize(request, {
+    "resources.abilities": "Create"
   });
-
   const processes = await getProcessesWithoutAbility(client, companyId);
 
   return {
@@ -33,74 +27,19 @@ export async function loader({ request }: LoaderFunctionArgs) {
   };
 }
 
-export async function action({ request }: ActionFunctionArgs) {
-  assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    create: "resources"
+export async function action(args: ActionFunctionArgs) {
+  const input = await validator(abilityValidator).request(args);
+  if ("invalid" in input) return input.invalid;
+  const { api } = await authorize(args.request);
+  const result = await api.resources.createAbility(input.data);
+  return respond(args.request, result).redirect(path.to.abilities, {
+    message: "Created ability"
   });
-
-  const formData = await request.formData();
-  const validation = await validator(abilityValidator).validate(formData);
-
-  if (validation.error) {
-    return validationError(validation.error);
-  }
-
-  const { processId, recertifyEveryDays } = validation.data;
-
-  // An ability IS a process's qualification, so creating one turns the gate on
-  // for that process. The picker only offers processes without an ability, so
-  // ensureProcessAbility never duplicates.
-  const requireAbility = await client
-    .from("process")
-    .update({ requiresAbility: true, updatedBy: userId })
-    .eq("id", processId)
-    .eq("companyId", companyId);
-  if (requireAbility.error) {
-    throw redirect(
-      path.to.abilities,
-      await flash(
-        request,
-        error(requireAbility.error, "Failed to create ability")
-      )
-    );
-  }
-
-  const createAbility = await ensureProcessAbility(client, {
-    processId,
-    companyId,
-    userId,
-    recertifyEveryDays: recertifyEveryDays ?? null
-  });
-  if (createAbility.error) {
-    throw redirect(
-      path.to.abilities,
-      await flash(
-        request,
-        error(createAbility.error, "Failed to create ability")
-      )
-    );
-  }
-
-  // A new gate changes the operator pool for every job on this process — let the
-  // scheduler restamp affected jobs.
-  await notifyScheduleInputsChanged(
-    companyId,
-    "ability",
-    "Ability created",
-    createAbility.data?.id
-  );
-
-  throw redirect(
-    path.to.abilities,
-    await flash(request, success("Created ability"))
-  );
 }
 
 export default function NewAbilityRoute() {
   const { processes } = useLoaderData<typeof loader>();
-  const navigate = useNavigate();
-  const onClose = () => navigate(path.to.abilities);
+  const dialog = useRouteDialog(path.to.abilities);
 
   const initialValues = {
     processId: "",
@@ -109,7 +48,8 @@ export default function NewAbilityRoute() {
 
   return (
     <AbilityForm
-      onClose={onClose}
+      open={dialog.open}
+      onClose={dialog.close}
       initialValues={initialValues}
       processes={processes}
     />

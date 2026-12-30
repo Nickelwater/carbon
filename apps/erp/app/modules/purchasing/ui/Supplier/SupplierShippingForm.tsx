@@ -26,8 +26,8 @@ import {
   SupplierLocation
 } from "~/components/Form";
 import { usePermissions } from "~/hooks";
-import { supplierShippingValidator } from "~/modules/purchasing";
-import { incoterms } from "~/modules/shared";
+import { supplierShippingValidator } from "~/modules/purchasing/purchasing.models";
+import { incoterms } from "~/modules/shared/shared.models";
 
 type SupplierShippingFormProps = {
   initialValues: z.infer<typeof supplierShippingValidator>;
@@ -49,7 +49,7 @@ const SupplierShippingForm = ({ initialValues }: SupplierShippingFormProps) => {
   //     label: term.name,
   //   })) ?? [];
 
-  const isDisabled = !permissions.can("update", "purchasing");
+  const isDisabled = !permissions.has({ "purchasing.suppliers": "Edit" });
 
   return (
     <ValidatedForm
@@ -106,7 +106,7 @@ const SupplierShippingForm = ({ initialValues }: SupplierShippingFormProps) => {
             <CustomFormFields table="supplierShipping" />
           </div>
         </CardContent>
-        <CardFooter>
+        <CardFooter className="max-md:[&>*]:flex-1 max-md:[&>div>*]:flex-1 max-md:[&_button]:h-11">
           <HStack>
             <Submit isDisabled={isDisabled}>
               <Trans>Save</Trans>

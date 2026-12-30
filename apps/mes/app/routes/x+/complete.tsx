@@ -2,435 +2,105 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { assertIsPost } from "@carbon/auth";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
-import { flash } from "@carbon/auth/session.server";
-import { validationError, validator } from "@carbon/form";
-import { trigger } from "@carbon/jobs";
-import { getLogger } from "@carbon/logger";
-import { getCachedPrinterConfig } from "@carbon/printing/printing.server";
-import { serverFns } from "@carbon/server-functions";
-import { cyclesToParts, normalizePartsPerCycle, redirect } from "@carbon/utils";
-import type { ActionFunctionArgs } from "react-router";
-import { data } from "react-router";
-import { getDatabaseClient } from "~/services/database.server";
-import { nonScrapQuantityValidator } from "~/services/models";
 import {
-  finishJobOperation,
-  insertProductionQuantity
-} from "~/services/operations.service";
-import { accrueToolLifeForOperation } from "~/services/tool-life.service";
-import { path } from "~/utils/path";
-
-const log = getLogger("mes");
-
-/**
- * Triggers an auto-print of the entity's label when this is its first
- * operation (i.e. the entity was just minted) and the work center's
- * printer assignment has auto-print enabled.
- */
-async function autoPrintFirstOperationLabel({
-  serviceRole,
-  trackedEntityId,
-  workCenterId,
-  companyId,
-  userId
-}: {
-  serviceRole: ReturnType<typeof getCarbonServiceRole>;
-  trackedEntityId: string;
-  workCenterId: string | undefined;
-  companyId: string;
-  userId: string;
-}) {
-  try {
-    const { data: entity } = await serviceRole
-      .from("trackedEntity")
-      .select("attributes")
-      .eq("id", trackedEntityId)
-      .eq("companyId", companyId)
-      .maybeSingle();
-    // Service-role read: an entity outside the caller's company prints nothing.
-    if (!entity) return;
-
-    const attributes = (entity?.attributes ?? {}) as Record<string, unknown>;
-    const operationCount = Object.keys(attributes).filter((k) =>
-      k.startsWith("Operation ")
-    ).length;
-    if (operationCount > 1) return;
-
-    if (!workCenterId) return;
-    const { data: workCenter } = await serviceRole
-      .from("workCenter")
-      .select("locationId")
-      .eq("id", workCenterId)
-      .eq("companyId", companyId)
-      .maybeSingle();
-    const locationId = workCenter?.locationId ?? undefined;
-    if (!locationId) return;
-
-    const config = await getCachedPrinterConfig(
-      serviceRole,
-      companyId,
-      locationId,
-      "workCenter",
-      workCenterId
-    );
-    if (config?.autoPrint ?? true) {
-      await trigger("print-job", {
-        sourceDocument: "Job",
-        sourceDocumentId: trackedEntityId,
-        companyId,
-        userId,
-        locationId,
-        workCenterId
-      });
-    }
-  } catch (e) {
-    log.error("Auto-print failed", { error: e });
-  }
-}
+  cyclesToParts,
+  normalizePartsPerCycle
+} from "@carbon/utils/parts-per-cycle";
+import type { ActionFunctionArgs } from "react-router";
+import { completeOperationQuantity } from "#/services/complete.server";
+import { getDatabaseClient } from "#/services/database.server";
+import { erpPosting } from "#/services/erp";
+import { accrueToolLifeForOperation } from "#/services/tool-life.service";
 
 export async function action({ request }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {});
-
+  const { client, companyId, userId, permissions } = await authorize(request);
   const formData = await request.formData();
-  const validation = await validator(nonScrapQuantityValidator).validate(
-    formData
+  const parts = await recordedParts(formData, companyId);
+  const result = await completeOperationQuantity(
+    {
+      client,
+      serviceRole: getCarbonServiceRole(),
+      db: getDatabaseClient,
+      post: erpPosting
+    },
+    { request: replay(request, formData), companyId, userId, permissions }
   );
-
-  if (validation.error) {
-    return validationError(validation.error);
+  if (quantityWasRecorded(result)) {
+    const jobOperationId = formData.get("jobOperationId");
+    if (typeof jobOperationId === "string" && jobOperationId) {
+      await accrueToolLifeForOperation(
+        getCarbonServiceRole(),
+        jobOperationId,
+        parts,
+        "complete",
+        userId
+      );
+    }
   }
+  return result;
+}
 
-  const serviceRole = await getCarbonServiceRole();
-
-  // Get current job operation and production quantities to check if operation will be finished
-  const jobOperation = await serviceRole
+/** A cycle entry is stored as parts. Piece entries are left as posted. */
+async function recordedParts(formData: FormData, companyId: string) {
+  const raw = Number(formData.get("quantity"));
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  const jobOperationId = formData.get("jobOperationId");
+  if (typeof jobOperationId !== "string" || !jobOperationId) return raw;
+  const jobOperation = await getCarbonServiceRole()
     .from("jobOperation")
     .select("*")
-    .eq("id", validation.data.jobOperationId)
+    .eq("id", jobOperationId)
     .eq("companyId", companyId)
     .maybeSingle();
-
-  if (jobOperation.error || !jobOperation.data) {
-    log.error("Job operation not found in company", {
-      companyId,
-      jobOperationId: validation.data.jobOperationId,
-      error: jobOperation.error
-    });
-    return data(
-      {},
-      await flash(request, {
-        ...error(jobOperation.error, "Failed to fetch job operation"),
-        flash: "error"
-      })
-    );
+  const cycle = jobOperation.data as {
+    partsPerCycle?: unknown;
+    timeBasis?: string | null;
+  } | null;
+  const partsPerCycle = normalizePartsPerCycle(cycle?.partsPerCycle);
+  const timeBasis = cycle?.timeBasis ?? "Piece";
+  if (formData.get("quantityUnit") === "cycles" || timeBasis === "Cycle") {
+    const parts = cyclesToParts(raw, partsPerCycle);
+    formData.set("quantity", String(parts));
+    return parts;
   }
+  return raw;
+}
 
-  const quantityUnit = formData.get("quantityUnit");
-  const partsPerCycle = normalizePartsPerCycle(
-    jobOperation.data.partsPerCycle
-  );
-  const timeBasis = jobOperation.data.timeBasis ?? "Piece";
-  const completionQuantity =
-    quantityUnit === "cycles" || timeBasis === "Cycle"
-      ? cyclesToParts(validation.data.quantity, partsPerCycle)
-      : validation.data.quantity;
+function replay(request: Request, formData: FormData) {
+  const headers = new Headers(request.headers);
+  headers.delete("content-type");
+  headers.delete("content-length");
+  return new Request(request.url, {
+    method: request.method,
+    headers,
+    body: formData
+  });
+}
 
-  // The production event ids ride along into the productionQuantity row and
-  // the issue call; RLS does not check a foreign key's tenant, so verify them.
-  const productionEventIds = [
-    validation.data.setupProductionEventId,
-    validation.data.laborProductionEventId,
-    validation.data.machineProductionEventId
-  ].filter((id): id is string => Boolean(id));
-  if (productionEventIds.length > 0) {
-    const uniqueEventIds = [...new Set(productionEventIds)];
-    const ownedEvents = await serviceRole
-      .from("productionEvent")
-      .select("id")
-      .in("id", uniqueEventIds)
-      .eq("companyId", companyId);
-    if (
-      ownedEvents.error ||
-      (ownedEvents.data ?? []).length !== uniqueEventIds.length
-    ) {
-      log.error("Production event not found in company", {
-        companyId,
-        productionEventIds: uniqueEventIds,
-        error: ownedEvents.error
-      });
-      return data(
-        {},
-        await flash(request, {
-          ...error(ownedEvents.error, "Production event not found"),
-          flash: "error"
-        })
-      );
-    }
+/** Accrue only after the extracted write succeeded. An empty body is a refusal. */
+function quantityWasRecorded(result: unknown) {
+  if (result instanceof Response) {
+    return result.status >= 200 && result.status < 400;
   }
-
-  // Mirror the DB auto-Done predicate (sync_update_job_operation_quantities,
-  // 20260807090629): scrap does NOT count toward targetQuantity — the op is
-  // finished only once GOOD (+ reworked) quantity reaches the target.
-  const totalAccountedQuantity =
-    (jobOperation.data.quantityComplete ?? 0) +
-    (jobOperation.data.quantityReworked ?? 0) +
-    completionQuantity;
-
-  const willBeFinished =
-    totalAccountedQuantity >=
-    (jobOperation.data.targetQuantity ??
-      jobOperation.data.operationQuantity ??
-      0);
-
-  if (validation.data.trackingType === "Serial") {
-    const response = await serverFns
-      .system({ db: getDatabaseClient(), companyId, userId })
-      .invoke("issue", {
-        type: "jobOperationSerialComplete",
-        ...validation.data,
-        quantity: completionQuantity,
-        trackedEntityId: validation.data.trackedEntityId!
-      });
-
-    const newTrackedEntityId = response.data?.newTrackedEntityId as
-      | string
-      | undefined;
-    // Print the entity that was just completed (from form), not the new reserved one
-    const completedEntityId = validation.data.trackedEntityId;
-
-    // Auto-print label on first operation only (entity was just minted)
-    const printEntityId = completedEntityId || newTrackedEntityId;
-    if (printEntityId) {
-      await autoPrintFirstOperationLabel({
-        serviceRole,
-        trackedEntityId: printEntityId,
-        workCenterId: jobOperation.data.workCenterId ?? undefined,
-        companyId,
-        userId
-      });
-    }
-
-    if (response.error) {
-      return data(
-        {},
-        await flash(request, {
-          ...error(response.error, "Failed to complete job operation"),
-          flash: "error"
-        })
-      );
-    }
-
-    await accrueToolLifeForOperation(
-      serviceRole,
-      validation.data.jobOperationId,
-      completionQuantity,
-      "complete",
-      userId
-    );
-
-    if (willBeFinished) {
-      const finishOperation = await finishJobOperation(
-        serviceRole,
-        getDatabaseClient(),
-        {
-          jobOperationId: jobOperation.data.id,
-          userId,
-          companyId
-        }
-      );
-
-      if (finishOperation.error) {
-        return data(
-          {},
-          await flash(request, {
-            ...error(finishOperation.error, "Failed to finish operation"),
-            flash: "error"
-          })
-        );
-      }
-
-      return redirect(
-        path.to.operations,
-        await flash(request, {
-          ...success("Operation finished successfully"),
-          flash: "success"
-        })
-      );
-    }
-
-    // Not finished: complete this unit and let the client (useOperation for the
-    // operation view, AssemblyView for assembly ops) decide how to advance —
-    // auto-select the next unit on the first operation, or open the scan/select
-    // picker on later operations. Returning data (instead of redirecting to a
-    // specific next unit) keeps the just-completed unit in the URL and revalidates
-    // the loader, so the client is the single advancement authority and nothing
-    // races it. The `{ completed: true }` marker lets AssemblyView tell a
-    // successful completion apart from a failure (which returns an empty `{}`).
-    return data(
-      { completed: true },
-      await flash(request, {
-        ...success("Completed"),
-        flash: "success"
-      })
-    );
-  } else if (validation.data.trackingType === "Batch") {
-    const response = await serverFns
-      .system({ db: getDatabaseClient(), companyId, userId })
-      .invoke("issue", {
-        type: "jobOperationBatchComplete",
-        ...validation.data,
-        quantity: completionQuantity,
-        trackedEntityId: validation.data.trackedEntityId!
-      });
-
-    if (response.error) {
-      return data(
-        {},
-        await flash(request, {
-          ...error(response.error, "Failed to complete job operation"),
-          flash: "error"
-        })
-      );
-    }
-
-    // Auto-print label on first operation only (batch entity was just minted)
-    if (validation.data.trackedEntityId) {
-      await autoPrintFirstOperationLabel({
-        serviceRole,
-        trackedEntityId: validation.data.trackedEntityId,
-        workCenterId: jobOperation.data.workCenterId ?? undefined,
-        companyId,
-        userId
-      });
-    }
-
-    await accrueToolLifeForOperation(
-      serviceRole,
-      validation.data.jobOperationId,
-      completionQuantity,
-      "complete",
-      userId
-    );
-
-    if (willBeFinished) {
-      const finishOperation = await finishJobOperation(
-        serviceRole,
-        getDatabaseClient(),
-        {
-          jobOperationId: jobOperation.data.id,
-          userId,
-          companyId
-        }
-      );
-
-      if (finishOperation.error) {
-        return data(
-          {},
-          await flash(request, {
-            ...error(finishOperation.error, "Failed to finish operation"),
-            flash: "error"
-          })
-        );
-      }
-
-      return redirect(
-        path.to.operations,
-        await flash(request, {
-          ...success("Operation finished successfully"),
-          flash: "success"
-        })
-      );
-    }
-
-    return redirect(`${path.to.operation(validation.data.jobOperationId)}`);
-  } else {
-    // biome-ignore lint/correctness/noUnusedVariables: suppressed due to migration
-    const { trackedEntityId, trackingType, ...d } = validation.data;
-    const insertProduction = await insertProductionQuantity(client, {
-      ...d,
-      companyId,
-      createdBy: userId
-    });
-
-    if (insertProduction.error) {
-      return data(
-        {},
-        await flash(request, {
-          ...error(
-            insertProduction.error,
-            "Failed to record production quantity"
-          ),
-          flash: "error"
-        })
-      );
-    }
-
-    const issued = await serverFns
-      .system({ db: getDatabaseClient(), companyId, userId })
-      .invoke("issue", {
-        id: validation.data.jobOperationId,
-        type: "jobOperation",
-        quantity: validation.data.quantity
-      });
-
-    if (issued.error) {
-      return data(
-        {},
-        await flash(request, {
-          ...error(issued.error, "Failed to issue materials"),
-          flash: "error"
-        })
-      );
-    }
-
-    await accrueToolLifeForOperation(
-      serviceRole,
-      validation.data.jobOperationId,
-      completionQuantity,
-      "complete",
-      userId
-    );
-
-    if (willBeFinished) {
-      const finishOperation = await finishJobOperation(
-        serviceRole,
-        getDatabaseClient(),
-        {
-          jobOperationId: jobOperation.data.id,
-          userId,
-          companyId
-        }
-      );
-
-      if (finishOperation.error) {
-        return data(
-          {},
-          await flash(request, {
-            ...error(finishOperation.error, "Failed to finish operation"),
-            flash: "error"
-          })
-        );
-      }
-
-      return redirect(
-        path.to.operations,
-        await flash(request, {
-          ...success("Operation finished successfully"),
-          flash: "success"
-        })
-      );
-    }
-
-    return data(
-      insertProduction.data,
-      await flash(request, {
-        ...success("Successfully completed part"),
-        flash: "success"
-      })
-    );
+  if (!result || typeof result !== "object" || !("data" in result)) {
+    return false;
   }
+  const init = "init" in result ? result.init : undefined;
+  const status =
+    init &&
+    typeof init === "object" &&
+    "status" in init &&
+    typeof init.status === "number"
+      ? init.status
+      : 200;
+  if (status >= 400) return false;
+  const body = (result as { data: unknown }).data;
+  if (Array.isArray(body)) return body.length > 0;
+  if (!body || typeof body !== "object") return false;
+  if ("alreadyRecorded" in body || "fieldErrors" in body) return false;
+  return Object.keys(body).length > 0;
 }

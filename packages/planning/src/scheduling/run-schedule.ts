@@ -7,11 +7,14 @@ import type { DB } from "@carbon/database/client";
 import { getLogger } from "@carbon/logger";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Kysely } from "kysely";
+import { databaseNow } from "../run-order.ts";
 import type { BatchPlacement } from "./batch-scheduler.ts";
 import { placeReleasedBatches } from "./batch-scheduler.ts";
 import { toInstantMs } from "./date-utils.ts";
 import { KyselyMasterDataProvider } from "./master-data-provider.ts";
+import { persistLocationWrites } from "./persist-location.ts";
 import { DEADLINE_PRIORITY } from "./priority-calculator.ts";
+import type { JobWrites } from "./run-overlay.ts";
 import {
   SCHEDULING_HORIZON_DAYS,
   SchedulingEngine
@@ -33,6 +36,12 @@ export type NewlyLateJob = {
 
 export type LocationScheduleResult = {
   locationId: string;
+  /**
+   * A run that started reading later already saved this location, so this
+   * one wrote nothing. Not a failure: the newer plan stands, and the counts
+   * below are zero.
+   */
+  skipped: boolean;
   jobsScheduled: number;
   jobsFailed: number;
   conflictsDetected: number;
@@ -65,7 +74,7 @@ const asMs = (value: unknown): number | null =>
  * The location's open jobs — widened with members of Active/Completing
  * operation batches — ordered deadline class FIRST (so a no-due-date ASAP
  * order leads the queue instead of trailing on NULLS LAST), then due date ASC
- * NULLS LAST, priority ASC, createdAt ASC. Sorted in TS.
+ * NULLS LAST, priority ASC, createdAt ASC, id ASC. Sorted in TS.
  */
 export async function loadOrderedBatch(
   db: Kysely<DB>,
@@ -126,7 +135,10 @@ export async function loadOrderedBatch(
     const ap = a.priority ?? 0;
     const bp = b.priority ?? 0;
     if (ap !== bp) return ap - bp;
-    return (asMs(a.createdAt) ?? 0) - (asMs(b.createdAt) ?? 0);
+    const ac = asMs(a.createdAt) ?? 0;
+    const bc = asMs(b.createdAt) ?? 0;
+    if (ac !== bc) return ac - bc;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
 
   return jobRows.map((j) => j.id);
@@ -135,18 +147,26 @@ export async function loadOrderedBatch(
 /**
  * Regenerate every open job in a location sequentially. Each run excludes the
  * jobs NOT YET run (self + later) from the reservation snapshot, so it sees
- * non-batch reservations plus the just-persisted placements of already-run batch
- * jobs — sequential capacity claiming, no pre-clear step.
+ * non-batch reservations plus the placements of already-run batch jobs —
+ * sequential capacity claiming, no pre-clear step. The jobs are computed in
+ * memory (the provider carries each job's result to the next) and the whole
+ * location is written in one transaction at the end.
  */
 export async function runLocationSchedule(
   params: BaseParams
 ): Promise<LocationScheduleResult> {
   const { db, client, locationId, companyId, userId } = params;
 
+  // Before any input is read, on the database clock (the one every mark is
+  // stamped with): a stale mark stamped after this instant may describe a
+  // change this run did not see, so the write keeps it.
+  const runStartedAt = await databaseNow(db);
+
   const batch = await loadOrderedBatch(db, locationId, companyId);
 
   // ONE clock for the whole run → determinism across every job in the batch.
   const now = Date.now();
+  const horizonEnd = now + (SCHEDULING_HORIZON_DAYS + 7) * 24 * 3_600_000;
   const provider = new KyselyMasterDataProvider(db, client, companyId, {
     // Share the company's STATIC master data (processes, work centers,
     // qualifications, shifts, machine calendars) across all jobs in the batch.
@@ -168,26 +188,37 @@ export async function runLocationSchedule(
       now,
       userId,
       orderedJobIds: batch,
-      horizonEnd: now + (SCHEDULING_HORIZON_DAYS + 7) * 24 * 3_600_000,
-      persist: true
+      horizonEnd,
+      persist: { runStartedAt }
     });
   } catch (err) {
     log.error("Batch pre-pass failed; members place individually", {
       locationId,
       companyId,
-      error: err instanceof Error ? err.message : String(err)
+      error: err
     });
   }
 
-  // After the pre-pass, which writes member operations.
+  // After the pre-pass, which writes member operations and batch reservations.
   await provider.preloadJobs(batch);
+  await provider.beginRun(batch, now);
+  // Jobs run in priority order, so a running operation would otherwise queue
+  // behind an earlier job's unstarted work on its own machine.
+  await provider.holdStartedOperations({
+    locationId,
+    skipOperationIds: new Set(batchPlacements?.keys() ?? []),
+    timeZone: await provider.getLocationTimeZone(locationId),
+    horizonEnd
+  });
 
+  const writes: JobWrites[] = [];
   let conflictsDetected = 0;
   const failedJobIds: string[] = [];
   const newlyLate: NewlyLateJob[] = [];
 
   for (let i = 0; i < batch.length; i++) {
     const id = batch[i]!;
+    provider.releaseHolds(id);
     const engine = new SchedulingEngine({
       client,
       db,
@@ -196,15 +227,17 @@ export async function runLocationSchedule(
       companyId,
       userId,
       now,
-      persist: true,
       excludeJobIds: batch.slice(i),
       batchPlacements
     });
-    // One job's failure must not abandon the rest of the batch — its stale
-    // stamp only clears inside the persist transaction, so a failed job stays
-    // stamped for a later wave while the jobs behind it still run
+    // One job's failure must not abandon the rest of the batch — it is left
+    // out of the write, so it stays stamped stale for a later wave. The jobs
+    // behind it still see its stored reservations; the write then clears them.
     try {
       const result = await engine.run();
+      const jobWrites = engine.getWrites();
+      provider.recordJob(jobWrites);
+      writes.push(jobWrites);
       conflictsDetected += result.conflictsDetected;
       if (engine.isNewlyLate()) {
         newlyLate.push({
@@ -219,14 +252,37 @@ export async function runLocationSchedule(
         jobId: id,
         locationId,
         companyId,
-        error: err instanceof Error ? err.message : String(err)
+        error: err
       });
       failedJobIds.push(id);
     }
   }
 
+  const { skipped } = await persistLocationWrites(
+    db,
+    writes,
+    { companyId, userId, locationId, runStartedAt },
+    failedJobIds
+  );
+  if (skipped) {
+    log.info("A newer schedule run already saved this location; skipped", {
+      locationId,
+      companyId,
+      runStartedAt
+    });
+    return {
+      locationId,
+      skipped: true,
+      jobsScheduled: 0,
+      jobsFailed: 0,
+      conflictsDetected: 0,
+      newlyLate: []
+    };
+  }
+
   return {
     locationId,
+    skipped: false,
     jobsScheduled: batch.length - failedJobIds.length,
     jobsFailed: failedJobIds.length,
     conflictsDetected,
@@ -268,8 +324,13 @@ export async function runExpediteWhatIf(
       horizonEnd: now + (SCHEDULING_HORIZON_DAYS + 7) * 24 * 3_600_000,
       persist: false
     });
-  } catch {
+  } catch (err) {
     // fall through — the sim runs with per-member placement
+    log.warning("Batch pre-pass failed; members place individually", {
+      locationId,
+      companyId,
+      error: err
+    });
   }
 
   const engine = new SchedulingEngine({
@@ -280,7 +341,6 @@ export async function runExpediteWhatIf(
     companyId,
     userId,
     now,
-    persist: false,
     excludeJobIds: batch,
     batchPlacements
   });

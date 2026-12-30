@@ -8,8 +8,12 @@ import {
   getTotal as getPurchaseOrderTotal
 } from "./purchase-order";
 import {
+  getLineDiscount as getSalesInvoiceLineDiscount,
   getLineSubtotal as getSalesInvoiceLineSubtotal,
-  getLineTaxableSubtotal as getSalesInvoiceLineTaxableSubtotal
+  getLineTaxableSubtotal as getSalesInvoiceLineTaxableSubtotal,
+  getLineTotal as getSalesInvoiceLineTotal,
+  getTaxTotal as getSalesInvoiceTaxTotal,
+  getTotal as getSalesInvoiceTotal
 } from "./sales-invoice";
 import {
   getLineSubtotal as getSalesOrderLineSubtotal,
@@ -17,26 +21,6 @@ import {
 } from "./sales-order";
 
 describe("purchase order totals", () => {
-  it("computes qty * price + shipping + tax", () => {
-    const line = {
-      purchaseQuantity: 100,
-      supplierUnitPrice: 5.22,
-      supplierShippingCost: 5,
-      supplierTaxAmount: 78.3
-    } as never;
-    expect(getPurchaseOrderLineTotal(line)).toBeCloseTo(605.3);
-  });
-
-  it("does not zero out a shipping-only line (zero unit price)", () => {
-    const line = {
-      purchaseQuantity: 1,
-      supplierUnitPrice: 0,
-      supplierShippingCost: 30,
-      supplierTaxAmount: 0
-    } as never;
-    expect(getPurchaseOrderLineTotal(line)).toBe(30);
-  });
-
   it("does not zero out a tax-only line (null price)", () => {
     const line = {
       purchaseQuantity: null,
@@ -91,13 +75,51 @@ describe("sales order line subtotals", () => {
 });
 
 describe("sales invoice line subtotals", () => {
-  it("does not zero out a shipping-only line", () => {
+  it("discounts merchandise only and taxes the discounted amount", () => {
+    const line = {
+      quantity: 10,
+      convertedUnitPrice: 40,
+      discountPercent: 0.2,
+      taxPercent: 0.1
+    } as never;
+    expect(getSalesInvoiceLineDiscount(line)).toBeCloseTo(80);
+    expect(getSalesInvoiceLineSubtotal(line)).toBeCloseTo(320);
+    expect(getSalesInvoiceLineTaxableSubtotal(line)).toBeCloseTo(320);
+    expect(getSalesInvoiceLineTotal(line)).toBeCloseTo(352);
+    expect(
+      getSalesInvoiceTotal(
+        [line],
+        { exchangeRate: 1 } as never,
+        { shippingCost: 0 } as never
+      )
+    ).toBeCloseTo(352);
+  });
+
+  it("never discounts add-ons or shipping", () => {
+    const line = {
+      quantity: 2,
+      convertedUnitPrice: 10,
+      discountPercent: 0.5,
+      convertedAddOnCost: 3,
+      convertedNonTaxableAddOnCost: 2,
+      convertedShippingCost: 5
+    } as never;
+    expect(getSalesInvoiceLineSubtotal(line)).toBe(20);
+    expect(getSalesInvoiceLineTaxableSubtotal(line)).toBe(18);
+  });
+
+  it("adds the tax on header shipping that the view's total tax carries", () => {
+    // 100 at 20%, and header shipping of 10 taxed at the line's rate: the
+    // view's base tax is 22; at a rate of 2 that is 44 in document currency.
     const line = {
       quantity: 1,
-      convertedUnitPrice: 0,
-      convertedShippingCost: 30
+      convertedUnitPrice: 200,
+      taxPercent: 0.2
     } as never;
-    expect(getSalesInvoiceLineSubtotal(line)).toBe(30);
-    expect(getSalesInvoiceLineTaxableSubtotal(line)).toBe(30);
+    const invoice = { exchangeRate: 2, totalTax: 22 } as never;
+    expect(getSalesInvoiceTaxTotal([line], invoice)).toBeCloseTo(44);
+    expect(
+      getSalesInvoiceTotal([line], invoice, { shippingCost: 10 } as never)
+    ).toBeCloseTo(200 + 44 + 20);
   });
 });

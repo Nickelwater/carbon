@@ -1,4 +1,4 @@
-export { isSinglePackageShippingLabelRequest } from "@carbon/utils";
+export { isSinglePackageShippingLabelRequest } from "@carbon/utils/shippingLabelBoxes";
 export type { LoadShippingLabelItemsOptions } from "./loadShippingLabelItems";
 export {
   getShippingLabelPackageCount,

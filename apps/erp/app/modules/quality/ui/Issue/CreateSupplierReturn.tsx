@@ -41,7 +41,10 @@ export function CreateSupplierReturn({
   const [suppliers] = useSuppliers();
   const [supplierId, setSupplierId] = useState("");
 
-  if (!hasReturnToSupplier || !permissions.can("create", "purchasing")) {
+  if (
+    !hasReturnToSupplier ||
+    !permissions.has({ "purchasing.returns": "Create" })
+  ) {
     return null;
   }
 
@@ -65,6 +68,7 @@ export function CreateSupplierReturn({
                   label: s.name
                 }))}
                 placeholder={t`Supplier (optional — auto-resolved)`}
+                aria-label={t`Supplier`}
                 onChange={(value) => setSupplierId(value ?? "")}
               />
             </div>

@@ -3,19 +3,20 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { getAppUrl } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { consumeOAuthState } from "@carbon/auth/oauth-state.server";
 import { getIntegrationConfigById } from "@carbon/ee";
+import { getIntegrationServerHooks } from "@carbon/ee/hooks.server";
 import {
   exchangeCodeForTokens,
   getAccessibleResources
 } from "@carbon/ee/jira.server";
 import { getLogger } from "@carbon/logger";
-import { redirectExternal } from "@carbon/utils";
+import { redirectExternal } from "@carbon/utils/redirect";
 import type { LoaderFunctionArgs } from "react-router";
 import { data } from "react-router";
-import { upsertCompanyIntegration } from "~/modules/settings/settings.server";
-import { oAuthCallbackSchema } from "~/modules/shared";
+import { upsertCompanyIntegration } from "~/modules/settings/settings.service";
+import { oAuthCallbackSchema } from "~/modules/shared/shared.models";
 import { path } from "~/utils/path";
 
 const logger = getLogger("erp", "integrations-jira-oauth");
@@ -25,8 +26,8 @@ export const config = {
 };
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  const { client, userId, companyId } = await requirePermissions(request, {
-    update: "settings"
+  const { client, userId, companyId } = await authorize(request, {
+    "settings.integrations": "Edit"
   });
 
   const url = new URL(request.url);
@@ -109,10 +110,17 @@ export async function loader({ request }: LoaderFunctionArgs) {
       companyId: companyId
     });
 
+    // Prefer the server hook (it converges the issue-sync subscriptions),
+    // as the settings install route does.
     const config = getIntegrationConfigById("jira");
+    const onInstall = (getIntegrationServerHooks("jira")?.onInstall ??
+      config?.onInstall) as
+      | ((companyId: string) => void | Promise<void>)
+      | undefined;
 
-    typeof config?.onInstall === "function" &&
-      (await config.onInstall(companyId));
+    if (typeof onInstall === "function") {
+      await onInstall(companyId);
+    }
 
     if (createdJiraIntegration?.data?.metadata) {
       // Redirect on the canonical public origin — `request.url`'s origin is the

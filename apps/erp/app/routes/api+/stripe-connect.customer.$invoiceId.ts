@@ -2,14 +2,15 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { getLogger } from "@carbon/logger";
 import type { LoaderFunctionArgs } from "react-router";
-import type { StripeCustomerResolution } from "~/modules/invoicing/stripe-customer.server";
-import { resolveStripeCustomer } from "~/modules/invoicing/stripe-customer.server";
+import type { StripeCustomerResolution } from "~/modules/invoicing/invoicing.service";
+import { resolveStripeCustomer } from "~/modules/invoicing/invoicing.service";
+import { getDatabaseClient } from "~/services/database.server";
 
-const logger = getLogger("stripe-connect");
+const logger = getLogger("erp", "stripe-connect");
 
 export type { StripeCustomerResolution };
 
@@ -21,8 +22,8 @@ export type { StripeCustomerResolution };
  * the decision before making it.
  */
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { companyId } = await requirePermissions(request, {
-    create: "invoicing"
+  const { companyId } = await authorize(request, {
+    "invoicing.salesInvoices": "Create"
   });
 
   const { invoiceId } = params;
@@ -45,6 +46,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   try {
     const { resolution } = await resolveStripeCustomer({
       serviceRole: getCarbonServiceRole(),
+      db: getDatabaseClient(),
       companyId,
       invoiceId,
       customerContactId,

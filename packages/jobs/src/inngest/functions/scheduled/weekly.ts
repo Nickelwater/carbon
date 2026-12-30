@@ -15,9 +15,13 @@ import {
   MAX_NOTIFICATION_DELIVERIES,
   NotificationEvent
 } from "@carbon/notifications";
-import { chunkArray, datetime, Edition, formatDate } from "@carbon/utils";
-import { render } from "@react-email/components";
+import { chunkArray } from "@carbon/utils/arrays";
+import { formatDate } from "@carbon/utils/date";
+import { datetime } from "@carbon/utils/datetime";
+import { Edition } from "@carbon/utils/types";
 import type { Kysely } from "kysely";
+import { render } from "react-email";
+import { getJobDatabaseClient } from "../../../db";
 import { inngest } from "../../client";
 import {
   deleteCompanies,
@@ -31,6 +35,7 @@ import {
   splitByWarning,
   type Warning
 } from "./inactive-companies";
+import { dropOrphanCompanyTables } from "./purge-company";
 
 /**
  * Keeps a backlog under Inngest's per-run step limit (ten companies a step, for
@@ -77,8 +82,7 @@ async function isStillDueForDeletion(
 }
 
 export const weeklyFunction = inngest.createFunction(
-  { id: "weekly", retries: 2 },
-  { cron: "0 21 * * 0" },
+  { id: "weekly", retries: 2, triggers: { cron: "0 21 * * 0" } },
   async ({ step, logger }) => {
     const serviceRole = getCarbonServiceRole();
 
@@ -319,6 +323,21 @@ export const weeklyFunction = inngest.createFunction(
       }
     }
 
+    // Tables left by purges whose table drop was refused. Bounded per run:
+    // every drop makes PostgREST reload its schema cache.
+    try {
+      const dropped = await step.run("drop-orphan-company-tables", () =>
+        dropOrphanCompanyTables(getJobDatabaseClient(), 200)
+      );
+      if (dropped.length > 0) {
+        logger.info("Dropped orphan company tables", {
+          count: dropped.length
+        });
+      }
+    } catch (error) {
+      logger.error("Failed to drop orphan company tables", { error });
+    }
+
     // Build inside a memoized step, send via step.sendEvent — sending
     // mid-step would double-deliver on a retry after a partial send.
     const reminders = await step.run("build-training-reminders", async () => {
@@ -377,8 +396,10 @@ export const weeklyFunction = inngest.createFunction(
           }
 
           // Filter to outstanding and dedupe by employee+assignment
-          const outstandingTrainings = (trainingStatus ?? []).filter((t) =>
-            isReminderItemStatus(t.status)
+          // An external assignment is completed by an admin; its outside
+          // system reminds people, so Carbon does not.
+          const outstandingTrainings = (trainingStatus ?? []).filter(
+            (t) => !t.isExternal && isReminderItemStatus(t.status)
           );
 
           // Group by trainingAssignmentId to send one notification per assignment per employee

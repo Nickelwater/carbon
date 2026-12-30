@@ -17,16 +17,21 @@
  *      location's timezone.
  *
  * Downtime (open maintenance dispatches flagged `takesWorkCenterOffline`) is
- * subtracted from the resolved windows by the caller (see Task 17).
+ * subtracted from the resolved windows by the caller, using `downtimeOutages`
+ * and `closeOutages`.
  */
 
+import type { Database } from "@carbon/database";
 import {
   type CalendarShiftRow,
   type CalendarWindow,
   expandCalendar,
   STOCK_WEEK_SHIFTS,
+  subtractIntervals,
   unionWindows
 } from "./calendar-utils.ts";
+import { toInstantMs } from "./date-utils.ts";
+import { subtractDates } from "./people-utils.ts";
 
 /** One weekday window of a shift, with the timezone it is expressed in. */
 export type LadderShiftRow = {
@@ -171,4 +176,121 @@ export function resolveLocationWindows(args: {
     rangeEnd,
     timezone || "UTC"
   );
+}
+
+/**
+ * Close every work center on the company's holidays (whole local days in the
+ * work center's own timezone). A lights-out (`alwaysOn`) station keeps running.
+ */
+export function closeHolidays(args: {
+  windowsByWorkCenter: Map<string, CalendarWindow[]>;
+  workCenters: WorkCenterAvailabilityInput[];
+  holidayDates: Set<string>;
+}): Map<string, CalendarWindow[]> {
+  const { windowsByWorkCenter, workCenters, holidayDates } = args;
+  if (holidayDates.size === 0) return windowsByWorkCenter;
+  const result = new Map(windowsByWorkCenter);
+  for (const wc of workCenters) {
+    const windows = result.get(wc.id);
+    if (!windows || wc.alwaysOn) continue;
+    result.set(wc.id, subtractDates(windows, holidayDates, wc.timezone));
+  }
+  return result;
+}
+
+type Instant = Date | string;
+
+/**
+ * Whether an open offline dispatch keeps its machine down past its planned
+ * end: nobody has recorded the end, and the work is In Progress or the machine
+ * is reported Down. Planned maintenance that was never started does not: the
+ * machine runs, and one missed service must not take it off the schedule
+ * until someone closes the dispatch.
+ */
+export function staysDownPastPlannedEnd(dispatch: {
+  status: Database["public"]["Enums"]["maintenanceDispatchStatus"];
+  oeeImpact: Database["public"]["Enums"]["oeeImpact"];
+  actualEndTime: Instant | null;
+}): boolean {
+  return (
+    !dispatch.actualEndTime &&
+    (dispatch.status === "In Progress" || dispatch.oeeImpact === "Down")
+  );
+}
+
+/**
+ * Outage windows per work center from open maintenance dispatches flagged
+ * `takesWorkCenterOffline`. A dispatch is down from (actualStartTime ??
+ * plannedStartTime ?? createdAt) to its end, on its own work center and every
+ * work center joined to it. The end is actualEndTime ?? plannedEndTime; with no
+ * end, or with a planned end that has passed while the machine is still down
+ * (`staysDownPastPlannedEnd`), it is `rangeEnd`: down until further notice.
+ * Only `workCenterIds` are returned. An `alwaysOn` station is not exempt: a
+ * broken lights-out machine is still down.
+ */
+export function downtimeOutages(args: {
+  dispatches: {
+    id: string;
+    workCenterId: string | null;
+    plannedStartTime: Instant | null;
+    plannedEndTime: Instant | null;
+    actualStartTime: Instant | null;
+    actualEndTime: Instant | null;
+    createdAt: Instant;
+    status: Database["public"]["Enums"]["maintenanceDispatchStatus"];
+    oeeImpact: Database["public"]["Enums"]["oeeImpact"];
+  }[];
+  dispatchWorkCenters: {
+    maintenanceDispatchId: string;
+    workCenterId: string;
+  }[];
+  workCenterIds: string[];
+  now: number;
+  rangeEnd: number;
+}): Map<string, CalendarWindow[]> {
+  const joined = new Map<string, string[]>();
+  for (const row of args.dispatchWorkCenters) {
+    const list = joined.get(row.maintenanceDispatchId) ?? [];
+    list.push(row.workCenterId);
+    joined.set(row.maintenanceDispatchId, list);
+  }
+  const wanted = new Set(args.workCenterIds);
+  const outages = new Map<string, CalendarWindow[]>();
+  for (const dispatch of args.dispatches) {
+    const start = toInstantMs(
+      dispatch.actualStartTime ??
+        dispatch.plannedStartTime ??
+        dispatch.createdAt
+    );
+    const endAt = dispatch.actualEndTime ?? dispatch.plannedEndTime;
+    const estimatedEnd = endAt ? toInstantMs(endAt) : args.rangeEnd;
+    const end =
+      staysDownPastPlannedEnd(dispatch) && estimatedEnd <= args.now
+        ? args.rangeEnd
+        : estimatedEnd;
+    const affected = new Set(
+      [dispatch.workCenterId, ...(joined.get(dispatch.id) ?? [])].filter(
+        (id): id is string => id !== null && wanted.has(id)
+      )
+    );
+    for (const workCenterId of affected) {
+      const list = outages.get(workCenterId) ?? [];
+      list.push({ start, end });
+      outages.set(workCenterId, list);
+    }
+  }
+  return outages;
+}
+
+/** The calendars less each work center's outages: the hours it can really run. */
+export function closeOutages(
+  calendars: Map<string, CalendarWindow[]>,
+  outages: Map<string, CalendarWindow[]>
+): Map<string, CalendarWindow[]> {
+  const result = new Map(calendars);
+  for (const [workCenterId, down] of outages) {
+    const windows = result.get(workCenterId);
+    if (windows) result.set(workCenterId, subtractIntervals(windows, down));
+  }
+  return result;
 }

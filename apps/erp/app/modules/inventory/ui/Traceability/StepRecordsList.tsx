@@ -8,11 +8,13 @@ import { LuPaperclip } from "react-icons/lu";
 import { DateTime } from "~/components";
 import { useUnitOfMeasure } from "~/components/Form/UnitOfMeasure";
 import { ProcedureStepTypeIcon } from "~/components/Icons";
+import { StepFileThumbnails } from "~/components/StepFileThumbnails";
 import { usePeople } from "~/stores";
 import { getPrivateUrl, path } from "~/utils/path";
+import type { ActivityStepRecord } from "./stepRecords";
 import type { StepRecord } from "./utils";
 
-type Props = { records: StepRecord[]; jobId?: string | null };
+type Props = { records: ActivityStepRecord[]; jobId?: string | null };
 
 export function StepRecordsList({ records, jobId }: Props) {
   const numberFormatter = useNumberFormatter();
@@ -50,7 +52,10 @@ export function StepRecordsList({ records, jobId }: Props) {
                 />
               </span>
             </div>
-            <div className="text-[10px] text-muted-foreground/70 mt-0.5 truncate flex items-center gap-1.5">
+            <div className="text-[0.625rem] text-muted-foreground/70 mt-0.5 truncate flex items-center gap-1.5">
+              {r.outputSerial && (
+                <span className="font-mono">{r.outputSerial}</span>
+              )}
               {r.operationDescription && (
                 <span className="truncate">{r.operationDescription}</span>
               )}
@@ -80,6 +85,12 @@ export function StepRecordsList({ records, jobId }: Props) {
             ) : (
               <div className="py-1.5 first:pt-0 last:pb-0">{body}</div>
             )}
+            {/* Outside the link: each photo is its own button. */}
+            {r.files && r.files.length > 0 && (
+              <div className="pb-1.5">
+                <StepFileThumbnails files={r.files} compact />
+              </div>
+            )}
           </li>
         );
       })}
@@ -103,7 +114,13 @@ function StepValue({
   switch (record.type) {
     case "Task":
     case "Checkbox":
-      return <Checkbox checked={record.booleanValue ?? false} disabled />;
+      return (
+        <Checkbox
+          checked={record.booleanValue ?? false}
+          disabled
+          aria-label={record.name}
+        />
+      );
     case "Value":
     case "List":
       return <span className="font-medium">{record.value ?? "—"}</span>;
@@ -154,18 +171,11 @@ function StepValue({
     case "Inspection":
       return (
         <span className="inline-flex items-center gap-1.5">
-          {record.value && (
-            <a
-              href={getPrivateUrl(record.value)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 hover:underline"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <LuPaperclip className="size-3" />
-            </a>
-          )}
-          <Checkbox checked={record.booleanValue ?? false} disabled />
+          <Checkbox
+            checked={record.booleanValue ?? false}
+            disabled
+            aria-label={record.name}
+          />
         </span>
       );
     default:

@@ -14,14 +14,53 @@
 import {
   type CalendarDate,
   endOfMonth,
+  getDayOfWeek,
+  parseDateTime,
   startOfMonth,
-  startOfWeek
+  startOfWeek,
+  toZoned
 } from "@internationalized/date";
+import { startOfPlanningWeek, type WeekStartDay } from "../period.ts";
 import type { DayOffset } from "./types.ts";
 
 /** "YYYY-MM-DD" for a DATE column. */
 export function resolveDate(anchor: CalendarDate, offset: DayOffset): string {
   return anchor.add({ days: offset }).toString();
+}
+
+/**
+ * The working day `workdaysBack` working days before the anchor, skipping
+ * Saturday and Sunday: 1 is the last weekday before today. A timecard seeded
+ * by calendar offset landed on the weekend whenever the anchor was early in
+ * the week.
+ */
+export function workdayBefore(
+  anchor: CalendarDate,
+  workdaysBack: number
+): string {
+  let day = anchor;
+  let left = workdaysBack;
+  while (left > 0) {
+    day = day.subtract({ days: 1 });
+    const weekday = getDayOfWeek(day, "en-US"); // 0 = Sunday, 6 = Saturday
+    if (weekday !== 0 && weekday !== 6) left -= 1;
+  }
+  return day.toString();
+}
+
+/**
+ * The ISO instant of a wall-clock time on a date in `timeZone`: "07:00:00"
+ * is 7 am at the company, not 7 am UTC.
+ */
+export function resolveLocalTimestamp(
+  date: string,
+  timeOfDay: string,
+  timeZone: string
+): string {
+  return toZoned(
+    parseDateTime(`${date}T${timeOfDay}`),
+    timeZone
+  ).toAbsoluteString();
 }
 
 /**
@@ -41,8 +80,10 @@ export function previousMonthEnd(anchor: CalendarDate): string {
   return endOfMonth(anchor.subtract({ months: 1 })).toString();
 }
 
-// Seeded accounting periods: trailing months ending with the anchor's. Close is
-// sequential, so the oldest are Closed, the next Locked, the rest Open.
+/**
+ * Seeded accounting periods: trailing months ending with the anchor's. Close is
+ * sequential, so the oldest are Closed, the next Locked, the rest Open.
+ */
 export const SEEDED_PERIOD_MONTHS = 12;
 export const CLOSED_PERIOD_MONTHS_BACK = [11, 10] as const;
 export const LOCKED_PERIOD_MONTHS_BACK = 9;
@@ -64,15 +105,16 @@ export function monthBack(
 }
 
 /**
- * `count` consecutive Sunday-start weeks beginning with the anchor's own week.
- * Mirrors getOrCreatePeriods' startOfWeek(today, "en-US") so the seeded periods
- * are the ones the projections loader looks up rather than duplicates.
+ * `count` consecutive planning weeks, starting on `startDay`, beginning with
+ * the anchor's own week. Mirrors getOrCreatePeriods so the seeded periods are
+ * the ones the projections loader looks up rather than duplicates.
  */
 export function weekRangesFrom(
   anchor: CalendarDate,
-  count: number
+  count: number,
+  startDay: WeekStartDay
 ): { startDate: string; endDate: string }[] {
-  const first = startOfWeek(anchor, "en-US");
+  const first = startOfPlanningWeek(anchor, startDay);
   return Array.from({ length: count }, (_, week) => {
     const start = first.add({ weeks: week });
     return {
@@ -80,4 +122,35 @@ export function weekRangesFrom(
       endDate: start.add({ days: 6 }).toString()
     };
   });
+}
+
+/** Seeded labor rates start a year back, before every seeded timesheet day. */
+export const LABOR_RATE_EFFECTIVE_OFFSET = -365;
+
+/**
+ * A timesheet day: `weekday` (0 = Monday) of the Monday-start week `week`
+ * weeks from the anchor's, as the timesheet's `weekStartOf` counts weeks. A
+ * day after the anchor is pulled back to the anchor, so no seeded hours are
+ * in the future.
+ */
+export function resolveTimesheetDay(
+  anchor: CalendarDate,
+  week: number,
+  weekday: number
+): string {
+  const day = startOfWeek(anchor, "en-GB").add({
+    weeks: week,
+    days: weekday
+  });
+  return (day.compare(anchor) > 0 ? anchor : day).toString();
+}
+
+/**
+ * A weekday of the anchor's own Monday-start week (`weekday` 0 = Monday …
+ * 4 = Friday), as the service dispatch grid's `startOfWeek(…, "en-GB")`
+ * builds it. Unlike `resolveTimesheetDay` a day after the anchor is kept: a
+ * dispatch assignment is planned work, so it may be later this week.
+ */
+export function anchorWeekday(anchor: CalendarDate, weekday: number): string {
+  return startOfWeek(anchor, "en-GB").add({ days: weekday }).toString();
 }

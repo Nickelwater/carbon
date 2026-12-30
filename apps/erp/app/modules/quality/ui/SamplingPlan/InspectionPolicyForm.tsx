@@ -37,7 +37,7 @@ import {
   type SamplingPlanType,
   type SamplingStandard,
   standardAqlValues
-} from "~/modules/quality/samplingStandards";
+} from "~/modules/quality/quality.utils";
 import { path } from "~/utils/path";
 
 type InspectionDocumentOption = {
@@ -48,14 +48,14 @@ type InspectionDocumentOption = {
 };
 
 export type ItemInspectionPolicyRow = {
-  inspectionType: "Inbound" | "Lot";
+  inspectionType: "Inbound" | "Lot" | "InProcess";
   required: boolean;
   type: SamplingPlanType;
   sampleSize?: number | null;
   percentage?: number | string | null;
   aql?: number | string | null;
-  inspectionLevel?: InspectionLevel;
-  severity?: InspectionSeverity;
+  inspectionLevel?: InspectionLevel | null;
+  severity?: InspectionSeverity | null;
   inspectionDocumentId?: string | null;
 };
 
@@ -150,7 +150,7 @@ function PolicyTabForm({
 }: PolicyTabFormProps) {
   const { t } = useLingui();
   const permissions = usePermissions();
-  const canUpdate = permissions.can("update", "quality");
+  const canUpdate = permissions.has({ "quality.inspectionPlans": "Edit" });
   const { typeOptions, inspectionLevelOptions, severityOptions } =
     useSamplingPlanOptions();
 

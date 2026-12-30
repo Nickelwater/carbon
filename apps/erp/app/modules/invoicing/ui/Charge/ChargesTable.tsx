@@ -3,7 +3,7 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import type { Database } from "@carbon/database";
-import { formatDate, formatMoney } from "@carbon/utils";
+import { formatDate } from "@carbon/utils/date";
 import { useLingui } from "@lingui/react/macro";
 import { useLocale } from "@react-aria/i18n";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -19,7 +19,8 @@ import {
 } from "react-icons/lu";
 import { Hyperlink, Table } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
-import { useCurrencyDecimalsLookup } from "~/hooks";
+import Money from "~/components/Money";
+import type { InfiniteOptions } from "~/components/Table";
 import { path } from "~/utils/path";
 import { chargeStatus, chargeType } from "../../invoicing.models";
 import ChargeStatus from "./ChargeStatus";
@@ -29,16 +30,16 @@ type ChargeRow = Database["public"]["Tables"]["charge"]["Row"];
 type ChargesTableProps = {
   data: ChargeRow[];
   count: number;
+  infinite: InfiniteOptions;
 };
 
-const ChargesTable = memo(({ data, count }: ChargesTableProps) => {
+const ChargesTable = memo((props: ChargesTableProps) => {
+  const { data, count, infinite } = props;
   const { t } = useLingui();
   const { locale } = useLocale();
   // Each transaction carries its own currencyCode (a company can hold cards in
-  // several currencies), so the amount is formatted per row from a decimals
-  // lookup rather than a single-currency hook — and there is no cross-currency
-  // total, which would sum unlike units into a meaningless number.
-  const currencyDecimals = useCurrencyDecimalsLookup();
+  // several currencies), so each row shows its own — and there is no
+  // cross-currency total, which would sum unlike units into a meaningless number.
 
   const columns = useMemo<ColumnDef<ChargeRow>[]>(
     () => [
@@ -50,13 +51,14 @@ const ChargesTable = memo(({ data, count }: ChargesTableProps) => {
             {row.original.chargeId}
           </Hyperlink>
         ),
-        meta: { icon: <LuHash /> }
+        meta: { icon: <LuHash />, mobile: "P1" }
       },
       {
         accessorKey: "type",
         header: t`Type`,
         cell: ({ row }) => <Enumerable value={row.original.type} />,
         meta: {
+          mobile: "P2",
           icon: <LuCircleDot />,
           filter: {
             type: "static",
@@ -73,6 +75,7 @@ const ChargesTable = memo(({ data, count }: ChargesTableProps) => {
         header: t`Status`,
         cell: ({ row }) => <ChargeStatus status={row.original.status} />,
         meta: {
+          mobile: "P2",
           icon: <LuCircleDot />,
           filter: {
             type: "static",
@@ -88,13 +91,13 @@ const ChargesTable = memo(({ data, count }: ChargesTableProps) => {
         accessorKey: "transactionDate",
         header: t`Transaction Date`,
         cell: (item) => formatDate(item.getValue<string>(), undefined, locale),
-        meta: { icon: <LuCalendar /> }
+        meta: { filter: { type: "dateRange" }, icon: <LuCalendar /> }
       },
       {
         accessorKey: "merchantName",
         header: t`Merchant`,
         cell: ({ row }) => row.original.merchantName ?? null,
-        meta: { icon: <LuStore /> }
+        meta: { icon: <LuStore />, mobile: "P3" }
       },
       {
         accessorKey: "cardHolderName",
@@ -105,20 +108,14 @@ const ChargesTable = memo(({ data, count }: ChargesTableProps) => {
       {
         accessorKey: "amount",
         header: t`Amount`,
-        cell: ({ row }) => {
-          const code = row.original.currencyCode || "USD";
-          return (
-            <span className="tabular-nums">
-              {formatMoney(
-                row.original.amount,
-                locale,
-                code,
-                currencyDecimals(code)
-              )}
-            </span>
-          );
-        },
+        cell: ({ row }) => (
+          <Money
+            value={row.original.amount}
+            currency={row.original.currencyCode || "USD"}
+          />
+        ),
         meta: {
+          mobile: "P2",
           icon: <LuCoins />
         }
       },
@@ -129,11 +126,12 @@ const ChargesTable = memo(({ data, count }: ChargesTableProps) => {
         meta: { icon: <LuCreditCard /> }
       }
     ],
-    [t, locale, currencyDecimals]
+    [t, locale]
   );
 
   return (
     <Table<ChargeRow>
+      infinite={infinite}
       count={count}
       columns={columns}
       data={data}

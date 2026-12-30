@@ -4,13 +4,15 @@
 
 import type { AssemblySpec } from "../../types.ts";
 
-// Animated 3D work instructions over the bundled six-axis arm model (an original,
-// generated model — see assets/ATTRIBUTION.md). Node ids are graph.json keys from
-// that exact file; regenerate them whenever the model is re-baked.
-//
-// Built from joint modules: the two joint drives, the wrist and the gripper are
-// each built on their own bench; the link assembly uses both joint drives; the
-// controller cabinet is used by no step, so it joins the main build where it sits.
+/**
+ * Animated 3D work instructions over the bundled six-axis arm model (an original,
+ * generated model — see assets/ATTRIBUTION.md). Node ids are graph.json keys from
+ * that exact file; regenerate them whenever the model is re-baked.
+ *
+ * Built from joint modules: the two joint drives, the wrist and the gripper are
+ * each built on their own bench; the link assembly uses both joint drives; the
+ * controller cabinet is used by no step, so it joins the main build where it sits.
+ */
 export const roboticsAssembly: AssemblySpec = {
   model: "robot-arm-6ax",
   name: "Vertex 10 Six-Axis Arm — Final Assembly",
@@ -574,7 +576,7 @@ export const roboticsAssembly: AssemblySpec = {
       parent: "sa-controller",
       title: "Fit the status lamp",
       instruction:
-        "Fit the status lamp on the cabinet roof and check every colour lights.",
+        "Fit the status lamp on the cabinet roof and check every color lights.",
       componentNodeIds: ["7ca9f42baa23c434"],
       motion: { type: "linear", direction: [0, 0, -1], distance: 55 },
       view: [0.987, 0, 0.158]

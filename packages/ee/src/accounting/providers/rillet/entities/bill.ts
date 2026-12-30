@@ -12,6 +12,7 @@ import {
 import { createMappingService } from "../../../core/external-mapping";
 import {
   JournalEntrySyncError,
+  noPostedJournalMessage,
   toPostingDateString
 } from "../../../core/posting";
 import type { Accounting, ShouldSyncContext } from "../../../core/types";
@@ -143,7 +144,7 @@ function describeCostingLine(line: CostingLine): string | undefined {
  * The costing lines carry base-currency debit-signed amounts;
  * `bill.exchangeRate` converts them to the invoice's transaction currency
  * (rounded at the document currency boundary). Throws structured Warnings when the journal is
- * missing (invoice not posted / accounting off) or an account is unmapped.
+ * missing (invoice not posted, or dated before the accounting cutover) or an account is unmapped.
  */
 export function mapBillToRilletBill(args: {
   bill: Accounting.Bill;
@@ -171,7 +172,11 @@ export function mapBillToRilletBill(args: {
   if (args.postingJournalLines.length === 0) {
     throw new JournalEntrySyncError({
       errorCode: "UNMAPPED_ACCOUNTS",
-      message: `Cannot sync bill ${bill.invoiceId}: no posted Purchase Invoice journal found — the bill's G/L costing comes from its posting journal. Post the invoice (with accounting enabled), then retry.`,
+      message: noPostedJournalMessage({
+        subject: `bill ${bill.invoiceId}`,
+        journal: "Purchase Invoice",
+        document: "invoice"
+      }),
       warning: true,
       metadata: { billId: bill.id }
     });
@@ -301,7 +306,7 @@ export class RilletBillSyncer extends RilletTransactionSyncer<
   // 1. LOCAL FETCH (Single + Batch)
   // =================================================================
 
-  protected isVoided(local: Accounting.Bill): boolean {
+  protected override isVoided(local: Accounting.Bill): boolean {
     return local.status === "Voided";
   }
 
@@ -316,7 +321,7 @@ export class RilletBillSyncer extends RilletTransactionSyncer<
    * reimbursement stays live in Rillet — a silent divergence with no error to
    * act on. Nothing writes the stamp any more; this only reads it.
    */
-  protected async deleteRemote(
+  protected override async deleteRemote(
     remoteId: string,
     metadata?: Record<string, unknown>
   ): Promise<void> {
@@ -497,7 +502,7 @@ export class RilletBillSyncer extends RilletTransactionSyncer<
   // 3. SHOULD SYNC (posted-bill gate)
   // =================================================================
 
-  protected shouldSync(
+  protected override shouldSync(
     context: ShouldSyncContext<Accounting.Bill, Rillet.Bill>
   ): boolean | string {
     if (context.direction === "pull") {

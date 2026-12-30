@@ -2,6 +2,7 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
+import type { MachineOccupant } from "@carbon/lib/production/occupancy";
 import type {
   trainingAssignmentStatusOptions,
   trainingFrequency
@@ -33,7 +34,10 @@ import type {
   getTrainingAssignment,
   getTrainingQuestions,
   getTrainings,
-  getWorkCenters
+  getWorkCenters,
+  ProcessReferenceKey,
+  ResourceReference,
+  WorkCenterReferenceKey
 } from "./resources.service";
 
 export type Ability = NonNullable<
@@ -81,6 +85,9 @@ export type WorkCenter = NonNullable<
   Awaited<ReturnType<typeof getWorkCenters>>["data"]
 >[number];
 
+/** A Work Centers list row: the work center and the open Machine time on it. */
+export type WorkCenterListRow = WorkCenter & { occupants: MachineOccupant[] };
+
 export type Training = NonNullable<
   Awaited<ReturnType<typeof getTraining>>["data"]
 >;
@@ -95,10 +102,11 @@ export type TrainingQuestion = NonNullable<
 
 export type TrainingAssignmentStatusItem = {
   trainingAssignmentId: string;
-  trainingId: string;
+  trainingId: string | null;
   trainingName: string;
   frequency: (typeof trainingFrequency)[number];
   trainingType: "Mandatory" | "Optional";
+  isExternal: boolean;
   employeeId: string;
   employeeName: string | null;
   avatarUrl: string | null;
@@ -107,13 +115,16 @@ export type TrainingAssignmentStatusItem = {
   currentPeriod: string | null;
   completionId: number | null;
   completedAt: string | null;
+  certificatePath: string | null;
   status: (typeof trainingAssignmentStatusOptions)[number];
 };
 
 export type TrainingAssignmentSummaryItem = {
-  trainingId: string;
+  trainingAssignmentId: string;
+  trainingId: string | null;
   trainingName: string;
   frequency: (typeof trainingFrequency)[number];
+  isExternal: boolean;
   currentPeriod: string | null;
   totalAssigned: number;
   completed: number;
@@ -185,3 +196,7 @@ export type MaintenanceDispatchByLocation = NonNullable<
 export type MaintenanceScheduleByLocation = NonNullable<
   Awaited<ReturnType<typeof getMaintenanceSchedulesByLocation>>["data"]
 >[number];
+
+/** A table whose rows block deleting a work center or process. */
+export type ResourceReferenceKey = WorkCenterReferenceKey | ProcessReferenceKey;
+export type { ResourceReference };

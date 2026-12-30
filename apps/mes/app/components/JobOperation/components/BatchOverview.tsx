@@ -2,6 +2,7 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
+import { round } from "@carbon/database/precision";
 import { convertKbToString } from "@carbon/files";
 import {
   Badge,
@@ -13,6 +14,7 @@ import {
   cn,
   Heading,
   IconButton,
+  NonNettableBadge,
   Progress,
   Separator,
   Table,
@@ -21,12 +23,15 @@ import {
   Tfoot,
   Th,
   Thead,
-  Tr
+  Tr,
+  useDisclosure
 } from "@carbon/react";
-import { formatDate, groupBy, round } from "@carbon/utils";
+import { formatDate } from "@carbon/utils/date";
+import { distinctItemText } from "@carbon/utils/items";
+import { groupBy } from "@carbon/utils/object";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { ReactNode } from "react";
-import { Fragment, Suspense, useCallback, useState } from "react";
+import { Fragment, Suspense, useState } from "react";
 import { FaCheck, FaTrash } from "react-icons/fa";
 import {
   LuActivity,
@@ -39,32 +44,34 @@ import {
   LuMapPin
 } from "react-icons/lu";
 import { Await, Link } from "react-router";
-import { FileIcon, FilePreview } from "~/components";
-import { ProcedureStepTypeIcon, TrackingTypeIcon } from "~/components/Icons";
-import ItemThumbnail from "~/components/ItemThumbnail";
+import { FileIcon, FilePreview } from "#/components";
+import { ProcedureStepTypeIcon, TrackingTypeIcon } from "#/components/Icons";
+import ItemThumbnail from "#/components/ItemThumbnail";
 import type {
   BatchFile,
   BatchMaterialTotal,
   BatchStep,
   BatchWorkInstructions,
   JobOperationBatch
-} from "~/services/operations.service";
-import { getFileType } from "~/services/operations.service";
+} from "#/services/operations.service";
 import type {
   JobMaterial,
   JobOperationStep,
   StorageItem
-} from "~/services/types";
-import { path } from "~/utils/path";
+} from "#/services/types";
+import { getFileType } from "#/utils/fileType";
+import { path } from "#/utils/path";
 import { BatchRecordModal } from "./BatchRecordModal";
 import { hasStepDescription, StepMedia } from "./Step";
 import { TableSkeleton } from "./TableSkeleton";
 
 type ItemType = Parameters<typeof ItemThumbnail>[0]["type"];
 
-// The batch as the unit of work: aggregated quantities, the one shared pick
-// per material, where the output lands, and every member job. Rendered by
-// JobOperation in place of the per-job details when the "Batch" scope is on.
+/**
+ * The batch as the unit of work: aggregated quantities, the one shared pick
+ * per material, where the output lands, and every member job. Rendered by
+ * JobOperation in place of the per-job details when the "Batch" scope is on.
+ */
 export function BatchOverview({
   batch,
   totals,
@@ -138,7 +145,8 @@ export function BatchOverview({
     );
   };
   const [recordingKey, setRecordingKey] = useState<string | null>(null);
-  const closeRecord = useCallback(() => setRecordingKey(null), []);
+  const recordModal = useDisclosure();
+  const closeRecord = recordModal.onClose;
   // Descriptions start open, as on the job's own step list.
   const [collapsedSteps, setCollapsedSteps] = useState<Set<string>>(
     () => new Set()
@@ -151,23 +159,39 @@ export function BatchOverview({
       return next;
     });
 
+  // The planner's notes from the batch builder: plain text, shown before the
+  // steps on Instructions, and before the load list on Details, the tab the
+  // batch opens on, so an operator who loads and starts from Details reads them.
+  const notes = batch.notes?.trim() ? batch.notes : null;
+  /** The notes as a section of this tab, or nothing when there are none. */
+  const notesSection = (divider: boolean) =>
+    notes && (
+      <Section divider={divider} title={t`Batch notes`}>
+        <div className="prose dark:prose-invert whitespace-pre-wrap break-words">
+          {notes}
+        </div>
+      </Section>
+    );
+
   if (view === "instructions") {
     return (
       <>
+        {notesSection(false)}
         {workInstructions && (
           <Suspense fallback={<TableSkeleton />}>
             <Await resolve={workInstructions}>
               {(resolved) => (
                 <>
                   {resolved.steps.length === 0 &&
-                    resolved.parameters.length === 0 && (
+                    resolved.parameters.length === 0 &&
+                    !notes && (
                       <p className="p-6 text-sm text-muted-foreground">
                         <Trans>This batch has no work instructions.</Trans>
                       </p>
                     )}
                   {resolved.steps.length > 0 && (
                     <Section
-                      divider={false}
+                      divider={Boolean(notes)}
                       title={t`Work instructions`}
                       description={t`Every job in the batch follows these steps. Record a step for all of them at once.`}
                     >
@@ -253,7 +277,10 @@ export function BatchOverview({
                                         allRecorded ? "ghost" : "secondary"
                                       }
                                       rightIcon={<LuCircleCheck />}
-                                      onClick={() => setRecordingKey(step.key)}
+                                      onClick={() => {
+                                        setRecordingKey(step.key);
+                                        recordModal.onOpen();
+                                      }}
                                     >
                                       {allRecorded ? (
                                         <Trans>Update</Trans>
@@ -263,6 +290,7 @@ export function BatchOverview({
                                     </Button>
                                     {hasDescription ? (
                                       <IconButton
+                                        aria-expanded={descriptionOpen}
                                         aria-label={
                                           descriptionOpen
                                             ? t`Hide description`
@@ -309,6 +337,7 @@ export function BatchOverview({
                         );
                         return step ? (
                           <BatchRecordModal
+                            open={recordModal.isOpen}
                             batchId={batch.id as string}
                             step={step}
                             members={inJobOrder(step.perMember)}
@@ -391,7 +420,7 @@ export function BatchOverview({
               <FaCheck className="h-3 w-3 text-emerald-500" />
             </CardHeader>
             <CardContent>
-              <Heading size="h1">
+              <Heading as="p" size="h1">
                 <Trans>
                   {completed} of {quantity}
                 </Trans>
@@ -410,7 +439,7 @@ export function BatchOverview({
               <LuGitBranchPlus className="h-3 w-3 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <Heading size="h1">
+              <Heading as="p" size="h1">
                 <Trans>
                   {issuedLines.length} of {trackedLines.length}
                 </Trans>
@@ -429,7 +458,9 @@ export function BatchOverview({
               <FaTrash className="h-3 w-3 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <Heading size="h1">{scrapped}</Heading>
+              <Heading as="p" size="h1">
+                {scrapped}
+              </Heading>
               <p className="text-sm text-muted-foreground">
                 <Trans>batch total</Trans>
               </p>
@@ -444,7 +475,7 @@ export function BatchOverview({
               <LuLayers className="h-3 w-3 text-emerald-500" />
             </CardHeader>
             <CardContent>
-              <Heading size="h3" className="font-mono truncate">
+              <Heading as="p" size="h3" className="font-mono truncate">
                 {merged ? batch.outputLotNumber : t`Separate lots`}
               </Heading>
               <p className="text-sm text-muted-foreground">
@@ -458,6 +489,8 @@ export function BatchOverview({
           </Card>
         </div>
       </div>
+
+      {notesSection(true)}
 
       {/* Always shown in batch mode so the operator can see the jobs, parts
           and quantities that belong in the run — a laser nest or an oven load
@@ -500,6 +533,7 @@ export function BatchOverview({
               {members.map((m) => {
                 const job = m.job as {
                   deadlineType?: string | null;
+                  dueDate?: string | null;
                   customer?: { name?: string | null } | null;
                 } | null;
                 const toRun = remaining(m);
@@ -530,9 +564,12 @@ export function BatchOverview({
                           <span className="block truncate font-medium">
                             {m.jobMakeMethod?.item?.readableIdWithRevision}
                           </span>
-                          {m.jobMakeMethod?.item?.name && (
+                          {distinctItemText(
+                            m.jobMakeMethod?.item?.readableIdWithRevision,
+                            m.jobMakeMethod?.item?.name
+                          ) && (
                             <p className="truncate text-sm text-muted-foreground">
-                              {m.jobMakeMethod.item.name}
+                              {m.jobMakeMethod?.item?.name}
                             </p>
                           )}
                         </div>
@@ -546,9 +583,9 @@ export function BatchOverview({
                     >
                       {["ASAP", "No Deadline"].includes(
                         job?.deadlineType ?? ""
-                      ) || !m.dueDate
+                      ) || !job?.dueDate
                         ? (job?.deadlineType ?? "—")
-                        : formatDate(m.dueDate)}
+                        : formatDate(job.dueDate)}
                     </Td>
                     {showLots && (
                       <Td
@@ -600,6 +637,24 @@ export function BatchOverview({
       >
         <Panel>
           <Table>
+            {/* No visible header; the header row names the columns for
+                assistive technology. */}
+            <Thead className="sr-only">
+              <Tr>
+                <Th>
+                  <Trans>Item</Trans>
+                </Th>
+                <Th className="hidden md:table-cell">
+                  <Trans>Location</Trans>
+                </Th>
+                <Th>
+                  <Trans>Quantity</Trans>
+                </Th>
+                <Th className="hidden sm:table-cell">
+                  <Trans>Action</Trans>
+                </Th>
+              </Tr>
+            </Thead>
             <Tbody className={rows}>
               {materials.length === 0 ? (
                 <Tr>
@@ -707,6 +762,9 @@ export function BatchOverview({
                                   {m.storageUnitName}
                                 </span>
                               )}
+                              {m.storageUnitEffectiveNettable === false && (
+                                <NonNettableBadge className="ml-1.5" />
+                              )}
                             </Td>
                             <Td
                               className={cn(
@@ -776,6 +834,16 @@ export function BatchOverview({
                   <Section title={t`Files`}>
                     <Panel>
                       <Table>
+                        <Thead className="sr-only">
+                          <Tr>
+                            <Th>
+                              <Trans>File</Trans>
+                            </Th>
+                            <Th>
+                              <Trans>Download</Trans>
+                            </Th>
+                          </Tr>
+                        </Thead>
                         <Tbody className={rows}>
                           {fileGroups(resolved.files).map(
                             ([jobReadableId, files]) => (
@@ -794,6 +862,7 @@ export function BatchOverview({
                                       (file.metadata?.size ?? 0) / 1024
                                     )
                                   );
+                                  const fileName = file.name;
                                   const name = (
                                     <span className="block truncate font-medium">
                                       {file.name}
@@ -825,7 +894,7 @@ export function BatchOverview({
                                       </Td>
                                       <Td className={cn(td, "w-px text-right")}>
                                         <IconButton
-                                          aria-label={t`Download`}
+                                          aria-label={t`Download ${fileName}`}
                                           variant="ghost"
                                           icon={<LuDownload />}
                                           onClick={() => onDownloadFile(file)}

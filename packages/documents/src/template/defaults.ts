@@ -3,6 +3,7 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import type { JSONContent } from "@carbon/react";
+import { BLOCK_META } from "./blockMeta";
 import type {
   DocumentBlock,
   DocumentBlockType,
@@ -86,218 +87,28 @@ export function withBuiltInSections<T extends { id: string }>(
   ];
 }
 
-export interface BlockMeta {
-  /** Human label shown in the editor block list. */
-  label: string;
-  /** Built-in blocks are data-bound and cannot be added/removed by users. */
-  isBuiltIn: boolean;
-  /** Whether the user may delete the block (extension blocks only). */
-  removable: boolean;
-  /** Whether the user may hide the block. Data-critical blocks stay visible. */
-  hideable: boolean;
-  /** Whether the block appears in the "Add block" menu. */
-  addable: boolean;
-}
+/** Block types a user may append, in menu order. */
+/** The Approval block's heading when the template sets none. */
+export const DEFAULT_APPROVAL_HEADING = "Approved By";
 
-export const BLOCK_META: Record<DocumentBlockType, BlockMeta> = {
-  header: {
-    label: "Header",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  watermark: {
-    label: "Watermark",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  parties: {
-    label: "Addresses & Details",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  notes: {
-    label: "Notes",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  details: {
-    label: "Details",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  lineItems: {
-    label: "Line Items",
-    isBuiltIn: true,
-    removable: false,
-    hideable: false,
-    addable: false
-  },
-  summary: {
-    label: "Summary",
-    isBuiltIn: true,
-    removable: false,
-    hideable: false,
-    addable: false
-  },
-  terms: {
-    label: "Terms & Conditions",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  jobDetails: {
-    label: "Job Details",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  operations: {
-    label: "Operations",
-    isBuiltIn: true,
-    removable: false,
-    hideable: false,
-    addable: false
-  },
-  issueDetails: {
-    label: "Issue Details",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  associations: {
-    label: "Associations",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  actionTasks: {
-    label: "Action Tasks",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  reviewers: {
-    label: "Reviewers",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  labelHeading: {
-    label: "Item ID",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  labelRevision: {
-    label: "Revision",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  labelQuantity: {
-    label: "Quantity",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  labelTracking: {
-    label: "Serial / Batch",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  labelEntityId: {
-    label: "Identifier",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  labelBarcode: {
-    // The scannable code (QR / barcode) — built-in, configurable symbology.
-    label: "Code",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  labelLogo: {
-    // Built-in like the Code block — toggle it on/off, not add/remove.
-    label: "Logo",
-    isBuiltIn: true,
-    removable: false,
-    hideable: true,
-    addable: false
-  },
-  richText: {
-    label: "Rich Text",
-    isBuiltIn: false,
-    removable: true,
-    hideable: true,
-    addable: true
-  },
-  keyValue: {
-    label: "Key-Value List",
-    isBuiltIn: false,
-    removable: true,
-    hideable: true,
-    addable: true
-  },
-  spacer: {
-    label: "Spacer / Divider",
-    isBuiltIn: false,
-    removable: true,
-    hideable: true,
-    addable: true
-  },
-  shared: {
-    // Added via the "Shared section" submenu (lists real sections), not the
-    // generic add menu — so addable is false.
-    label: "Shared Section",
-    isBuiltIn: false,
-    removable: true,
-    hideable: true,
-    addable: false
-  },
-  customField: {
-    // Added via the "Custom field" submenu (lists the record's fields).
-    label: "Custom Field",
-    isBuiltIn: false,
-    removable: true,
-    hideable: true,
-    addable: false
-  },
-  field: {
-    // Added via the label add menu ("Text" / "Key-value"), not the generic one.
-    label: "Field",
-    isBuiltIn: false,
-    removable: true,
-    hideable: true,
-    addable: false
-  }
+/**
+ * The Approval block's caption under the signature line when the template
+ * sets none: the approver, then the approval date.
+ */
+export const DEFAULT_APPROVAL_CAPTION: JSONContent = {
+  type: "doc",
+  content: [
+    {
+      type: "paragraph",
+      content: [
+        { type: "text", text: "{order.approvedBy}" },
+        { type: "hardBreak" },
+        { type: "text", text: "{order.approvedDate}" }
+      ]
+    }
+  ]
 };
 
-/** Block types a user may append, in menu order. */
 export const ADDABLE_BLOCK_TYPES = (
   Object.keys(BLOCK_META) as DocumentBlockType[]
 ).filter((type) => BLOCK_META[type].addable);
@@ -328,10 +139,41 @@ function transactionalBlocks(): DocumentBlock[] {
 }
 
 /**
+ * Lets the line table's item text wrap onto as many lines as it needs, for a
+ * document whose line description must print in full rather than end in an
+ * ellipsis.
+ */
+function withWrappedLineItems(blocks: DocumentBlock[]): DocumentBlock[] {
+  return blocks.map((block) =>
+    block.type === "lineItems"
+      ? {
+          ...block,
+          options: { ...DEFAULT_LINE_ITEMS_OPTIONS, textOverflow: "wrap" }
+        }
+      : block
+  );
+}
+
+/**
  * Layout for a return document (RMA / supplier return): transactional chrome
  * but no summary block — the line-items table carries its own total row.
  */
 function returnOrderBlocks(): DocumentBlock[] {
+  return [
+    { id: "header", type: "header", visible: true },
+    { id: "parties", type: "parties", visible: true },
+    { id: "lineItems", type: "lineItems", visible: true },
+    { id: "notes", type: "notes", visible: true },
+    { id: "terms", type: "terms", visible: true }
+  ];
+}
+
+/**
+ * Layout for a purchasing RFQ, read as a letter: letterhead, the request,
+ * the items, the sign-off (notes block), then the terms. No summary block —
+ * nothing is priced; the supplier quotes in their own format.
+ */
+function rfqBlocks(): DocumentBlock[] {
   return [
     { id: "header", type: "header", visible: true },
     { id: "parties", type: "parties", visible: true },
@@ -382,6 +224,20 @@ function jobTravelerBlocks(): DocumentBlock[] {
   ];
 }
 
+/** Production Record: letterhead, identification, the five tables, sign-off. */
+function productionRecordBlocks(): DocumentBlock[] {
+  return [
+    { id: "header", type: "header", visible: true },
+    { id: "recordIdentification", type: "recordIdentification", visible: true },
+    { id: "recordMaterials", type: "recordMaterials", visible: true },
+    { id: "recordSteps", type: "recordSteps", visible: true },
+    { id: "recordScrap", type: "recordScrap", visible: true },
+    { id: "recordOutput", type: "recordOutput", visible: true },
+    { id: "recordPurchases", type: "recordPurchases", visible: true },
+    { id: "recordSignOff", type: "recordSignOff", visible: true }
+  ];
+}
+
 /**
  * Tracking label: per-field elements stacked vertically inside each label tile.
  * No header/footer chrome belongs to the label body itself.
@@ -403,7 +259,7 @@ function labelBlocks(): DocumentBlock[] {
       type: "labelBarcode",
       visible: true,
       symbology: "qrcode",
-      value: "{label.trackedEntityId}",
+      value: "{label.travelerUrl}",
       placement: "right"
     },
     {
@@ -436,7 +292,9 @@ export const DEFAULT_TEMPLATES: Record<DocumentTemplateType, DocumentTemplate> =
     salesInvoice: {
       formatVersion: CURRENT_TEMPLATE_FORMAT_VERSION,
       documentType: "salesInvoice",
-      blocks: transactionalBlocks(),
+      // An invoice line's description is the whole story of what is billed —
+      // a rental or contract period, its days and rate.
+      blocks: withWrappedLineItems(transactionalBlocks()),
       theme: { ...DEFAULT_THEME },
       settings: { ...DEFAULT_DOCUMENT_SETTINGS },
       headerSectionId: BUILT_IN_SECTION_IDS.header,
@@ -463,7 +321,12 @@ export const DEFAULT_TEMPLATES: Record<DocumentTemplateType, DocumentTemplate> =
     purchaseOrder: {
       formatVersion: CURRENT_TEMPLATE_FORMAT_VERSION,
       documentType: "purchaseOrder",
-      blocks: transactionalBlocks(),
+      // A purchase order line's description is what the supplier makes or
+      // ships to: dimensions, finish, certificates.
+      blocks: withWrappedLineItems([
+        ...transactionalBlocks(),
+        { id: "approval", type: "approval", visible: true }
+      ]),
       theme: { ...DEFAULT_THEME },
       settings: { ...DEFAULT_DOCUMENT_SETTINGS },
       headerSectionId: BUILT_IN_SECTION_IDS.header,
@@ -473,6 +336,15 @@ export const DEFAULT_TEMPLATES: Record<DocumentTemplateType, DocumentTemplate> =
       formatVersion: CURRENT_TEMPLATE_FORMAT_VERSION,
       documentType: "purchaseReturnOrder",
       blocks: returnOrderBlocks(),
+      theme: { ...DEFAULT_THEME },
+      settings: { ...DEFAULT_DOCUMENT_SETTINGS },
+      headerSectionId: BUILT_IN_SECTION_IDS.header,
+      footerSectionId: BUILT_IN_SECTION_IDS.footer
+    },
+    purchasingRfq: {
+      formatVersion: CURRENT_TEMPLATE_FORMAT_VERSION,
+      documentType: "purchasingRfq",
+      blocks: rfqBlocks(),
       theme: { ...DEFAULT_THEME },
       settings: { ...DEFAULT_DOCUMENT_SETTINGS },
       headerSectionId: BUILT_IN_SECTION_IDS.header,
@@ -514,6 +386,15 @@ export const DEFAULT_TEMPLATES: Record<DocumentTemplateType, DocumentTemplate> =
       headerSectionId: BUILT_IN_SECTION_IDS.header,
       footerSectionId: BUILT_IN_SECTION_IDS.footer
     },
+    productionRecord: {
+      formatVersion: CURRENT_TEMPLATE_FORMAT_VERSION,
+      documentType: "productionRecord",
+      blocks: productionRecordBlocks(),
+      theme: { ...DEFAULT_THEME },
+      settings: { ...DEFAULT_DOCUMENT_SETTINGS },
+      headerSectionId: BUILT_IN_SECTION_IDS.header,
+      footerSectionId: BUILT_IN_SECTION_IDS.footer
+    },
     issue: {
       formatVersion: CURRENT_TEMPLATE_FORMAT_VERSION,
       documentType: "issue",
@@ -536,9 +417,6 @@ export const DEFAULT_TEMPLATES: Record<DocumentTemplateType, DocumentTemplate> =
       footerSectionId: null
     }
   };
-
-/** @deprecated prefer getDefaultTemplate("salesInvoice"). Kept for callers. */
-export const DEFAULT_SALES_INVOICE_TEMPLATE = DEFAULT_TEMPLATES.salesInvoice;
 
 export function getDefaultTemplate(
   documentType: DocumentTemplateType
@@ -565,6 +443,43 @@ function migrateBlocks(
   _from: number
 ): DocumentBlock[] {
   return blocks;
+}
+
+/**
+ * The Summary prints the Line Items table's totals, and the editor shows it as
+ * part of that table, so it always sits directly after it. Blocks are stored
+ * flat, so moving one past Line Items could otherwise land it between the two.
+ */
+export function keepSummaryWithLineItems<B extends { type: string }>(
+  blocks: B[]
+): B[] {
+  const summary = blocks.find((block) => block.type === "summary");
+  if (!summary || !blocks.some((block) => block.type === "lineItems")) {
+    return blocks;
+  }
+  return blocks
+    .filter((block) => block !== summary)
+    .flatMap((block) =>
+      block.type === "lineItems" ? [block, summary] : [block]
+    );
+}
+
+/**
+ * Each block whose place is fixed, back in it: a `staysUnderHeader` block right
+ * after the header, the Summary under the Line Items.
+ */
+export function withFixedPlaces<B extends { type: DocumentBlockType }>(
+  blocks: B[]
+): B[] {
+  const pinned = blocks.filter((b) => BLOCK_META[b.type].staysUnderHeader);
+  if (pinned.length === 0) return keepSummaryWithLineItems(blocks);
+  const rest = blocks.filter((b) => !pinned.includes(b));
+  const at = rest.findIndex((b) => b.type === "header") + 1;
+  return keepSummaryWithLineItems([
+    ...rest.slice(0, at),
+    ...pinned,
+    ...rest.slice(at)
+  ]);
 }
 
 /**
@@ -618,12 +533,21 @@ export function resolveTemplate(
   const present = new Set(storedBlocks.map((b) => b.type));
   const missingBuiltIns = fallback.blocks
     .filter((b) => BLOCK_META[b.type].isBuiltIn && !present.has(b.type))
-    .map((b) => ({ ...b, visible: false }));
+    .map((b) => ({
+      ...b,
+      visible: b.visible && !!BLOCK_META[b.type].showWhenAppended
+    }));
+  // A block the editor offers no switch for always prints, whatever a crafted save stored.
+  const blocks = [...storedBlocks, ...missingBuiltIns].map((b) =>
+    BLOCK_META[b.type]?.hideable === false && !b.visible
+      ? { ...b, visible: true }
+      : b
+  );
 
   return {
     formatVersion,
     documentType,
-    blocks: [...storedBlocks, ...missingBuiltIns],
+    blocks: withFixedPlaces(blocks),
     theme,
     settings,
     headerSectionId,
@@ -690,6 +614,8 @@ export interface DocumentCatalogEntry {
    * only (no accent bar); omitted = none (labels, fixed-palette internal docs).
    */
   themeColors?: "full" | "text";
+  /** The document prints its values from code as recorded, so the editor offers no value to change. */
+  valuesAsRecorded?: true;
 }
 
 export const DOCUMENT_CATALOG: DocumentCatalogEntry[] = [
@@ -718,6 +644,13 @@ export const DOCUMENT_CATALOG: DocumentCatalogEntry[] = [
     type: "salesReturnOrder",
     label: "RMA",
     group: "Sales",
+    supported: true,
+    themeColors: "full"
+  },
+  {
+    type: "purchasingRfq",
+    label: "Request for Quote",
+    group: "Purchasing",
     supported: true,
     themeColors: "full"
   },
@@ -756,6 +689,13 @@ export const DOCUMENT_CATALOG: DocumentCatalogEntry[] = [
     supported: true
   },
   {
+    type: "productionRecord",
+    label: "Production Record",
+    group: "Production",
+    supported: true,
+    valuesAsRecorded: true
+  },
+  {
     type: "issue",
     label: "Issue",
     group: "Quality",
@@ -784,6 +724,11 @@ export function extensionSupport(documentType: string): ExtensionSupport {
     DOCUMENT_CATALOG.find((entry) => entry.type === documentType)?.extensions ??
     "all"
   );
+}
+
+export function printsValuesAsRecorded(documentType: string): boolean {
+  return !!DOCUMENT_CATALOG.find((entry) => entry.type === documentType)
+    ?.valuesAsRecorded;
 }
 
 /**

@@ -18,7 +18,8 @@ const HandlerTypeSchema = z.enum([
   "SYNC",
   "SEARCH",
   "AUDIT",
-  "EMBEDDING"
+  "EMBEDDING",
+  "ISSUE_SYNC"
 ]);
 
 export const EventSchema = z.discriminatedUnion("operation", [
@@ -64,7 +65,6 @@ export type HandlerType = z.infer<typeof HandlerTypeSchema>;
 export type QueueMessage = z.infer<typeof QueueMessageSchema>;
 export type Operation = z.infer<typeof OperationSchema>;
 
-// The Main Subscription Schema
 export const CreateSubscriptionSchema = z.object({
   name: z.string().min(1, "Name is required"),
   // The table name in your database
@@ -88,7 +88,6 @@ export const CreateSubscriptionSchema = z.object({
 
 export type CreateSubscriptionParams = z.input<typeof CreateSubscriptionSchema>;
 
-// Return type for subscription creation
 export type SubscriptionResult = {
   id: string;
   name: string;

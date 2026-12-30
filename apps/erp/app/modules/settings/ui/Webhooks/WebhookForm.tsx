@@ -30,6 +30,7 @@ import { usePermissions } from "~/hooks";
 import { path } from "~/utils/path";
 import { webhookValidator } from "../../settings.models";
 import type { getWebhookTables } from "../../settings.service";
+import WebhookSigningSecret from "./WebhookSigningSecret";
 
 type WebhookFormProps = {
   initialValues: z.infer<typeof webhookValidator>;
@@ -60,8 +61,8 @@ const WebhookForm = ({
 
   const isEditing = initialValues.id !== undefined;
   const isDisabled = isEditing
-    ? !permissions.can("update", "parts")
-    : !permissions.can("create", "parts");
+    ? !permissions.has({ "settings.webhooks": "Edit" })
+    : !permissions.has({ "settings.webhooks": "Create" });
 
   return (
     <Drawer
@@ -128,6 +129,13 @@ const WebhookForm = ({
                 label={t`Webhook URL`}
                 helperText={t`The endpoint that receives a POST request with the updated data when the table is updated`}
               />
+
+              {isEditing && (
+                <WebhookSigningSecret
+                  webhookId={initialValues.id!}
+                  isDisabled={!permissions.has({ "settings.webhooks": "Edit" })}
+                />
+              )}
 
               <Separator />
 

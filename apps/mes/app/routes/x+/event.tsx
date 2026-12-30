@@ -2,200 +2,108 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { assertIsPost, error } from "@carbon/auth";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
-import { validationError, validator } from "@carbon/form";
-import { serverFns } from "@carbon/server-functions";
-import { datetime } from "@carbon/utils";
-import type { ActionFunctionArgs } from "react-router";
-import { data } from "react-router";
-import { getDatabaseClient } from "~/services/database.server";
-import { productionEventValidator } from "~/services/models";
-import {
-  endProductionEvent,
-  getOperationEligibility,
-  startProductionEvent
-} from "~/services/operations.service";
-import { autoIssuePermanentTools } from "~/services/tool-life.service";
+import { holdsGate } from "@carbon/database/access";
+import { redirect } from "@carbon/utils/redirect";
+import { data, type ActionFunctionArgs } from "react-router";
+import { getDatabaseClient } from "#/services/database.server";
+import { productionEventAction } from "#/services/production-event.server";
+import { assignSerialNumberOnFirstTouch } from "#/services/serial-number.server";
+import { autoIssuePermanentTools } from "#/services/tool-life.service";
+import { path, requestReferrer } from "#/utils/path";
 
-export async function action({ request }: ActionFunctionArgs) {
-  assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {});
-
-  const formData = await request.formData();
-  const validation = await validator(productionEventValidator).validate(
-    formData
-  );
-
-  if (validation.error) {
-    return validationError(validation.error);
-  }
-
-  const {
-    id,
-    action: productionAction,
-    trackedEntityId,
-    unitIndex,
-    exclusive,
-    ...d
-  } = validation.data;
-
-  if (productionAction === "Start") {
-    // Ability gate: the shop-floor Start button posts here, so the
-    // qualification check must run on this path (not only in the
-    // start.$operationId loader)
-    const serviceRole = await getCarbonServiceRole();
-    const eligibility = await getOperationEligibility(serviceRole, {
-      operationId: d.jobOperationId,
-      employeeId: userId,
-      companyId
+export async function action(args: ActionFunctionArgs) {
+  const result = await startOrEnd(args);
+  // A press before the page hydrates submits the start/stop form as a full
+  // page POST, which would leave the operator on this resource route with a
+  // bare JSON body. Send them back to the page they came from, keeping the
+  // flash cookie, so the outcome shows as a toast there.
+  if (args.request.headers.get("Sec-Fetch-Mode") === "navigate") {
+    const headers =
+      result instanceof Response ? result.headers : result.init?.headers;
+    throw redirect(requestReferrer(args.request) ?? path.to.operations, {
+      headers
     });
-    if (!eligibility.eligible) {
-      return data(
-        {},
-        await flash(
-          request,
-          error(
-            null,
-            eligibility.reason ?? "Not qualified to start this operation"
-          )
-        )
+  }
+  return result;
+}
+
+async function startOrEnd({ request }: ActionFunctionArgs) {
+  assertIsPost(request);
+  const { client, companyId, userId, permissions } = await authorize(
+    request,
+    {}
+  );
+  const formData = await request.formData();
+  if (formData.get("action") === "Start") {
+    const jobOperationId = formData.get("jobOperationId");
+    if (typeof jobOperationId === "string" && jobOperationId) {
+      const refused = await refusePermanentToolIssue(
+        request,
+        jobOperationId,
+        userId
       );
+      if (refused) return refused;
     }
-
-    const autoIssue = await autoIssuePermanentTools(
-      serviceRole,
-      d.jobOperationId,
-      userId
-    );
-
-    if (autoIssue.error) {
-      return data(
-        {},
-        await flash(
-          request,
-          error(autoIssue.error, "Failed to auto-issue permanent tools")
-        )
-      );
-    }
-
-    const issueErrors = autoIssue.data.errors ?? [];
-    if (issueErrors.length > 0) {
-      return data(
-        {},
-        await flash(
-          request,
-          error(
-            issueErrors[0]?.message ?? "Permanent tool issue failed",
-            "Cannot start operation"
-          )
-        )
-      );
-    }
-
-    const toolSelectionWarnings = autoIssue.data.requiresSelection ?? [];
-    const toolSelectionMessage = toolSelectionWarnings[0]?.message;
-
-    // Single-phase (assembly) clocking: end any other open work type for this
-    // operator on this operation before starting, so Setup and Labor can never
-    // run simultaneously. Post each ended event so its cost still books.
-    if (exclusive === "true") {
-      const openOthers = await client
-        .from("productionEvent")
-        .select("id")
-        .eq("jobOperationId", d.jobOperationId)
-        .eq("employeeId", userId)
-        .is("endTime", null)
-        .neq("type", d.type);
-      if (openOthers.data && openOthers.data.length > 0) {
-        const endTime = datetime.timestamp();
-        for (const ev of openOthers.data) {
-          const ended = await endProductionEvent(client, {
-            id: ev.id,
-            endTime,
-            employeeId: userId
-          });
-          if (ended.data && ended.data.length > 0) {
-            await serverFns
-              .system({
-                db: getDatabaseClient(),
-                companyId,
-                userId
-              })
-              .invoke("post-production-event", {
-                productionEventId: ended.data[0].id
-              });
-          }
-        }
-      }
-    }
-    const startEvent = await startProductionEvent(
+  }
+  return productionEventAction(
+    {
       client,
-      {
-        ...d,
-        startTime: datetime.timestamp(),
-        employeeId: userId,
-        companyId,
-        createdBy: userId
-      },
-      trackedEntityId,
-      unitIndex
-    );
+      serviceRole: getCarbonServiceRole(),
+      db: getDatabaseClient,
+      permitted: async (gate) => holdsGate(permissions, gate, companyId),
+      numberUnit: assignSerialNumberOnFirstTouch
+    },
+    { request: replay(request, formData), companyId, userId }
+  );
+}
 
-    if (startEvent.error) {
-      return data(
-        {},
-        await flash(request, error(startEvent.error, "Failed to start event"))
-      );
-    }
-
+/** Permanent tools have to be issued before a Start. A failure stays on the page. */
+async function refusePermanentToolIssue(
+  request: Request,
+  jobOperationId: string,
+  userId: string
+) {
+  const autoIssue = await autoIssuePermanentTools(
+    getCarbonServiceRole(),
+    jobOperationId,
+    userId
+  );
+  if (autoIssue.error) {
     return data(
-      startEvent.data,
+      {},
       await flash(
         request,
-        success(
-          toolSelectionMessage
-            ? `Started ${d.type.toLowerCase()} operation. ${toolSelectionMessage}`
-            : `Started ${d.type.toLowerCase()} operation`
+        error(autoIssue.error, "Failed to auto-issue permanent tools")
+      )
+    );
+  }
+  const issueErrors = autoIssue.data.errors ?? [];
+  if (issueErrors.length > 0) {
+    return data(
+      {},
+      await flash(
+        request,
+        error(
+          issueErrors[0]?.message ?? "Permanent tool issue failed",
+          "Cannot start operation"
         )
       )
     );
-  } else {
-    if (!id) {
-      return data({}, await flash(request, error("No event id provided")));
-    }
-    const endEvent = await endProductionEvent(client, {
-      id,
-      endTime: datetime.timestamp(),
-      employeeId: userId
-    });
-    if (endEvent.error) {
-      return data(
-        {},
-        await flash(request, error(endEvent.error, "Failed to end event"))
-      );
-    }
-    if (endEvent.data && endEvent.data.length > 0) {
-      // Batch timers post cost at batch completion, when the aggregate event is
-      // sliced per member (batch-operations). Posting it here too would
-      // double-book the cost, so skip post-production-event for a batch event.
-      if (!endEvent.data[0].jobOperationBatchId) {
-        await serverFns
-          .system({
-            db: getDatabaseClient(),
-            companyId,
-            userId
-          })
-          .invoke("post-production-event", {
-            productionEventId: endEvent.data[0].id
-          });
-      }
-    }
-    return data(
-      endEvent.data,
-      await flash(request, success(`Ended ${d.type.toLowerCase()} operation`))
-    );
   }
+  return null;
+}
+
+function replay(request: Request, formData: FormData) {
+  const headers = new Headers(request.headers);
+  headers.delete("content-type");
+  headers.delete("content-length");
+  return new Request(request.url, {
+    method: request.method,
+    headers,
+    body: formData
+  });
 }

@@ -101,7 +101,7 @@ const TimeclocksTable = memo(
           cell: ({ row }) => (
             <DateTime
               value={row.original.lastSeenAt}
-              variant="datetime"
+              variant="absolute"
               fallback="—"
             />
           )
@@ -112,7 +112,7 @@ const TimeclocksTable = memo(
 
     const renderContextMenu = useCallback(
       (row: TimeClockDevice) => {
-        if (!permissions.can("update", "people")) return null;
+        if (!permissions.has({ "people.timecards": "Edit" })) return null;
         return (
           <>
             <MenuItem
@@ -205,7 +205,7 @@ const TimeclocksTable = memo(
               >
                 <Trans>Unmapped punches</Trans> ({unmappedCount})
               </button>
-              {permissions.can("update", "people") && (
+              {permissions.has({ "people.timecards": "Edit" }) && (
                 <Button
                   size="sm"
                   variant="secondary"
@@ -234,11 +234,11 @@ const TimeclocksTable = memo(
                       <span>
                         <span className="font-mono">{punch.enrollId}</span>
                         {" · "}
-                        <DateTime value={punch.punchedAt} variant="datetime" />
+                        <DateTime value={punch.punchedAt} variant="absolute" />
                         {" · "}
                         {punch.serialNumber}
                       </span>
-                      {permissions.can("update", "people") && (
+                      {permissions.has({ "people.timecards": "Edit" }) && (
                         <button
                           type="button"
                           className="underline"

@@ -20,7 +20,7 @@ import { usePermissions } from "~/hooks";
 import {
   abilityRecertifyValidator,
   abilityValidator
-} from "~/modules/resources";
+} from "~/modules/resources/resources.models";
 import { path } from "~/utils/path";
 
 type AbilityFormProps = {
@@ -48,8 +48,8 @@ const AbilityForm = ({
 
   const isEditing = initialValues.id !== undefined;
   const isDisabled = isEditing
-    ? !permissions.can("update", "resources")
-    : !permissions.can("create", "resources");
+    ? !permissions.has({ "resources.abilities": "Edit" })
+    : !permissions.has({ "resources.abilities": "Create" });
 
   return (
     <ModalDrawerProvider type="drawer">

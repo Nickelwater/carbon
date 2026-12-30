@@ -3,19 +3,20 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import { getApprovalRules } from "@carbon/ee/approvals.server";
-import { isUnaffectedByNavigation, redirect } from "@carbon/utils";
+import { RecordOutlet } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
-import type {
-  LoaderFunctionArgs,
-  ShouldRevalidateFunction
-} from "react-router";
-import { Outlet, useLoaderData } from "react-router";
+import type { LoaderFunctionArgs } from "react-router";
+import { useLoaderData } from "react-router";
 import { usePlanGate } from "~/hooks/usePlanGate";
-import { ApprovalRules, ApprovalRulesUpgradeOverlay } from "~/modules/settings";
+import {
+  ApprovalRules,
+  ApprovalRulesUpgradeOverlay
+} from "~/modules/settings/ui";
 import type { Handle } from "~/utils/handle";
 import { path } from "~/utils/path";
 
@@ -24,13 +25,9 @@ export const handle: Handle = {
   to: path.to.approvalRules
 };
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args) ? false : args.defaultShouldRevalidate;
-
 export async function loader({ request }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "settings",
-    role: "employee"
+  const { client, companyId } = await authorize(request, {
+    "settings.approvalRules": "View"
   });
 
   const serviceRole = getCarbonServiceRole();
@@ -83,17 +80,33 @@ export async function loader({ request }: LoaderFunctionArgs) {
     (r) => r.documentType === "inspectionDocument"
   );
 
+  const changeOrderRules = enrichedRules.filter(
+    (r) => r.documentType === "changeOrder"
+  );
+
+  const changeRequestRules = enrichedRules.filter(
+    (r) => r.documentType === "projectChangeRequest"
+  );
+
   return {
     poRules,
     qdRules,
     supplierRules,
-    idRules
+    idRules,
+    changeOrderRules,
+    changeRequestRules
   };
 }
 
 export default function ApprovalSettingsRoute() {
-  const { poRules, qdRules, supplierRules, idRules } =
-    useLoaderData<typeof loader>();
+  const {
+    poRules,
+    qdRules,
+    supplierRules,
+    idRules,
+    changeOrderRules,
+    changeRequestRules
+  } = useLoaderData<typeof loader>();
   const { isGated } = usePlanGate({ feature: "APPROVAL_RULES" });
 
   if (isGated) {
@@ -107,8 +120,10 @@ export default function ApprovalSettingsRoute() {
         qdRules={qdRules}
         supplierRules={supplierRules}
         idRules={idRules}
+        changeOrderRules={changeOrderRules}
+        changeRequestRules={changeRequestRules}
       />
-      <Outlet />
+      <RecordOutlet />
     </>
   );
 }

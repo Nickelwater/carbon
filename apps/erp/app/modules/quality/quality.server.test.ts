@@ -3,10 +3,9 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { describe, expect, it } from "vitest";
-import {
-  translateLegacyInspectionSavePayload,
-  valuateMeasurement
-} from "./quality.server";
+
+import { valuateMeasurement } from "@carbon/database/quality";
+import { translateLegacyInspectionSavePayload } from "./quality.service";
 
 const numericFeature = {
   type: "Measurement",

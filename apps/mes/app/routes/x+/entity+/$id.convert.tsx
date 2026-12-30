@@ -3,19 +3,18 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getLogger } from "@carbon/logger";
-import { serverFns } from "@carbon/server-functions";
 import type { ActionFunctionArgs } from "react-router";
 import { data } from "react-router";
-import { getDatabaseClient } from "~/services/database.server";
-import { convertEntityValidator } from "~/services/models";
+import { erpPosting } from "#/services/erp";
+import { convertEntityValidator } from "#/services/models";
 
 const log = getLogger("mes");
 
 export async function action({ request, params }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { userId, companyId } = await requirePermissions(request, {});
+  const { userId, companyId } = await authorize(request, {});
 
   const { id } = params;
   if (!id) throw new Error("Could not find id");
@@ -42,14 +41,16 @@ export async function action({ request, params }: ActionFunctionArgs) {
     newRevision: revision,
     quantity: newQuantity
   } = validation.data;
-  const convert = await serverFns
-    .system({ db: getDatabaseClient(), companyId, userId })
-    .invoke("issue", {
+  const convert = await erpPosting(
+    "issue",
+    { companyId, userId },
+    {
       type: "convertEntity",
       trackedEntityId,
       newRevision: revision,
       quantity: newQuantity
-    });
+    }
+  );
 
   if (convert.error) {
     log.error("Failed to convert entity", { error: convert.error });

@@ -17,11 +17,15 @@ import {
   reactNodeToString,
   useMount
 } from "@carbon/react";
+import { formatDate } from "@carbon/utils/date";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { useLocale } from "@react-aria/i18n";
 import type { PostgrestResponse } from "@supabase/supabase-js";
 import { useEffect, useState } from "react";
 import { LuX } from "react-icons/lu";
 import { useFetcher } from "react-router";
+import { parseRangeFilter } from "~/utils/query";
+import DateRangeFilter from "./DateRangeFilter";
 import Filter from "./Filter";
 import type { ColumnFilter } from "./types";
 import { useFilters } from "./useFilters";
@@ -69,6 +73,7 @@ type ActiveFilterProps = {
 
 const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
   const { t } = useLingui();
+  const { locale } = useLocale();
   const { hasFilter, removeKey, toggleFilter } = useFilters();
 
   const [open, setOpen] = useState(false);
@@ -99,7 +104,6 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
     }
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   useEffect(() => {
     if (
       filter.filter.type === "fetcher" &&
@@ -116,9 +120,17 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
 
       setLoading(false);
     }
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
   }, [fetcher.data, filter.filter.type]);
 
   const makeLabel = (v: string) => {
+    if (filter.filter.type === "dateRange") {
+      const { from, to } = parseRangeFilter(v);
+      return [from, to]
+        .filter((d) => d !== null)
+        .map((d) => formatDate(d, undefined, locale))
+        .join(" – ");
+    }
     const [first, ...others] = v.split(",");
     if (others && others.length > 0) {
       return `${1 + others.length} ${
@@ -135,6 +147,9 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
     }
   };
 
+  const filterName = filter.header;
+  const valueLabel = makeLabel(value);
+
   return (
     <HStack spacing={0}>
       <Button
@@ -146,7 +161,9 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
         {filter.header}
       </Button>
       <Button className="rounded-none border-l-0" size="sm" variant="secondary">
-        {operator === "eq" ? (
+        {operator === "between" ? (
+          <RangeOperator value={value} />
+        ) : operator === "eq" ? (
           <Trans>is</Trans>
         ) : operator === "in" || operator === "contains" ? (
           <Trans>is any of</Trans>
@@ -157,7 +174,11 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
-            className="rounded-none max-w-[200px]"
+            className={
+              filter.filter.type === "dateRange"
+                ? "rounded-none"
+                : "rounded-none max-w-[200px]"
+            }
             role="combobox"
             variant="secondary"
             onClick={() => {
@@ -165,13 +186,14 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
             }}
             size="sm"
           >
-            <span className="truncate">{makeLabel(value)}</span>
+            <span className="truncate">{valueLabel}</span>
           </Button>
         </PopoverTrigger>
         <PopoverContent
           align="start"
           className={
-            filter.filter.type === "custom"
+            filter.filter.type === "custom" ||
+            filter.filter.type === "dateRange"
               ? "w-auto p-0"
               : "min-w-[200px] w-[var(--radix-popover-trigger-width)] p-0"
           }
@@ -191,6 +213,10 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
                   ),
                 close: () => setOpen(false)
               })}
+            </div>
+          ) : filter.filter.type === "dateRange" ? (
+            <div className="w-auto min-w-[280px] p-2">
+              <DateRangeFilter accessorKey={filter.accessorKey} />
             </div>
           ) : (
             <Command>
@@ -227,7 +253,11 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
                       }}
                     >
                       <HStack spacing={2}>
-                        <Checkbox isChecked={isChecked} tabIndex={-1} />
+                        <Checkbox
+                          aria-hidden
+                          isChecked={isChecked}
+                          tabIndex={-1}
+                        />
                         <span>{option.label}</span>
                       </HStack>
                     </CommandItem>
@@ -239,7 +269,11 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
         </PopoverContent>
       </Popover>
       <Button
-        aria-label={t`Remove filter`}
+        aria-label={
+          valueLabel
+            ? t`Remove filter ${filterName}: ${valueLabel}`
+            : t`Remove filter ${filterName}`
+        }
         className="rounded-l-none border-l-0 px-1 w-6"
         size="sm"
         variant="secondary"
@@ -251,6 +285,12 @@ const ActiveFilter = ({ filter, operator, value }: ActiveFilterProps) => {
       </Button>
     </HStack>
   );
+};
+
+const RangeOperator = ({ value }: { value: string }) => {
+  const { from, to } = parseRangeFilter(value);
+  if (from && to) return <Trans>is between</Trans>;
+  return from ? <Trans>is on or after</Trans> : <Trans>is on or before</Trans>;
 };
 
 export default ActiveFilters;

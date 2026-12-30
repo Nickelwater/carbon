@@ -2,14 +2,14 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import type { Database } from "@carbon/database";
-import { pluckUnique } from "@carbon/utils";
+import { anyOf, ITEM_PAGES } from "@carbon/database/access";
+import { pluckUnique } from "@carbon/utils/arrays";
 import type { LoaderFunctionArgs } from "react-router";
 import type { FlatTreeItem } from "~/components/TreeView";
 import { flattenTree } from "~/components/TreeView";
-import type { Method } from "~/modules/items";
-import { getMethodTree } from "~/modules/items";
+import type { Method } from "~/modules/items/types";
 import type { BomOperation, WorkCenterRate } from "~/utils/bom";
 import {
   calculateMadePartCosts,
@@ -20,9 +20,10 @@ import {
 import { makeDurations } from "~/utils/duration";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "parts"
-  });
+  const { client, companyId, api } = await authorize(
+    request,
+    anyOf(ITEM_PAGES, "View")
+  );
 
   const { id } = params;
   const withOperations = request.url.includes("withOperations=true");
@@ -31,7 +32,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     return { data: [], error: null };
   }
 
-  const methodTree = await getMethodTree(client, id);
+  const methodTree = await api.items.getMethodTree({ makeMethodId: id });
   if (methodTree.error) {
     return { data: [], error: methodTree.error };
   }
@@ -52,7 +53,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
           "*, ...process(processName:name), ...workCenter(workCenterName:name, setupRate, laborRate, machineRate, overheadRate)"
         )
         .in("makeMethodId", makeMethodIds)
-        .eq("companyId", companyId),
+        .eq("companyId", companyId)
+        .is("methodCorrectionId", null),
       client
         .from("workCenters")
         .select(
@@ -87,6 +89,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       Database["public"]["Tables"]["methodOperation"]["Row"] & {
         processName: string;
         workCenterName: string | null;
+        setupRate: number | null;
         laborRate: number | null;
         machineRate: number | null;
         overheadRate: number | null;

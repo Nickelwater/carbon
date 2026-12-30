@@ -30,7 +30,7 @@ import {
 import { OnshapeSync } from "~/components/OnshapeSync";
 import type { FlatTreeItem } from "~/components/TreeView";
 import { useIntegrations } from "~/hooks/useIntegrations";
-import type { ItemType } from "~/modules/shared";
+import type { ItemType } from "~/modules/shared/types";
 import { path } from "~/utils/path";
 import type { MakeMethod, Method } from "../../types";
 
@@ -115,7 +115,6 @@ function ItemBoMExplorerContent({
 
   const [searchParams] = useSearchParams();
   const selectedMaterialId = searchParams.get("materialId");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   useEffect(() => {
     if (!selectedMaterialId) {
       deselectAllNodes();
@@ -133,6 +132,7 @@ function ItemBoMExplorerContent({
       );
       if (node?.id) selectNode(node?.id);
     }
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
   }, [selectedMaterialId, params.methodId]);
 
   return (

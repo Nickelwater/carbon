@@ -1,65 +1,79 @@
 # @carbon/planning
 
-Community-licensed (AGPLv3) Material Planning engines: **MRP** (Material
-Requirements Planning) and **finite scheduling** (the job scheduler). Both run
-**in-process in Node**, inside the ERP or the Inngest worker that calls them. This package
-was carved out of `@carbon/ee` so that Material Planning (Purchasing + Production
-planning screens) and the scheduler are free — no free user runs Enterprise code
-to plan materials.
+The planning engines, under AGPL: MRP, finite scheduling, and the promising reads (delivery date check, quote lead time, buildable quantity). They run in process in Node, inside the ERP or the Inngest worker that calls them.
 
-## Always
+## The rules are the test titles
 
-- MUST be **dependency-injected**: every entry point takes a caller-created
-  `Kysely` handle (and, for MRP, a service-role Supabase client). The caller
-  authenticates first; this package never constructs a DB client.
-- MUST be imported only from server contexts — route actions, `*.service.ts`,
-  `*.server.ts`, or `@carbon/jobs` handlers. **Server-only**: it pulls in
-  `pg`/Kysely, so it must never reach a browser bundle.
-- MUST reach shared DB logic through `@carbon/database` subpath barrels
-  (types → `@carbon/database`, postgres → `@carbon/database/client`,
-  `explodeBom` → `@carbon/database/mrp-engine`, plus `./methods`,
-  `./fetch-all`, `./supersession-pick`). Date/time math comes from
-  `@carbon/utils` (`datetime`); logging from `@carbon/logger`
-  (`getLogger("planning", "mrp" | "schedule")`).
+```bash
+# Unit tests beside the code: the pure engines
+cd packages/planning && pnpm exec vitest list
+# Integration tests: run on every pull request
+cd tests && pnpm exec vitest list integration/planning
+```
+
+- The database tests cover the writes, the planning lock and the races between a run and a person. One job guard is in `tests/integration/production/`.
+- The package has no browser test of its own. The screens it feeds are tested in `tests/e2e/production/scheduling.e2e.ts` (the Forecast, best case, projected finish, the Operations, Dates and People boards), and `tests/e2e/purchasing/planning.e2e.ts`, `tests/e2e/production/planning.e2e.ts` and `tests/e2e/items/supersession.e2e.ts` (Material Planning: Order, Make, Apply, Dismiss, Firm, Release from the drawer).
+- `packages/planning/src/mrp/plan-company.test.ts` is the golden test of `planCompany`. Never edit its snapshot to make a change pass.
+
+## Rules no test proves yet
+
+- An expedite what-if simulates and writes nothing (`runExpediteWhatIf`).
+- Without `deps` a run plans no group segment and writes no peg (`runMrp`, `MrpDeps`).
+- The delivery date check writes nothing; the caller stores the result (`checkDeliveryDates`).
+- The buildable read takes an item's open jobs from `job`, not from the `openProductionOrders` view, which leaves out a job made for a sales order (`loadBuildable`).
+- The worklist is written only after the plan's own transaction commits, in the same retried attempt (`generatePlanningActions`).
+
+## Where to start reading
+
+- One MRP run, load to worklist: `runMrp` (`packages/planning/src/mrp/mrp.ts`).
+- The pure plan between the loads and the writes: `planCompany` (`packages/planning/src/mrp/plan-company.ts`).
+- A run racing a person's change: `retryOnPlannedOrderChange` (`packages/planning/src/mrp/planned-order-write.ts`).
+- Scheduling a location: `runLocationSchedule` (`packages/planning/src/scheduling/run-schedule.ts`).
+- May this date be promised: `decideDeliveryDate` (`packages/planning/src/promising/delivery-date-check.ts`).
+- How many can be made now: `computeBuildable` (`packages/planning/src/promising/buildable.ts`).
+
+## Domain terms
+
+- Run — one MRP or scheduling pass. The newest run wins: a run that started before the last saved one saves nothing and returns `skipped` (`newestRunSaves`). A skipped run is a success.
+- Planning lock — the one advisory lock per company (`lockCompanyPlanning`). Every writer of a planned order or a planning action takes it first, the ERP's convert, firm, edit and apply included. Nothing locks a whole run.
+- Snapshot — the Planned and Firm orders a run read first (`readPlannedOrderSnapshot`). Each write checks them again under the lock. A change means the attempt plans again.
+- Held planned order — a Firm order, or one inside the time fence. A run never rewrites it; it counts as supply.
+- Netting segment — `planningSegmentId`. The empty string is the common segment. A project or planning group nets its own.
+- Planning action — one line of the worklist: Order, Make, Expedite, Defer, Increase, Decrease, Cancel, Overdue, Release, Transfer or Borrow. An Overdue is a change action that is never applied: an overdue order is frozen, so the planner chases it on the order. An unreleased document keeps its Release instead.
+- Injected degrade — planning groups are commercial. The pegging code stays in `@carbon/ee`; a server caller passes it in as `planningGroupMrpDeps`. This is the package's only plan gate.
+- Caller authenticates — every entry point takes a `Kysely` handle the caller made, and MRP also a service-role Supabase client. No function here checks a permission.
+- Engine time — `closeHolidays`, `downtimeOutages` and `remainingWorkHours` are exported so the ERP's capacity views count working time as the scheduler does. Do not compute them again in the app.
 
 ## Never
 
-- Never add an entitlement/plan gate here. This is CE — Material Planning is
-  ungated. (Gating lives at call sites if a feature ever needs it.)
-- Never construct a connection/pool inside this package.
+- Add an entitlement or plan gate. Material planning is free.
+- Import a `.server` module, not even with `await import()`. The ERP client graph reaches this package and the build fails. `@carbon/ee/pegging` (pure) is the one allowed import from `@carbon/ee`.
+- Construct a connection, a pool or a database client.
+- Copy the pegging code from `@carbon/ee` into this package.
+- Hold a lock across a whole run. A run needs one connection.
 
-## Validation Commands
+## How it connects
+
+- @carbon/jobs — the MRP cron and the schedule recalculation call `runMrp` and `runLocationSchedule`.
+- apps/erp — `runMRP` in `production.service.ts` is the one way the ERP reaches MRP. Sales, items, inventory and the schedule routes call the promising reads and the scheduler. The item planning chart reads `freeStockByWeek` through `loadSupplyAndDemand`, the flows and rule of the delivery date check, over every charted week where the check looks only to the item's lead time.
+- @carbon/database — the shared engine code (`explodeBom`, the planning lock, precision). Import its subpaths, never a file path.
+- @carbon/utils — date maths, planning sizing and the time fence (`isPlannedOrderHeld`), shared with the planning drawers.
+- @carbon/ee — depends on nothing here at run time except types; this package imports only its pure `pegging` module.
+
+## Typecheck
 
 ```bash
-pnpm --filter @carbon/planning test
-pnpm --filter @carbon/planning typecheck
+pnpm exec turbo run typecheck --filter=@carbon/planning
 ```
 
-## Key Exports
+## Design records
 
-Single subpath `@carbon/planning` (`./src/index.ts`):
+- MRP run, planned orders, segments, pegging: `packages/planning/docs/mrp-system.md`
+- Scheduling data model: `packages/planning/docs/scheduling-data-structures.md`
+- Supersession in MRP: `apps/erp/app/modules/items/docs/supersession-system.md`
+- Delivery date check: `.ai/specs/implemented/2026-11-10-sales-order-delivery-date-check.md`
 
-| Export | Provides |
-|--------|----------|
-| `runMrp(client, db, payload)` | Material Requirements Planning (`src/mrp/mrp.ts`) |
-| `runLocationSchedule` / `runExpediteWhatIf` | Finite scheduling — regenerate a whole location, or a simulate-only expedite what-if (`src/scheduling/run-schedule.ts`) |
-| `runQuoteLeadTimeWhatIf(params)` | Capable-to-promise for a quote line — drives the pure `WorkCenterSelector` with synthetic ops (queued vs front-of-queue contexts) per quantity, returns `QuoteLeadTimeForecast`; persists nothing (`src/scheduling/quote-lead-time.ts`) |
-| `resolveLocationWindows` / `resolveWorkCenterWindows` / `subtractIntervals` | Machine/work-center availability window resolvers (`src/scheduling/`) |
-| types (`LadderShiftRow`, `MrpPayload`, `MrpResult`, `LocationScheduleResult`, `ExpediteWhatIfResult`, `NewlyLateJob`, …) | Engine type surface |
+## Feature guides
 
-## Consumers
-
-- `@carbon/jobs` — `scheduled/mrp.ts` (`runMrp`), `tasks/recalculate.ts` &
-  `scheduled/schedule-inputs-changed.ts` (`runLocationSchedule`).
-- `apps/erp` — `production.service.ts` (dynamic imports of `runMrp` /
-  `runLocationSchedule` / `runExpediteWhatIf`), `forecast.server.ts`,
-  `routes/api+/schedule.ts`, `routes/api+/kanban.$id.tsx`,
-  `routes/x+/job+/$jobId.status.tsx`.
-
-## Cross-References
-
-- `.claude/rules/mrp-system.md` — MRP run flow and engine internals.
-- `.claude/rules/scheduling-data-structures.md` — finite scheduling data model.
-- `.claude/rules/supersession-system.md` — supersession redirects MRP consumes.
-- `packages/database/AGENTS.md` — the `@carbon/database` subpath barrels this
-  engine depends on (`./mrp-engine`, `./client`, `./methods`, …).
+- `packages/planning/docs/mrp-system.md`: MRP (Material Requirements Planning)
+- `packages/planning/docs/scheduling-data-structures.md`: Production scheduling

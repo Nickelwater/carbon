@@ -16,6 +16,7 @@ import {
   useDebounce,
   VStack
 } from "@carbon/react";
+import { getTestId } from "@carbon/testing";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useGooglePlaces } from "~/hooks/useGooglePlaces";
@@ -68,11 +69,11 @@ const AddressAutocomplete = ({
 
   const debouncedGetSuggestions = useDebounce(handleInputChange, 300);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   useEffect(() => {
     if (userInteracted) {
       debouncedGetSuggestions(value || "");
     }
+    // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
   }, [value, userInteracted]);
 
   useEffect(() => {
@@ -91,7 +92,6 @@ const AddressAutocomplete = ({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [open]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
   const handleSelect = useCallback(
     async (placeId: string) => {
       setOpen(false);
@@ -158,7 +158,10 @@ const AddressAutocomplete = ({
   );
 
   const addressAutocompleteField = (
-    <FormControl isInvalid={!!error}>
+    <FormControl
+      data-testid={getTestId("field", address1Field)}
+      isInvalid={!!error}
+    >
       <FormLabel htmlFor={address1Field} isOptional={isAddressLine1Optional}>
         <Trans>Address Line 1</Trans>
       </FormLabel>
@@ -176,7 +179,7 @@ const AddressAutocomplete = ({
             className="bg-transparent"
           />
           {open && suggestions.length > 0 && (
-            <CommandList className="absolute w-full top-10 z-[9999] rounded-md border bg-popover text-popover-foreground shadow-md p-0">
+            <CommandList className="absolute w-full top-10 max-md:top-11 z-[9999] rounded-md border bg-popover text-popover-foreground shadow-md p-0">
               <CommandEmpty>
                 {loading ? t`Loading...` : t`No addresses found`}
               </CommandEmpty>

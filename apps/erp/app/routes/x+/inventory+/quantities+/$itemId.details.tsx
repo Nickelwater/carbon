@@ -3,40 +3,37 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error, notFound } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
+import { classify } from "@carbon/database/database-error";
 import type { JSONContent } from "@carbon/react";
 import { VStack } from "@carbon/react";
-import { pluckUnique, redirect } from "@carbon/utils";
+import { pluckUnique } from "@carbon/utils/arrays";
+import { redirect } from "@carbon/utils/redirect";
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { useStorageUnits } from "~/components/Form/StorageUnit";
+import { getTrackedEntityExpirations } from "~/modules/inventory/inventory.service";
+import { InventoryDetails } from "~/modules/inventory/ui";
 import {
-  getTrackedEntityExpirations,
-  InventoryDetails
-} from "~/modules/inventory";
-import {
-  getItem,
   getItemQuantities,
   getItemShelfLife,
-  getItemStorageUnitQuantities,
   getMakeMethodById,
   getMakeMethods,
   getMethodMaterialsByMakeMethod,
   getMethodOperationsByMakeMethodId,
   getPickMethod,
   upsertPickMethod
-} from "~/modules/items";
-import { getLocationsList } from "~/modules/resources";
-import type { MethodItemType, MethodType } from "~/modules/shared";
-import { getTagsList } from "~/modules/shared";
-import { getUserDefaults } from "~/modules/users/users.server";
+} from "~/modules/items/items.service";
+import { getItemStorageUnitQuantities } from "~/modules/items/items.utils";
+import type { MethodItemType, MethodType } from "~/modules/shared/types";
+import { getUserDefaults } from "~/modules/users/users.service";
 import { useItems } from "~/stores/items";
 import { path } from "~/utils/path";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId, userId } = await requirePermissions(request, {
-    view: "inventory"
+  const { client, companyId, userId, api } = await authorize(request, {
+    "inventory.quantities": "View"
   });
 
   const { itemId } = params;
@@ -50,7 +47,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // location is, and everything else is read together.
   const [userDefaults, item, itemShelfLife, makeMethods] = await Promise.all([
     locationId ? null : getUserDefaults(client, userId, companyId),
-    getItem(client, itemId),
+    api.items.getItem({ id: itemId }),
     getItemShelfLife(client, itemId),
     getMakeMethods(client, itemId, companyId)
   ]);
@@ -70,7 +67,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   }
 
   if (!locationId) {
-    const locations = await getLocationsList(client, companyId);
+    const locations = await api.resources.getLocationsList({});
     if (locations.error || !locations.data?.length) {
       throw redirect(
         path.to.inventory,
@@ -107,7 +104,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     makeMethod
       ? getMethodOperationsByMakeMethodId(client, makeMethod.id)
       : null,
-    makeMethod ? getTagsList(client, companyId, "operation") : null
+    makeMethod ? api.shared.getTagsList({ table: "operation" }) : null
   ]);
 
   if (pickMethod.error || !pickMethod.data) {
@@ -121,7 +118,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
     if (
       insertPickMethod.error &&
-      !insertPickMethod.error.message.includes("duplicate key value")
+      classify(insertPickMethod.error)?.kind !== "duplicate"
     ) {
       throw redirect(
         path.to.inventory,
@@ -147,7 +144,10 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   if (quantities.error) {
     throw redirect(
       path.to.inventory,
-      await flash(request, error(quantities, "Failed to load part quantities"))
+      await flash(
+        request,
+        error(quantities.error, "Failed to load part quantities")
+      )
     );
   }
 
@@ -250,6 +250,7 @@ export default function ItemInventoryRoute() {
         }}
         quantities={quantities}
         storageUnits={storageUnits.options}
+        variant="quantity"
       />
     </VStack>
   );

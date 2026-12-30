@@ -23,6 +23,7 @@ import {
 import { useNavigate } from "react-router";
 import { Hyperlink, New, Table } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
+import type { InfiniteOptions } from "~/components/Table";
 import { usePermissions, useUrlParams } from "~/hooks";
 import { useCustomColumns } from "~/hooks/useCustomColumns";
 import { path } from "~/utils/path";
@@ -31,10 +32,11 @@ import type { Form } from "../../types";
 type MaterialShapesTableProps = {
   data: Form[];
   count: number;
+  infinite: InfiniteOptions;
 };
 
 const MaterialShapesTable = memo(
-  ({ data, count }: MaterialShapesTableProps) => {
+  ({ data, count, infinite }: MaterialShapesTableProps) => {
     const { t } = useLingui();
     const [params] = useUrlParams();
     const navigate = useNavigate();
@@ -61,6 +63,7 @@ const MaterialShapesTable = memo(
               </Hyperlink>
             ),
           meta: {
+            mobile: "P1",
             icon: <LuBookMarked />
           }
         },
@@ -69,6 +72,7 @@ const MaterialShapesTable = memo(
           header: t`Code`,
           cell: ({ row }) => row.original.code,
           meta: {
+            mobile: "P2",
             icon: <LuCode />
           }
         },
@@ -114,7 +118,8 @@ const MaterialShapesTable = memo(
             <MenuItem
               shortcut={MENU_ITEM_SHORTCUTS.edit}
               disabled={
-                !permissions.can("update", "parts") || row.companyId === null
+                !permissions.has({ "parts.shapes": "Edit" }) ||
+                row.companyId === null
               }
               onClick={() => {
                 navigate(
@@ -128,7 +133,8 @@ const MaterialShapesTable = memo(
             <MenuItem
               shortcut={MENU_ITEM_SHORTCUTS.delete}
               disabled={
-                !permissions.can("delete", "parts") || row.companyId === null
+                !permissions.has({ "parts.shapes": "Full" }) ||
+                row.companyId === null
               }
               destructive
               onClick={() => {
@@ -149,6 +155,7 @@ const MaterialShapesTable = memo(
     return (
       <Table<(typeof rows)[number]>
         data={data}
+        infinite={infinite}
         columns={columns}
         count={count}
         importCSV={[
@@ -158,7 +165,7 @@ const MaterialShapesTable = memo(
           }
         ]}
         primaryAction={
-          permissions.can("create", "parts") && (
+          permissions.has({ "parts.shapes": "Create" }) && (
             <New
               label={t`Material Shape`}
               to={`${path.to.newMaterialForm}?${params.toString()}`}

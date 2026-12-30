@@ -21,6 +21,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { POINTER_SENSOR_OPTIONS } from "~/utils/drag-sensors";
 import type { DragHandleBindings, ReorderableLine } from "./types";
 
 type ReorderableLineListProps<T extends ReorderableLine> = {
@@ -41,7 +42,7 @@ export function ReorderableLineList<T extends ReorderableLine>({
   renderOverlay
 }: ReorderableLineListProps<T>) {
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(PointerSensor, POINTER_SENSOR_OPTIONS),
     useSensor(KeyboardSensor)
   );
 
@@ -103,7 +104,7 @@ function SortableLineRow<T extends ReorderableLine>({
       style={style}
       className={cn(
         "w-full border-b border-border/60 bg-card",
-        "transition-[opacity,background-color] duration-150 ease",
+        "transition-[opacity,background-color] duration-150 ease-out",
         isDragging && "opacity-40 bg-muted/30"
       )}
     >

@@ -3,7 +3,7 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { Status } from "@carbon/react";
-import { JOURNAL_ENTRY_STATUS_COLOR_MAP } from "@carbon/utils";
+import { JOURNAL_ENTRY_STATUS_COLOR_MAP } from "@carbon/utils/status-colors";
 import { useLingui } from "@lingui/react/macro";
 import type { journalEntryStatuses } from "../../accounting.models";
 
@@ -20,7 +20,9 @@ const JournalEntryStatus = ({ status }: JournalEntryStatusProps) => {
   const labels: Record<(typeof journalEntryStatuses)[number], string> = {
     Draft: t`Draft`,
     Posted: t`Posted`,
-    Reversed: t`Reversed`
+    Reversed: t`Reversed`,
+    Provisional: t`Provisional`,
+    Superseded: t`Before cutover`
   };
 
   return <Status color={color}>{labels[status] ?? status}</Status>;

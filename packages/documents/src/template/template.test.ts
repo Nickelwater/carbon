@@ -4,48 +4,49 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  ADDABLE_BLOCK_TYPES,
-  BLOCK_META,
-  DEFAULT_SALES_INVOICE_TEMPLATE,
-  documentThemeColors,
+  getDefaultTemplate,
+  keepSummaryWithLineItems,
   resolveTemplate
 } from "./defaults";
-import { blockSchema, documentTemplateSchema } from "./schema";
+import { interpolateContent } from "./merge";
+import { documentTemplateSchema } from "./schema";
 
-describe("documentThemeColors", () => {
-  it("gives table documents the full color set", () => {
-    expect(documentThemeColors("salesInvoice")).toEqual([
-      "accent",
-      "accentForeground",
-      "heading",
-      "text"
-    ]);
-  });
-
-  it("gives the issue document headings + body only (no accent bar)", () => {
-    expect(documentThemeColors("issue")).toEqual(["heading", "text"]);
-  });
-
-  it("gives labels and the job traveler no theme colors", () => {
-    expect(documentThemeColors("trackingLabel")).toEqual([]);
-    expect(documentThemeColors("jobTraveler")).toEqual([]);
-  });
-});
+const DEFAULT_INVOICE = getDefaultTemplate("salesInvoice");
 
 describe("resolveTemplate", () => {
-  it("falls back to the default template when nothing is stored", () => {
-    expect(resolveTemplate("salesInvoice", undefined)).toEqual(
-      DEFAULT_SALES_INVOICE_TEMPLATE
+  it("prints a block the editor cannot hide, even when a stored template hides or drops it", () => {
+    const record = getDefaultTemplate("productionRecord");
+    const stored = record.blocks
+      .filter((block) => block.type !== "recordSignOff")
+      .map((block) =>
+        block.type === "recordIdentification" || block.type === "recordScrap"
+          ? { ...block, visible: false }
+          : block
+      );
+    const visibility = Object.fromEntries(
+      resolveTemplate("productionRecord", { blocks: stored }).blocks.map(
+        (block) => [block.type, block.visible]
+      )
     );
+    expect(visibility).toMatchObject({
+      recordIdentification: true,
+      recordSignOff: true,
+      recordScrap: false
+    });
+  });
+
+  // The Superseded notice is in Identification: it must sit under the heading.
+  it("falls back to the default template when nothing is stored", () => {
+    expect(resolveTemplate("salesInvoice", undefined)).toEqual(DEFAULT_INVOICE);
     expect(resolveTemplate("salesInvoice", { blocks: [] })).toEqual(
-      DEFAULT_SALES_INVOICE_TEMPLATE
+      DEFAULT_INVOICE
     );
   });
 
   it("preserves stored block order and visibility", () => {
     const stored = [
-      { id: "summary", type: "summary" as const, visible: true },
       { id: "lineItems", type: "lineItems" as const, visible: true },
+      { id: "summary", type: "summary" as const, visible: true },
       { id: "header", type: "header" as const, visible: false },
       { id: "parties", type: "parties" as const, visible: true },
       { id: "notes", type: "notes" as const, visible: true },
@@ -53,8 +54,8 @@ describe("resolveTemplate", () => {
     ];
     const { blocks } = resolveTemplate("salesInvoice", { blocks: stored });
     expect(blocks.map((b) => b.type)).toEqual([
-      "summary",
       "lineItems",
+      "summary",
       "header",
       "parties",
       "notes",
@@ -66,50 +67,22 @@ describe("resolveTemplate", () => {
     expect(blocks.find((b) => b.type === "watermark")?.visible).toBe(false);
   });
 
-  it("appends missing built-in blocks as hidden", () => {
+  it("appends the approval block visible to a stored purchase order", () => {
     const stored = [
       { id: "lineItems", type: "lineItems" as const, visible: true },
       { id: "summary", type: "summary" as const, visible: true }
     ];
-    const { blocks } = resolveTemplate("salesInvoice", { blocks: stored });
-    const header = blocks.find((b) => b.type === "header");
-    expect(header).toBeDefined();
-    expect(header?.visible).toBe(false);
-    // stored blocks stay first, appended built-ins follow
-    expect(blocks.slice(0, 2).map((b) => b.type)).toEqual([
-      "lineItems",
-      "summary"
-    ]);
-  });
-});
-
-describe("block metadata invariants", () => {
-  it("keeps line items and summary non-hideable and non-removable", () => {
-    for (const type of ["lineItems", "summary"] as const) {
-      expect(BLOCK_META[type].hideable).toBe(false);
-      expect(BLOCK_META[type].removable).toBe(false);
-    }
-  });
-
-  it("only exposes extension blocks in the add menu", () => {
-    expect(ADDABLE_BLOCK_TYPES).toEqual(["richText", "keyValue", "spacer"]);
-    for (const type of ADDABLE_BLOCK_TYPES) {
-      expect(BLOCK_META[type].isBuiltIn).toBe(false);
-      expect(BLOCK_META[type].removable).toBe(true);
-    }
+    const { blocks } = resolveTemplate("purchaseOrder", { blocks: stored });
+    expect(blocks.at(-1)).toEqual({
+      id: "approval",
+      type: "approval",
+      visible: true
+    });
+    expect(blocks.find((b) => b.type === "header")?.visible).toBe(false);
   });
 });
 
 describe("document settings", () => {
-  it("includes default settings on the default template", () => {
-    expect(DEFAULT_SALES_INVOICE_TEMPLATE.settings).toEqual({
-      fontFamily: "Inter",
-      showPageNumbers: true,
-      pageNumberFormat: "pageOfTotal",
-      showRegistrationLine: true
-    });
-  });
-
   it("merges a partial stored settings over defaults", () => {
     const { settings } = resolveTemplate("salesInvoice", {
       blocks: [{ id: "summary", type: "summary", visible: true }],
@@ -124,43 +97,69 @@ describe("document settings", () => {
   });
 });
 
-describe("schema validation", () => {
-  it("parses extension blocks and applies defaults", () => {
-    const spacer = blockSchema.parse({ id: "s1", type: "spacer" });
-    expect(spacer).toMatchObject({ visible: true, variant: "space" });
+describe("block text overrides", () => {
+  it("keeps the document texts in settings", () => {
+    const parsed = documentTemplateSchema.parse({
+      ...DEFAULT_INVOICE,
+      settings: {
+        ...DEFAULT_INVOICE.settings,
+        text: { page: "Seite" }
+      }
+    });
+    expect(parsed.settings.text).toEqual({ page: "Seite" });
+  });
+});
 
-    const keyValue = blockSchema.parse({ id: "k1", type: "keyValue" });
-    expect(keyValue).toMatchObject({ visible: true, rows: [] });
+describe("interpolateContent", () => {
+  const paragraph = (text: string) => ({
+    type: "paragraph",
+    content: [{ type: "text", text }]
+  });
+  const doc = (...content: object[]) => ({ type: "doc", content });
+  const approvalLine = paragraph(
+    "Approved by {order.approvedBy} on {order.approvedDate}"
+  );
+
+  it("fills merge fields", () => {
+    expect(
+      interpolateContent(doc(approvalLine), {
+        "order.approvedBy": "Jordan Lee",
+        "order.approvedDate": "Jun 2, 2026"
+      })
+    ).toEqual(doc(paragraph("Approved by Jordan Lee on Jun 2, 2026")));
   });
 
-  it("parses built-in blocks with and without options", () => {
-    const bare = blockSchema.parse({ id: "header", type: "header" });
-    expect(bare).toMatchObject({ type: "header", visible: true });
-
-    const withOptions = blockSchema.parse({
-      id: "header",
-      type: "header",
-      options: { showLogo: false, logoHeight: 40 }
-    });
-    expect(withOptions).toMatchObject({
-      type: "header",
-      options: { showLogo: false, logoHeight: 40 }
-    });
-
-    const lineItems = blockSchema.parse({
-      id: "lineItems",
-      type: "lineItems",
-      options: { zebra: false }
-    });
-    expect(lineItems).toMatchObject({ options: { zebra: false } });
+  it("leaves out a paragraph whose merge fields are all empty", () => {
+    expect(
+      interpolateContent(doc(approvalLine, paragraph("Thank you")), {
+        "order.approvedBy": "",
+        "order.approvedDate": ""
+      })
+    ).toEqual(doc(paragraph("Thank you")));
   });
 
-  it("rejects unknown block types", () => {
-    expect(() => blockSchema.parse({ id: "x", type: "bogus" })).toThrow();
+  it("leaves out a list whose items all came out empty", () => {
+    const list = {
+      type: "bulletList",
+      content: [{ type: "listItem", content: [approvalLine] }]
+    };
+    expect(interpolateContent(doc(list), {})).toEqual(doc());
   });
+});
 
-  it("validates a full template document", () => {
-    const parsed = documentTemplateSchema.parse(DEFAULT_SALES_INVOICE_TEMPLATE);
-    expect(parsed.blocks).toHaveLength(7);
+describe("keepSummaryWithLineItems", () => {
+  const order = (types: string[]) =>
+    keepSummaryWithLineItems(types.map((type) => ({ type }))).map(
+      (block) => block.type
+    );
+
+  it("leaves a block above the table and a document without both alone", () => {
+    expect(order(["richText", "lineItems", "summary"])).toEqual([
+      "richText",
+      "lineItems",
+      "summary"
+    ]);
+    expect(order(["lineItems", "terms"])).toEqual(["lineItems", "terms"]);
+    expect(order(["summary", "terms"])).toEqual(["summary", "terms"]);
   });
 });

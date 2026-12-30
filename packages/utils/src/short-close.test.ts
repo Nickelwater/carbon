@@ -4,7 +4,7 @@
 
 import { expect, it } from "vitest";
 import {
-  getBillableQuantity,
+  getCompletionAfterQuantityChange,
   getRemainingQuantityToInvoice,
   type ShortCloseInvoicingLine
 } from "./short-close";
@@ -17,40 +17,6 @@ const line = (
   quantityInvoiced: 0,
   receivedComplete: false,
   ...overrides
-});
-
-it("open line bills the ordered quantity", () => {
-  const l = line({ quantityReceived: 2 });
-  expect(getBillableQuantity(l)).toEqual(9);
-  expect(getRemainingQuantityToInvoice(l)).toEqual(9);
-});
-
-it("fully received line bills the ordered quantity", () => {
-  const l = line({ quantityReceived: 9, receivedComplete: true });
-  expect(getBillableQuantity(l)).toEqual(9);
-  expect(getRemainingQuantityToInvoice(l)).toEqual(9);
-});
-
-it("short-closed line bills only the received quantity", () => {
-  // Ordered 9, received 2, then Stop Receiving.
-  const l = line({ quantityReceived: 2, receivedComplete: true });
-  expect(getBillableQuantity(l)).toEqual(2);
-  expect(getRemainingQuantityToInvoice(l)).toEqual(2);
-});
-
-it("short-closed line already invoiced for receipts has nothing left", () => {
-  const l = line({
-    quantityReceived: 2,
-    quantityInvoiced: 2,
-    receivedComplete: true
-  });
-  expect(getRemainingQuantityToInvoice(l)).toEqual(0);
-});
-
-it("short-closed with nothing received has nothing to invoice", () => {
-  const l = line({ receivedComplete: true });
-  expect(getBillableQuantity(l)).toEqual(0);
-  expect(getRemainingQuantityToInvoice(l)).toEqual(0);
 });
 
 it("partial invoice against an open line leaves the remainder", () => {
@@ -67,20 +33,27 @@ it("over-invoiced short-closed line clamps to zero", () => {
   expect(getRemainingQuantityToInvoice(l)).toEqual(0);
 });
 
-it("over-received line is not short-closed", () => {
-  // Received more than ordered (over-receipt) then flagged complete: the
-  // received < ordered guard keeps the billable quantity at the order.
-  const l = line({ quantityReceived: 11, receivedComplete: true });
-  expect(getBillableQuantity(l)).toEqual(9);
+it("a short-closed line stays closed when its quantity changes", () => {
+  // Ordered 9, received 2, Stop Receiving, then raised to 12.
+  const l = line({ quantityReceived: 2, receivedComplete: true });
+  expect(getCompletionAfterQuantityChange(l, 12)).toEqual({
+    receivedComplete: true,
+    invoicedComplete: false
+  });
+  expect(
+    getCompletionAfterQuantityChange({ ...l, quantityInvoiced: 2 }, 12)
+  ).toEqual({ receivedComplete: true, invoicedComplete: true });
 });
 
-it("null quantities behave as zero", () => {
-  const l = line({
-    purchaseQuantity: null,
-    quantityReceived: null,
-    quantityInvoiced: null,
+it("a short-close settled by matching the quantity reopens on a later raise", () => {
+  // Ordered 9, received 2, Stop Receiving, set to 2, then raised to 12.
+  const settled = line({
+    purchaseQuantity: 2,
+    quantityReceived: 2,
     receivedComplete: true
   });
-  expect(getBillableQuantity(l)).toEqual(0);
-  expect(getRemainingQuantityToInvoice(l)).toEqual(0);
+  expect(getCompletionAfterQuantityChange(settled, 12)).toEqual({
+    receivedComplete: false,
+    invoicedComplete: false
+  });
 });

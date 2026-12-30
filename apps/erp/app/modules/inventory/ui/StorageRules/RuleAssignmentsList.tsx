@@ -22,7 +22,7 @@ import {
   Thead,
   Tr
 } from "@carbon/react";
-import type { TransactionSurface } from "@carbon/utils";
+import type { TransactionSurface } from "@carbon/utils/rules";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMemo } from "react";
 import { LuLibrary, LuPlus, LuShieldCheck, LuTrash } from "react-icons/lu";
@@ -108,11 +108,6 @@ const UNASSIGN_PATH = {
   workCenter: path.to.storageRuleUnassignWorkCenter
 };
 
-const PERM_MODULE: Record<TargetType, "parts" | "resources"> = {
-  item: "parts",
-  workCenter: "resources"
-};
-
 export default function RuleAssignmentsList({
   targetType,
   targetId,
@@ -124,9 +119,9 @@ export default function RuleAssignmentsList({
   const permissions = usePermissions();
   const fetcher = useFetcher();
   const { isGated } = usePlanGate({ feature: "STORAGE_RULES" });
-  const module = PERM_MODULE[targetType];
-  const canCreate = permissions.can("create", module);
-  const canDelete = permissions.can("delete", module);
+  // An assignment row sits under Storage Rules, for an item or a work center.
+  const canCreate = permissions.has({ "inventory.storageRules": "Create" });
+  const canDelete = permissions.has({ "inventory.storageRules": "Full" });
   const targetCopy = TARGET_COPY[targetType];
   const description = `Enforce constraints on ${targetCopy.surfaceBlurb} for this ${targetCopy.noun}.`;
 
@@ -162,6 +157,7 @@ export default function RuleAssignmentsList({
       <div className="flex shrink-0 items-center gap-2">
         {availableOptions.length > 0 && (
           <Combobox
+            aria-label={t`Add rule from library`}
             size="md"
             value=""
             options={availableOptions}
@@ -277,23 +273,24 @@ export default function RuleAssignmentsList({
           const isLocked = isBroadcast;
           return (
             <Tr key={a.ruleId}>
-              <Td className="whitespace-nowrap">
-                <HStack className="gap-2 items-center flex-wrap">
+              <Td className="whitespace-nowrap py-3">
+                <div className="flex flex-col items-start gap-1">
                   <Hyperlink to={path.to.storageRule(a.ruleId)}>
-                    <HStack className="gap-2 items-center">
-                      <LuShieldCheck className="text-muted-foreground shrink-0" />
+                    <span className="flex items-center gap-2">
+                      <LuShieldCheck className="size-4 shrink-0 text-muted-foreground" />
                       <span>{a.rule.name}</span>
-                    </HStack>
+                    </span>
                   </Hyperlink>
+                  {/* Indented past the icon so it sits under the name. */}
                   {isBroadcast && (
                     <Badge
                       variant="outline"
-                      className="text-[10px] uppercase tracking-wide"
+                      className="ml-6 text-[0.625rem] uppercase tracking-wide"
                     >
                       <Trans>Applies to all</Trans>
                     </Badge>
                   )}
-                </HStack>
+                </div>
               </Td>
               <Td>
                 {a.rule.severity === "error" ? (
@@ -426,6 +423,7 @@ function EmptyState({
           {availableOptions.length > 0 ? (
             <>
               <Combobox
+                aria-label={t`Add rule from library`}
                 value=""
                 options={availableOptions}
                 onChange={onAssign}

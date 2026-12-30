@@ -16,17 +16,21 @@ import {
 import { useNavigate } from "react-router";
 import { Hyperlink, New, Table } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
+import type { InfiniteOptions } from "~/components/Table";
 import { usePermissions, useUrlParams } from "~/hooks";
 import { path } from "~/utils/path";
 import { dimensionEntityTypes } from "../../accounting.models";
 import type { Dimension } from "../../types";
+import { dimensionEntityTypeLabels } from "./entityTypeLabels";
 
 type DimensionsTableProps = {
   data: Dimension[];
   count: number;
+  infinite: InfiniteOptions;
 };
 
-const DimensionsTable = memo(({ data, count }: DimensionsTableProps) => {
+const DimensionsTable = memo((props: DimensionsTableProps) => {
+  const { data, count, infinite } = props;
   const { t } = useLingui();
   const [params] = useUrlParams();
   const navigate = useNavigate();
@@ -43,18 +47,25 @@ const DimensionsTable = memo(({ data, count }: DimensionsTableProps) => {
           </Hyperlink>
         ),
         meta: {
+          mobile: "P1",
           icon: <LuBookMarked />
         }
       },
       {
         accessorKey: "entityType",
         header: t`Entity Type`,
-        cell: (item) => <Enumerable value={item.getValue<string>()} />,
+        cell: ({ row }) => (
+          <Enumerable
+            value={t(dimensionEntityTypeLabels[row.original.entityType])}
+          />
+        ),
         meta: {
+          mobile: "P3",
+          exportValue: (row) => t(dimensionEntityTypeLabels[row.entityType]),
           filter: {
             type: "static",
             options: dimensionEntityTypes.map((v) => ({
-              label: <Enumerable value={v} />,
+              label: <Enumerable value={t(dimensionEntityTypeLabels[v])} />,
               value: v
             }))
           },
@@ -87,6 +98,7 @@ const DimensionsTable = memo(({ data, count }: DimensionsTableProps) => {
           );
         },
         meta: {
+          mobile: "P2",
           icon: <LuShapes />
         }
       }
@@ -100,7 +112,7 @@ const DimensionsTable = memo(({ data, count }: DimensionsTableProps) => {
         <>
           <MenuItem
             shortcut={MENU_ITEM_SHORTCUTS.edit}
-            disabled={!permissions.can("update", "accounting")}
+            disabled={!permissions.has({ "accounting.dimensions": "Edit" })}
             onClick={() => {
               navigate(`${path.to.dimension(row.id)}?${params.toString()}`);
             }}
@@ -110,7 +122,7 @@ const DimensionsTable = memo(({ data, count }: DimensionsTableProps) => {
           </MenuItem>
           <MenuItem
             shortcut={MENU_ITEM_SHORTCUTS.delete}
-            disabled={!permissions.can("delete", "accounting")}
+            disabled={!permissions.has({ "accounting.dimensions": "Full" })}
             onClick={() => {
               navigate(
                 `${path.to.deleteDimension(row.id)}?${params.toString()}`
@@ -128,11 +140,12 @@ const DimensionsTable = memo(({ data, count }: DimensionsTableProps) => {
 
   return (
     <Table<Dimension>
+      infinite={infinite}
       data={data}
       columns={columns}
       count={count}
       primaryAction={
-        permissions.can("create", "accounting") && (
+        permissions.has({ "accounting.dimensions": "Create" }) && (
           <New label={t`Dimension`} to={`new?${params.toString()}`} />
         )
       }

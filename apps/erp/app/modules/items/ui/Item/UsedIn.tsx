@@ -3,6 +3,7 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import type { Database, Json } from "@carbon/database";
+import { anyOf, ITEM_PAGES, type PageId } from "@carbon/database/access";
 import {
   Badge,
   Count,
@@ -25,7 +26,7 @@ import {
   useDisclosure,
   VStack
 } from "@carbon/react";
-import { getReadableIdWithRevision } from "@carbon/utils";
+import { getReadableIdWithRevision } from "@carbon/utils/items";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
@@ -48,8 +49,8 @@ import { Hyperlink, MethodIcon } from "~/components";
 import { Confirm } from "~/components/Modals";
 import { LevelLine } from "~/components/TreeView";
 import { usePermissions } from "~/hooks";
-import { getNextRevision } from "~/modules/items";
-import type { ItemType } from "~/modules/shared";
+import { getNextRevision } from "~/modules/items/items.utils";
+import type { ItemType } from "~/modules/shared/types";
 import { path } from "~/utils/path";
 import type { ChangeNoticeStatus as ChangeNoticeStatusType } from "../../types";
 import ChangeNoticeStatus from "../ChangeNotice/ChangeNoticeStatus";
@@ -123,7 +124,8 @@ const USED_IN_TOOLTIPS: Partial<Record<UsedInTooltipKey, MessageDescriptor>> = {
 export type UsedInNode = {
   key: UsedInKey;
   name: string;
-  module: string;
+  /** The pages of the records listed: any one at View shows the node. */
+  pages: readonly PageId[];
   children: {
     id: string;
     documentReadableId: string;
@@ -196,6 +198,7 @@ export function UsedInTree({
               <LuSearch className="h-4 w-4" />
             </InputLeftElement>
             <Input
+              aria-label={t`Search where used`}
               placeholder={t`Search...`}
               value={filterText}
               onChange={(e) => setFilterTextInternal(e.target.value)}
@@ -209,7 +212,7 @@ export function UsedInTree({
           node={{
             key: (revisions?.[0]?.type as UsedInKey) ?? "Part",
             name: hasSizesInsteadOfRevisions ? "Sizes" : "Revisions",
-            module: "parts",
+            pages: ITEM_PAGES,
             children: revisions
           }}
           maxRevision={revisions?.[0]?.revision ?? ""}
@@ -243,7 +246,7 @@ export function UsedInTree({
  *
  * The lookup lives here rather than in the callers so that neither `UsedInItem`
  * nor `RevisionsItem` gains a hook — `UsedInItem` has a conditional early
- * return, so any hook added after it trips `useHookAtTopLevel`.
+ * return, so any hook added after it trips `react/rules-of-hooks`.
  */
 function UsedInGroupTooltip({
   tooltipKey,
@@ -309,6 +312,8 @@ export function RevisionsItem({
           tooltipKey={hasSizesInsteadOfRevisions ? "sizes" : "revisions"}
         >
           <button
+            aria-expanded={isExpanded}
+            type="button"
             className="flex h-8 cursor-pointer items-center overflow-hidden rounded-sm px-2 gap-2 text-sm hover:bg-accent w-full font-medium"
             onClick={(e) => {
               e.stopPropagation();
@@ -329,7 +334,7 @@ export function RevisionsItem({
             </div>
           </button>
         </UsedInGroupTooltip>
-        {permissions.can("create", "parts") &&
+        {permissions.has({ "parts.parts": "Create" }) &&
           (isChangeNoticeLocked ? (
             <ItemChangeNoticeLock
               changeNotices={openChangeNotices}
@@ -395,15 +400,15 @@ export function RevisionsItem({
                     />
                     <span className="truncate">{child.documentReadableId}</span>
                   </Hyperlink>
-                  {permissions.can("update", "parts") && (
+                  {permissions.has({ "parts.parts": "Edit" }) && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <IconButton
                           size="sm"
                           variant="secondary"
                           icon={<LuEllipsisVertical />}
-                          aria-label={t`Edit`}
-                          className="absolute right-2 top-1 flex-shrink-0 opacity-0 group-hover/used-in:opacity-100 data-[state=open]:opacity-100"
+                          aria-label={t`Options for ${child.documentReadableId}`}
+                          className="absolute right-2 top-1 flex-shrink-0 md:opacity-0 group-hover/used-in:opacity-100 group-focus-within/used-in:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
                         />
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
@@ -449,14 +454,15 @@ export function RevisionsItem({
         </div>
       )}
 
-      {revisionDisclosure.isOpen && selectedRevision && (
+      {selectedRevision && (
         <RevisionForm
-          initialValues={selectedRevision!}
+          initialValues={selectedRevision}
+          open={revisionDisclosure.isOpen}
           onClose={revisionDisclosure.onClose}
           hasSizesInsteadOfRevisions={hasSizesInsteadOfRevisions}
         />
       )}
-      {defaultDisclosure.isOpen && selectedRevision && (
+      {selectedRevision && (
         <Confirm
           action={path.to.defaultRevision(selectedRevision.id!)}
           confirmText={t`Make Default`}
@@ -470,11 +476,8 @@ export function RevisionsItem({
               ? t`This will replace all method materials of other sizes with this size.`
               : t`This will replace all method materials of other revisions with this revision.`
           }
-          isOpen
-          onSubmit={() => {
-            defaultDisclosure.onClose();
-            setSelectedRevision(null);
-          }}
+          isOpen={defaultDisclosure.isOpen}
+          onSubmit={defaultDisclosure.onClose}
           onCancel={defaultDisclosure.onClose}
         />
       )}
@@ -501,7 +504,7 @@ export function UsedInItem({
   );
   const permissions = usePermissions();
 
-  if (!permissions.can("view", node.module)) {
+  if (!permissions.has(anyOf(node.pages, "View"))) {
     return null;
   }
 
@@ -513,6 +516,8 @@ export function UsedInItem({
     <>
       <UsedInGroupTooltip tooltipKey={node.key}>
         <button
+          aria-expanded={isExpanded}
+          type="button"
           className="flex h-8 cursor-pointer items-center overflow-hidden rounded-sm px-2 gap-2 text-sm hover:bg-accent w-full font-medium"
           onClick={(e) => {
             e.stopPropagation();
@@ -557,7 +562,7 @@ export function UsedInItem({
                   <LevelLine isSelected={false} className="mr-2 shrink-0" />
                   {child.methodType === "Shipment" ? (
                     <LuTruck className="mr-2 shrink-0 text-indigo-600" />
-                  ) : node.module === "quality" ? (
+                  ) : node.key === "issues" || node.key === "inspections" ? (
                     <LuShieldX className="mr-2 shrink-0 text-red-600" />
                   ) : (
                     <MethodIcon
@@ -684,7 +689,9 @@ function getUseInLink(
   }
 }
 
-// Shared by four call sites (part/tool × tabbed/Buy branch) so the node shape can't drift.
+/**
+ * Shared by four call sites (part/tool × tabbed/Buy branch) so the node shape can't drift.
+ */
 export function changeNoticesUsedInNode(
   changeNotices: {
     id: string;
@@ -696,7 +703,7 @@ export function changeNoticesUsedInNode(
   return {
     key: "changeNotices",
     name,
-    module: "parts",
+    pages: ["parts.changeNotices"],
     children: changeNotices.map((cn) => ({
       id: cn.id,
       documentId: cn.id,

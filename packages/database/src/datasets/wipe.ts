@@ -26,6 +26,8 @@ const PRESERVED_TABLES = new Set([
   // Console PIN hashes belong to the employees above, not to the story
   "employeePin",
   "employeeType",
+  // The grants of the roles, people and API keys kept here
+  "permission",
   "fiscalYearSettings",
   "fixedAssetClass",
   "gaugeType",
@@ -34,11 +36,17 @@ const PRESERVED_TABLES = new Set([
   "maintenanceFailureMode",
   "nonConformanceRequiredAction",
   "nonConformanceType",
+  "pauseReason",
   "paymentTerm",
   "periodCloseTaskDefinition",
+  // Company-wide project states and labels (Settings → Projects, seeded by
+  // seed-company): configuration, like the units of measure
+  "projectLabel",
+  "projectState",
   "returnReason",
   "scrapReason",
   "sequence",
+  "supplierStage",
   "unitOfMeasure",
   "userToCompany",
   // Accounting records with trigger-enforced immutability (Posted journals
@@ -73,15 +81,23 @@ const PRESERVED_TABLES = new Set([
 ]);
 
 /**
- * MRP planning output — regenerated wholesale on the next run, and deleted
- * before the FK-nulling pass because their discriminator CHECKs cannot survive
- * it. Mirrors TRANSIENT_TABLES in packages/jobs/src/backups/schema.ts.
+ * MRP planning output — regenerated on the next run, and deleted before the
+ * FK-nulling pass because their CHECKs cannot survive it. The first four are
+ * also TRANSIENT_TABLES in packages/jobs/src/backups/schema.ts; planningAction
+ * is NOT (a backup keeps it: Dismissed and assigneeOverridden are the planner's
+ * own state), it is only transient for a dataset apply. plannedOrder is the
+ * same: a backup keeps it (a Firm row is the planner's), a dataset apply drops it.
  */
 const TRANSIENT_MRP_TABLES = [
   "demandForecastSource",
   "demandActual",
   "supplyForecast",
-  "supplyActual"
+  "supplyActual",
+  // planningAction_change_target_chk: a change action must keep its job or
+  // PO line, and the FK-nulling pass would clear jobId while jobs still exist.
+  "planningAction",
+  // plannedOrder_converted_chk: a Converted row must keep its job or PO line.
+  "plannedOrder"
 ];
 
 // Their content CHECK (imagePath OR modelUploadId) cannot survive the FK-nulling
@@ -91,6 +107,35 @@ const MODEL_SLIDE_TABLES = [
   "methodOperationStepSlide",
   "jobOperationStepSlide",
   "quoteOperationStepSlide"
+];
+
+// Other tables whose CHECK needs one of several nullable FKs to stay set, so
+// the FK-nulling pass would empty all of them and trip the CHECK. A new table
+// with a CHECK like that goes here (see packages/database/src/datasets/docs/onboarding-company-templates.md).
+const PARENT_CHECK_TABLES = [
+  // customerContractInvoiceLine_parent_check: an invoice OR a credit memo
+  "customerContractInvoiceLine",
+  // projectStockTransfer_owner_check: fromProjectId IS DISTINCT FROM
+  // toProjectId, which nulling both project FKs breaks. Its lines cascade;
+  // projectBorrow references a line with no cascade, so it goes first.
+  "projectBorrow",
+  "projectStockTransfer",
+  // trainingAssignment_training_or_name: a training OR an external name
+  "trainingAssignment",
+  // projectCostRelief_source_check: a Cost Relief schedule row OR a project
+  // close journal (journal is preserved, the schedule row is not)
+  "projectCostRelief",
+  // revenueRecognitionSchedule_lease_pairing_check: leaseId and
+  // leaseScheduleLineId are set or null together, and the FK-nulling pass
+  // nulls them one foreign key at a time. A run line references its schedule
+  // row with ON DELETE RESTRICT, so it goes first.
+  "revenueRecognitionRunLine",
+  "revenueRecognitionSchedule",
+  // shipmentFixedAssetLine_source_check: a sales order line OR a rental line
+  "shipmentFixedAssetLine",
+  // Paid requests must go before their payments; their CHECK forbids clearing
+  // paymentId, and their payment FK blocks deleting the payment first.
+  "paymentRequest"
 ];
 
 type ForeignKey = {
@@ -193,6 +238,20 @@ function deletionOrder(tables: string[], hardEdges: ForeignKey[]): string[] {
   return order;
 }
 
+/**
+ * Runs `statements` in order in one round trip. A wipe sends about a thousand,
+ * and one at a time the round trips were most of its time. One query of
+ * several statements goes by the simple protocol, which takes no parameters,
+ * so callers inline the company id with `client.escapeLiteral`. A failure is
+ * still Postgres's own, naming its table and constraint.
+ */
+async function runInOneTrip(
+  client: PoolClient,
+  statements: string[]
+): Promise<void> {
+  if (statements.length > 0) await client.query(statements.join(";\n"));
+}
+
 // Breaks every optional reference into the delete set — including the traps:
 // makeMethod.changeOrderId (ON DELETE SET NULL), item.changeOrderId,
 // job.salesOrderId, kanban.jobId, itemLedger.correctionOfItemLedgerId, and the
@@ -203,21 +262,18 @@ async function nullNullableReferences(
   fks: ForeignKey[],
   deleteSet: Set<string>
 ): Promise<number> {
-  let count = 0;
-  for (const fk of fks) {
-    if (!deleteSet.has(fk.parent)) continue;
-    if (!isNullable(fk)) continue;
-    const payload = payloadColumns(fk);
-    const assignments = payload.map((c) => `${quote(c)} = NULL`).join(", ");
-    const anySet = payload.map((c) => `${quote(c)} IS NOT NULL`).join(" OR ");
-    await client.query(
-      `UPDATE ${quote(fk.child)} SET ${assignments}
-       WHERE "companyId" = $1 AND (${anySet})`,
-      [companyId]
-    );
-    count += 1;
-  }
-  return count;
+  const company = client.escapeLiteral(companyId);
+  const updates = fks
+    .filter((fk) => deleteSet.has(fk.parent) && isNullable(fk))
+    .map((fk) => {
+      const payload = payloadColumns(fk);
+      const assignments = payload.map((c) => `${quote(c)} = NULL`).join(", ");
+      const anySet = payload.map((c) => `${quote(c)} IS NOT NULL`).join(" OR ");
+      return `UPDATE ${quote(fk.child)} SET ${assignments}
+       WHERE "companyId" = ${company} AND (${anySet})`;
+    });
+  await runInOneTrip(client, updates);
+  return updates.length;
 }
 
 // Rows a trigger forbids deleting, which the wipe would otherwise hit halfway
@@ -285,7 +341,8 @@ const DOCUMENT_JOURNAL_SOURCES = [
   "Purchase Receipt",
   "Sales Shipment",
   "Inventory Adjustment",
-  "Reimbursement"
+  "Reimbursement",
+  "Service Job"
 ];
 
 /**
@@ -316,6 +373,7 @@ async function reverseDocumentJournals(ctx: Ctx): Promise<void> {
              UNION ALL SELECT id FROM receipt WHERE "companyId" = $1
              UNION ALL SELECT id FROM shipment WHERE "companyId" = $1
              UNION ALL SELECT id FROM "reimbursement" WHERE "companyId" = $1
+             UNION ALL SELECT id FROM "serviceJob" WHERE "companyId" = $1
              UNION ALL SELECT id FROM "itemLedger" WHERE "companyId" = $1))
          -- a zero-cash payment's journal has no lines to match on
          OR j.id IN (SELECT "journalId" FROM payment WHERE "companyId" = $1)
@@ -375,10 +433,14 @@ export async function wipeCompanyBusinessData(ctx: Ctx): Promise<void> {
   // so on for jobId / demandProjectionId) over columns that are all nullable,
   // so nullNullableReferences below — which nulls every nullable FK whose
   // parent is being deleted — would violate the CHECK and abort the wipe.
-  // Deleting outright is safe and loses nothing: MRP regenerates these wholesale
-  // on its next run, which is why the backup catalog also treats them as
-  // transient (see TRANSIENT_TABLES in packages/jobs/src/backups/schema.ts).
-  for (const t of [...TRANSIENT_MRP_TABLES, ...MODEL_SLIDE_TABLES]) {
+  // Deleting outright is safe for a dataset apply: MRP regenerates these on
+  // its next run (the planner's dismissals and assignments on planningAction
+  // go with the rest of the company's data, as the apply intends).
+  for (const t of [
+    ...TRANSIENT_MRP_TABLES,
+    ...MODEL_SLIDE_TABLES,
+    ...PARENT_CHECK_TABLES
+  ]) {
     if (deleteSet.has(t)) {
       await client.query(`DELETE FROM ${quote(t)} WHERE "companyId" = $1`, [
         companyId
@@ -408,14 +470,35 @@ export async function wipeCompanyBusinessData(ctx: Ctx): Promise<void> {
   // Settlements point at their target invoice/memo through ON DELETE RESTRICT
   // foreign keys, so they must go before the invoice headers below. Payments
   // and memos go with them: both carry a customer-XOR-supplier CHECK that the
-  // FK-nulling pass would violate when it nulls the party they point at.
-  for (const t of ["invoiceSettlement", "payment", "memo"]) {
+  // FK-nulling pass would violate when it nulls the party they point at. The
+  // tax subledger goes with its documents too: their journals were voided
+  // above, so a kept ledger would report tax the GL has reversed.
+  for (const t of ["taxLedger", "invoiceSettlement", "payment", "memo"]) {
     if (deleteSet.has(t)) {
       await client.query(`DELETE FROM ${quote(t)} WHERE "companyId" = $1`, [
         companyId
       ]);
     }
   }
+
+  // Both order and line deletes update jobs; detach the line before either
+  // cascade can recheck its foreign key against an already-deleted line.
+  await client.query(
+    `UPDATE job SET "salesOrderLineId" = NULL
+     WHERE "companyId" = $1 AND "salesOrderLineId" IS NOT NULL`,
+    [companyId]
+  );
+
+  // A project job's flags need its project: job_consumeToProject_check and
+  // job_receiveToProjectStock_check both require projectId NOT NULL while a
+  // flag is set. The FK-nulling pass nulls job.projectId, so clear the flags
+  // first — otherwise a job created from a project element aborts the wipe.
+  await client.query(
+    `UPDATE job SET "consumeToProject" = FALSE, "receiveToProjectStock" = FALSE
+     WHERE "companyId" = $1
+       AND ("consumeToProject" OR "receiveToProjectStock")`,
+    [companyId]
+  );
 
   // Delete lines with check constraints that would block nulling their item FKs.
   // salesOrderLine.itemId can't be set NULL (check requires it for Part/Material/Tool/etc).
@@ -443,11 +526,13 @@ export async function wipeCompanyBusinessData(ctx: Ctx): Promise<void> {
   const hardEdges = fks.filter(
     (fk) => deleteSet.has(fk.child) && !isNullable(fk)
   );
-  for (const table of deletionOrder([...deleteSet], hardEdges)) {
-    await client.query(`DELETE FROM ${quote(table)} WHERE "companyId" = $1`, [
-      companyId
-    ]);
-  }
+  const company = client.escapeLiteral(companyId);
+  await runInOneTrip(
+    client,
+    deletionOrder([...deleteSet], hardEdges).map(
+      (table) => `DELETE FROM ${quote(table)} WHERE "companyId" = ${company}`
+    )
+  );
 
   // Customer/supplier interceptors mint an org group per partner (id = the
   // partner's id) and per type, and nothing deletes them with the owner, so the
@@ -485,8 +570,10 @@ export async function wipeCompanyBusinessData(ctx: Ctx): Promise<void> {
   await assertWipeClean(ctx, deleteSet);
 }
 
-// Fails loudly if anything survived, so a table the wipe can't reach shows up
-// as a seed error rather than as data quietly accumulating across re-runs.
+/**
+ * Fails loudly if anything survived, so a table the wipe can't reach shows up
+ * as a seed error rather than as data quietly accumulating across re-runs.
+ */
 export async function assertWipeClean(
   ctx: Ctx,
   deleteSet: Set<string>

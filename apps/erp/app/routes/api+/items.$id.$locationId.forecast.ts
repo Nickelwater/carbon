@@ -3,41 +3,51 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
+import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import type { Database } from "@carbon/database";
+import { anyOf, ITEM_PAGES } from "@carbon/database/access";
 import { consumableInWholeAssemblies } from "@carbon/database/supersession-pick";
-import { datetime } from "@carbon/utils";
+import {
+  freeStockByWeek,
+  jobCompletionDate,
+  loadSupplyAndDemand,
+  purchaseOrderLineArrivalDate,
+  supplyAndDemandKey
+} from "@carbon/planning";
+import { datetime } from "@carbon/utils/datetime";
 import type { LoaderFunctionArgs } from "react-router";
 import { data } from "react-router";
-import { mergeDemandProjections } from "~/modules/items/demand-projection";
 import {
-  getDemandForecastSources,
+  mergeDemandProjections,
   getItemDemand,
-  getItemQuantities,
-  getItemSupply,
-  getOpenJobMaterials,
-  getOpenProductionOrders,
-  getOpenPurchaseOrderLines,
-  getOpenSalesOrderLines
+  getItemNettableQuantities,
+  getOpenJobMaterials
 } from "~/modules/items/items.service";
-import { getOrCreatePeriods } from "~/modules/shared/shared.server";
-import { getLocationTimeZone } from "~/modules/shared/timezone.server";
+import { bucketSupplyByPeriod } from "~/modules/items/ui/Item/planningSupplyDemand";
+import {
+  getLocationTimeZone,
+  getOrCreatePeriods,
+  PLANNING_WEEKS
+} from "~/modules/shared/shared.service";
+import { getDatabaseClient } from "~/services/database.server";
 
 const defaultResponse = {
   demand: [],
   demandForecast: [],
   demandForecastSources: [],
   supply: [],
+  availableToPromise: [],
   periods: [],
   quantityOnHand: 0,
+  quantityNonNettable: 0,
+  quantityNettable: 0,
   openSalesOrderLines: [],
   openJobMaterials: [],
   openProductionOrders: [],
   openPurchaseOrderLines: []
 };
-
-const WEEKS_TO_FORECAST = 12 * 4;
 
 type OpenJobMaterialLine = NonNullable<
   Awaited<ReturnType<typeof getOpenJobMaterials>>["data"]
@@ -129,23 +139,24 @@ async function getRedirectedOpenJobMaterials(
 
   for (const rule of incoming.data ?? []) {
     if (!effective(rule)) continue;
-    const [predecessorLines, quantities] = await Promise.all([
+    const [predecessorLines, stock] = await Promise.all([
       getOpenJobMaterials(client, {
         itemId: rule.itemId,
         companyId,
         locationId
       }),
-      getItemQuantities(client, rule.itemId, companyId, locationId)
+      getItemNettableQuantities(client, rule.itemId, companyId, locationId)
     ]);
     if (predecessorLines.error) {
       throw new Error(predecessorLines.error.message);
     }
-    if (quantities.error) throw new Error(quantities.error.message);
+    if (stock.error) throw new Error(stock.error.message);
     const factor = Number(rule.conversionFactor ?? 1) || 1;
     const { moved } = redirectJobMaterialLines(
       predecessorLines.data ?? [],
       rule.supersessionMode,
-      Number(quantities.data?.quantityOnHand ?? 0)
+      Number(stock.data?.quantityOnHand ?? 0) -
+        Number(stock.data?.quantityNonNettable ?? 0)
     );
     for (const line of moved) {
       lines.push({
@@ -160,9 +171,10 @@ async function getRedirectedOpenJobMaterials(
 }
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "parts"
-  });
+  const { client, companyId, api } = await authorize(
+    request,
+    anyOf(ITEM_PAGES, "View")
+  );
 
   const { id: itemId, locationId } = params;
   if (!itemId) throw new Error("Could not find itemId");
@@ -171,17 +183,24 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const today = datetime.today(
     await getLocationTimeZone(client, locationId, companyId)
   );
-  const periods = await getOrCreatePeriods(today, WEEKS_TO_FORECAST);
+  const periods = await getOrCreatePeriods(
+    getDatabaseClient(),
+    companyId,
+    today,
+    PLANNING_WEEKS
+  );
+  const todayIso = today.toString();
 
   const [
     demand,
-    supply,
     quantities,
+    stock,
     openSalesOrderLines,
     openJobMaterials,
     openProductionOrders,
     openPurchaseOrderLines,
-    demandForecastSources
+    demandForecastSources,
+    freeStock
   ] = await Promise.all([
     getItemDemand(client, {
       itemId,
@@ -189,39 +208,90 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       periods: periods.map((p) => p.id ?? ""),
       companyId
     }),
-    getItemSupply(client, {
+    api.items.getItemQuantities({ itemId, locationId }),
+    getItemNettableQuantities(client, itemId, companyId, locationId),
+    api.items.getOpenSalesOrderLines({ itemId, companyId, locationId }),
+    api.items.getOpenJobMaterials({ itemId, companyId, locationId }),
+    api.items.getOpenProductionOrders({ itemId, companyId, locationId }),
+    api.items.getOpenPurchaseOrderLines({ itemId, companyId, locationId }),
+    api.items.getDemandForecastSources({
       itemId,
       locationId,
       periods: periods.map((p) => p.id ?? ""),
       companyId
     }),
-    getItemQuantities(client, itemId, companyId, locationId),
-    getOpenSalesOrderLines(client, { itemId, companyId, locationId }),
-    getOpenJobMaterials(client, { itemId, companyId, locationId }),
-    getOpenProductionOrders(client, { itemId, companyId, locationId }),
-    getOpenPurchaseOrderLines(client, { itemId, companyId, locationId }),
-    getDemandForecastSources(client, {
-      itemId,
-      locationId,
-      periods: periods.map((p) => p.id ?? ""),
-      companyId
-    })
+    // The flows the delivery date check promises against (real orders and
+    // jobs only; a planned or suggested order is not a commitment). Read as
+    // the service role, as `checkDeliveryDates` reads them: every stock stripe
+    // and project must count, and the route has already authorized the item.
+    loadSupplyAndDemand({
+      client: getCarbonServiceRole(),
+      companyId,
+      keys: [{ itemId, locationId }],
+      todayByLocation: new Map([[locationId, todayIso]]),
+      excludeSalesOrderLineIds: []
+    }).then(
+      (flows) => {
+        const data = flows.get(supplyAndDemandKey(itemId, locationId));
+        // every requested key is seeded, so a missing one is a read gone wrong
+        return data
+          ? { data, error: null as unknown }
+          : { data: null, error: new Error("No free stock entry was read") };
+      },
+      (error: unknown) => ({ data: null, error })
+    )
   ]);
 
+  // Merge planner-authored projections into the forecast series, NET of MRP
+  // forecast consumption: the planning RPCs' demand_data counts
+  // GREATEST(forecastQuantity - consumedQuantity, 0) per projection, and the
+  // chart must agree with the grid. Netting happens here, before the shared
+  // merge, so mergeDemandProjections stays a plain per-period merge.
+  const netProjections = demand.projections.map(
+    ({ consumedQuantity, ...projection }) => ({
+      ...projection,
+      forecastQuantity: Math.max(
+        (projection.forecastQuantity ?? 0) - (consumedQuantity ?? 0),
+        0
+      )
+    })
+  );
   const demandForecast = mergeDemandProjections(
     demand.forecasts,
-    demand.projections,
+    netProjections,
     periods.map((p) => p.id ?? "")
   );
 
+  // A failed read answers 500: a 200 with empty data would chart as "nothing
+  // planned" and the query would cache it as an answer.
+  const failed = async (cause: unknown, message: string) =>
+    data(defaultResponse, {
+      status: 500,
+      ...(await flash(request, error(cause, message)))
+    });
   // An item with no demand yet is not a failure: it still has stock and
   // supply to chart.
-  if (demand.error) {
-    return data(
-      defaultResponse,
-      await flash(request, error(demand.error, "Failed to load demand"))
+  if (demand.error) return failed(demand.error, "Failed to load demand");
+  // A failed stock read must not chart quarantined stock as supply.
+  if (stock.error) return failed(stock.error, "Failed to load stock");
+  // A failed supply read must not chart as "no supply".
+  if (openPurchaseOrderLines.error || openProductionOrders.error) {
+    return failed(
+      openPurchaseOrderLines.error ?? openProductionOrders.error,
+      "Failed to load supply"
     );
   }
+  // A failed read must not chart as "nothing free to promise".
+  if (freeStock.error || !freeStock.data) {
+    return failed(freeStock.error, "Failed to load free stock");
+  }
+
+  // The card shows physical on-hand; the projection starts from nettable
+  // stock, read from the same aggregate runMrp plans against.
+  const quantityOnHand = Number(quantities.data?.quantityOnHand ?? 0);
+  const quantityNonNettable = Number(stock.data?.quantityNonNettable ?? 0);
+  const quantityNettable =
+    Number(stock.data?.quantityOnHand ?? 0) - quantityNonNettable;
 
   const redirectedOpenJobMaterials = await getRedirectedOpenJobMaterials(
     client,
@@ -230,27 +300,70 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       locationId,
       companyId,
       today: today.toString(),
-      onHand: Number(quantities.data?.quantityOnHand ?? 0),
+      onHand: quantityNettable,
       lines: openJobMaterials.data ?? []
     }
   );
+
+  const purchaseOrderLines = (openPurchaseOrderLines.data ?? []).map(
+    (line) => ({
+      ...line,
+      dueDate: purchaseOrderLineArrivalDate(line, todayIso)
+    })
+  );
+  const productionOrders = (openProductionOrders.data ?? []).map((job) => ({
+    ...job,
+    completionDate: jobCompletionDate(job, todayIso)
+  }));
+
+  const supply = bucketSupplyByPeriod(
+    periods.map((p) => ({
+      id: p.id ?? "",
+      startDate: p.startDate ?? "",
+      endDate: p.endDate ?? ""
+    })),
+    todayIso,
+    [
+      ...purchaseOrderLines.map((line) => ({
+        sourceType: "Purchase Order" as const,
+        quantity: Number(line.quantity ?? 0),
+        dueDate: line.dueDate
+      })),
+      ...productionOrders.map((job) => ({
+        sourceType: "Production Order" as const,
+        quantity: Number(job.quantity ?? 0),
+        dueDate: job.completionDate
+      }))
+    ]
+  );
+
+  // Available to promise per chart week: the smallest projected balance from
+  // that week on, never below 0, so a later order's stock is never promised
+  // twice. The look-ahead runs over every charted week, where the delivery
+  // date check looks only to the item's lead time, so the chart can show
+  // less free stock than the check would still promise: a shortage far out
+  // reserves stock here that the check does not see. The weeks are the
+  // company's planning weeks, as `getOrCreatePeriods` makes them.
+  const weeks = periods.map((p) => p.startDate ?? "");
+  const free = freeStockByWeek({ ...freeStock.data, weeks, todayIso });
+  const availableToPromise = periods.map((p, index) => ({
+    periodId: p.id ?? "",
+    quantity: free[index] ?? 0
+  }));
 
   return {
     demand: demand.actuals,
     demandForecast,
     demandForecastSources: demandForecastSources.data ?? [],
-    supply: [
-      ...supply.actuals,
-      ...supply.forecasts.map((f) => ({
-        ...f,
-        actualQuantity: f.forecastQuantity
-      }))
-    ],
+    supply,
+    availableToPromise,
     periods,
-    quantityOnHand: quantities.data?.quantityOnHand ?? 0,
+    quantityOnHand,
+    quantityNonNettable,
+    quantityNettable,
     openSalesOrderLines: openSalesOrderLines.data ?? [],
     openJobMaterials: redirectedOpenJobMaterials,
-    openProductionOrders: openProductionOrders.data ?? [],
-    openPurchaseOrderLines: openPurchaseOrderLines.data ?? []
+    openProductionOrders: productionOrders,
+    openPurchaseOrderLines: purchaseOrderLines
   };
 }

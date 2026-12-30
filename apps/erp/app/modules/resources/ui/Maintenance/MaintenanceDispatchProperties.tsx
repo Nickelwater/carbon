@@ -22,10 +22,11 @@ import {
   useDisclosure,
   VStack
 } from "@carbon/react";
+import { getLocalTimeZone, toZoned } from "@internationalized/date";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { LuCopy, LuKeySquare, LuLink } from "react-icons/lu";
-import { useFetcher, useParams } from "react-router";
+import { useParams } from "react-router";
 import { z } from "zod";
 import {
   Assignee,
@@ -34,6 +35,8 @@ import {
 } from "~/components";
 import { Location, Procedure, WorkCenter } from "~/components/Form";
 import { usePermissions, useRouteData } from "~/hooks";
+import type { action as eventsAction } from "~/routes/x+/maintenance+/$dispatchId.events";
+import type { action as updateAction } from "~/routes/x+/maintenance+/update";
 import { path } from "~/utils/path";
 import { copyToClipboard } from "~/utils/string";
 import {
@@ -79,28 +82,21 @@ const MaintenanceDispatchProperties = () => {
       ? optimisticAssignment
       : (routeData?.dispatch?.assignee?.id ?? null);
 
-  const fetcher = useAction<{ error?: { message: string } }>({
-    onError: (data) => {
-      if (data?.error) {
-        toast.error(data.error.message);
-      }
+  const fetcher = useAction<typeof updateAction>({
+    onSuccess: ({ data }) => {
+      if (data?.warning) toast.error(data.warning);
     }
   });
-  const eventFetcher = useFetcher<{ error?: { message: string } }>();
-
-  useEffect(() => {
-    if (
-      eventFetcher.state === "idle" &&
-      eventFetcher.data &&
-      !eventFetcher.data.error
-    ) {
+  const eventFetcher = useAction<typeof eventsAction>({
+    onSuccess: ({ data }) => {
+      toast.success(t`Event saved`);
+      if (data && "warning" in data && typeof data.warning === "string") {
+        toast.error(data.warning);
+      }
       eventModal.onClose();
       setSelectedEvent(null);
     }
-    if (eventFetcher.data?.error) {
-      toast.error(eventFetcher.data.error.message);
-    }
-  }, [eventFetcher.state, eventFetcher.data, eventModal]);
+  });
 
   const onUpdate = useCallback(
     (field: string, value: string | null) => {
@@ -211,7 +207,7 @@ const MaintenanceDispatchProperties = () => {
           table="maintenanceDispatch"
           size="sm"
           value={assignee ?? ""}
-          isReadOnly={!permissions.can("update", "resources")}
+          isReadOnly={!permissions.has({ "resources.dispatches": "Edit" })}
         />
       </VStack>
 
@@ -225,7 +221,9 @@ const MaintenanceDispatchProperties = () => {
         className="w-full"
       >
         <Location
-          isReadOnly={isLocked || !permissions.can("update", "resources")}
+          isReadOnly={
+            isLocked || !permissions.has({ "resources.dispatches": "Edit" })
+          }
           label={t`Location`}
           name="locationId"
           inline
@@ -246,7 +244,9 @@ const MaintenanceDispatchProperties = () => {
         className="w-full"
       >
         <WorkCenter
-          isReadOnly={isLocked || !permissions.can("update", "resources")}
+          isReadOnly={
+            isLocked || !permissions.has({ "resources.dispatches": "Edit" })
+          }
           label={t`Work Center`}
           name="workCenterId"
           termId="work-center"
@@ -276,7 +276,9 @@ const MaintenanceDispatchProperties = () => {
               </div>
             )
           }))}
-          isReadOnly={isLocked || !permissions.can("update", "resources")}
+          isReadOnly={
+            isLocked || !permissions.has({ "resources.dispatches": "Edit" })
+          }
           label={t`Priority`}
           name="priority"
           inline={(value) => {
@@ -308,7 +310,9 @@ const MaintenanceDispatchProperties = () => {
             value: severity,
             label: severity
           }))}
-          isReadOnly={isLocked || !permissions.can("update", "resources")}
+          isReadOnly={
+            isLocked || !permissions.has({ "resources.dispatches": "Edit" })
+          }
           label={t`Severity`}
           name="severity"
           inline={(value) => {
@@ -340,7 +344,9 @@ const MaintenanceDispatchProperties = () => {
             value: source,
             label: <MaintenanceSource source={source} />
           }))}
-          isReadOnly={isLocked || !permissions.can("update", "resources")}
+          isReadOnly={
+            isLocked || !permissions.has({ "resources.dispatches": "Edit" })
+          }
           label={t`Source`}
           name="source"
           inline={(value) => {
@@ -368,7 +374,9 @@ const MaintenanceDispatchProperties = () => {
         className="w-full"
       >
         <Procedure
-          isReadOnly={isLocked || !permissions.can("update", "resources")}
+          isReadOnly={
+            isLocked || !permissions.has({ "resources.dispatches": "Edit" })
+          }
           label={t`Procedure`}
           name="procedureId"
           inline={(value, options) => {
@@ -396,7 +404,9 @@ const MaintenanceDispatchProperties = () => {
             value: impact,
             label: <MaintenanceOeeImpact oeeImpact={impact} />
           }))}
-          isReadOnly={isLocked || !permissions.can("update", "resources")}
+          isReadOnly={
+            isLocked || !permissions.has({ "resources.dispatches": "Edit" })
+          }
           label={t`OEE Impact`}
           name="oeeImpact"
           inline={(value) => {
@@ -428,9 +438,14 @@ const MaintenanceDispatchProperties = () => {
           name="plannedStartTime"
           label={t`Planned Start`}
           inline
-          isDisabled={!permissions.can("update", "resources") || isLocked}
+          isDisabled={
+            !permissions.has({ "resources.dispatches": "Edit" }) || isLocked
+          }
           onChange={(date) => {
-            onUpdate("plannedStartTime", date?.toString() ?? null);
+            onUpdate(
+              "plannedStartTime",
+              date ? toZoned(date, getLocalTimeZone()).toAbsoluteString() : null
+            );
           }}
         />
       </ValidatedForm>
@@ -448,9 +463,14 @@ const MaintenanceDispatchProperties = () => {
           name="plannedEndTime"
           label={t`Planned End`}
           inline
-          isDisabled={!permissions.can("update", "resources") || isLocked}
+          isDisabled={
+            !permissions.has({ "resources.dispatches": "Edit" }) || isLocked
+          }
           onChange={(date) => {
-            onUpdate("plannedEndTime", date?.toString() ?? null);
+            onUpdate(
+              "plannedEndTime",
+              date ? toZoned(date, getLocalTimeZone()).toAbsoluteString() : null
+            );
           }}
         />
       </ValidatedForm>
@@ -468,9 +488,14 @@ const MaintenanceDispatchProperties = () => {
           name="actualStartTime"
           label={t`Actual Start`}
           inline
-          isDisabled={!permissions.can("update", "resources") || isLocked}
+          isDisabled={
+            !permissions.has({ "resources.dispatches": "Edit" }) || isLocked
+          }
           onChange={(date) => {
-            onUpdate("actualStartTime", date?.toString() ?? null);
+            onUpdate(
+              "actualStartTime",
+              date ? toZoned(date, getLocalTimeZone()).toAbsoluteString() : null
+            );
           }}
         />
       </ValidatedForm>
@@ -488,9 +513,14 @@ const MaintenanceDispatchProperties = () => {
           name="actualEndTime"
           label={t`Actual End`}
           inline
-          isDisabled={!permissions.can("update", "resources") || isLocked}
+          isDisabled={
+            !permissions.has({ "resources.dispatches": "Edit" }) || isLocked
+          }
           onChange={(date) => {
-            onUpdate("actualEndTime", date?.toString() ?? null);
+            onUpdate(
+              "actualEndTime",
+              date ? toZoned(date, getLocalTimeZone()).toAbsoluteString() : null
+            );
           }}
         />
       </ValidatedForm>
@@ -512,7 +542,9 @@ const MaintenanceDispatchProperties = () => {
                 value: mode.id,
                 label: mode.name
               }))}
-              isReadOnly={isLocked || !permissions.can("update", "resources")}
+              isReadOnly={
+                isLocked || !permissions.has({ "resources.dispatches": "Edit" })
+              }
               label={t`Suspected Failure Mode`}
               name="suspectedFailureModeId"
               inline={(value) => {
@@ -545,7 +577,9 @@ const MaintenanceDispatchProperties = () => {
                 value: mode.id,
                 label: mode.name
               }))}
-              isReadOnly={isLocked || !permissions.can("update", "resources")}
+              isReadOnly={
+                isLocked || !permissions.has({ "resources.dispatches": "Edit" })
+              }
               label={t`Actual Failure Mode`}
               name="actualFailureModeId"
               inline={(value) => {
@@ -634,12 +668,16 @@ const MaintenanceDispatchProperties = () => {
                   <DateTimePicker
                     name="startTime"
                     label={t`Start Time`}
-                    isDisabled={!permissions.can("update", "resources")}
+                    isDisabled={
+                      !permissions.has({ "resources.dispatches": "Edit" })
+                    }
                   />
                   <DateTimePicker
                     name="endTime"
                     label={t`End Time`}
-                    isDisabled={!permissions.can("update", "resources")}
+                    isDisabled={
+                      !permissions.has({ "resources.dispatches": "Edit" })
+                    }
                   />
                 </VStack>
               </ModalBody>
@@ -656,7 +694,9 @@ const MaintenanceDispatchProperties = () => {
                 <Button
                   type="submit"
                   isLoading={eventFetcher.state !== "idle"}
-                  isDisabled={!permissions.can("update", "resources")}
+                  isDisabled={
+                    !permissions.has({ "resources.dispatches": "Edit" })
+                  }
                 >
                   <Trans>Save</Trans>
                 </Button>

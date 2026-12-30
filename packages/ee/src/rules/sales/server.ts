@@ -10,16 +10,18 @@
 
 import type { Database } from "@carbon/database";
 import {
+  type ItemFilter,
+  ruleAppliesToItem,
+  toItemFilter
+} from "@carbon/utils/rule-filters";
+import {
   breakQuantities,
   type CompiledRule,
   compileSalesRuleWithCache,
   evaluateRules,
-  type ItemFilter,
-  ruleAppliesToItem,
   type SalesRuleSurface,
-  toItemFilter,
   type Violation
-} from "@carbon/utils";
+} from "@carbon/utils/rules";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { companyHasFeature } from "../../plan.server";
 import { itemPostingGroupIdFromEmbed } from "../storage/context";
@@ -363,7 +365,16 @@ export async function resolveSalesOrderShipTo(
     );
   }
 
-  const shipment = shipmentRes.data;
+  return salesOrderShipTo(orderRes.data, shipmentRes.data);
+}
+
+type ShipTo = { customerId: string | null; customerLocationId: string | null };
+
+/** Where a sales order's goods go: a drop shipment's location, else the header's. */
+export function salesOrderShipTo(
+  order: ShipTo | null,
+  shipment: (ShipTo & { dropShipment: boolean | null }) | null
+): ShipTo {
   if (shipment?.dropShipment) {
     // A drop shipment's real destination is the shipment's, never the header's.
     // If it is missing we return null rather than falling back: the header
@@ -373,14 +384,68 @@ export async function resolveSalesOrderShipTo(
     // severity. (The form validator requires the pair, but the column is
     // nullable, so API and legacy rows can still reach here without it.)
     return {
-      customerId: shipment.customerId ?? orderRes.data?.customerId ?? null,
+      customerId: shipment.customerId ?? order?.customerId ?? null,
       customerLocationId: shipment.customerLocationId ?? null
     };
   }
 
   return {
-    customerId: orderRes.data?.customerId ?? null,
-    customerLocationId: orderRes.data?.customerLocationId ?? null
+    customerId: order?.customerId ?? null,
+    customerLocationId: order?.customerLocationId ?? null
+  };
+}
+
+/**
+ * Resolve the ship-to of a sales invoice's STANDALONE lines (lines with no
+ * source order): the invoice shipment's `customerLocationId`.
+ *
+ * Never the bill-to (`invoiceCustomerLocationId`) — a different address and
+ * frequently a different country, so substituting it would clear a rule that
+ * should have blocked. With no ship-to set the location is null, which flows
+ * into the engine's required-field semantics and fails closed. Order-derived
+ * lines resolve through `resolveSalesOrderShipTo` instead.
+ */
+export async function resolveSalesInvoiceShipTo(
+  client: Client,
+  invoiceId: string,
+  companyId: string
+): Promise<{ customerId: string | null; customerLocationId: string | null }> {
+  const [invoiceRes, shipmentRes] = await Promise.all([
+    client
+      .from("salesInvoice")
+      .select("customerId")
+      .eq("id", invoiceId)
+      .eq("companyId", companyId)
+      .maybeSingle(),
+    client
+      .from("salesInvoiceShipment")
+      .select("customerLocationId")
+      .eq("id", invoiceId)
+      .eq("companyId", companyId)
+      .maybeSingle()
+  ]);
+
+  // Guessing on a failed read would evaluate the wrong destination.
+  if (invoiceRes.error || shipmentRes.error) {
+    const err = invoiceRes.error ?? shipmentRes.error;
+    throw new Error(
+      `Sales rule evaluation could not resolve the ship-to for ${invoiceId}: ${
+        (err as { message?: string })?.message ?? String(err)
+      }`
+    );
+  }
+
+  return salesInvoiceShipTo(invoiceRes.data, shipmentRes.data);
+}
+
+/** Where a standalone invoice line's goods go: the invoice's ship-to, never its bill-to. */
+export function salesInvoiceShipTo(
+  invoice: { customerId: string | null } | null,
+  shipment: { customerLocationId: string | null } | null
+): ShipTo {
+  return {
+    customerId: invoice?.customerId ?? null,
+    customerLocationId: shipment?.customerLocationId ?? null
   };
 }
 
@@ -513,33 +578,25 @@ export async function evaluateSalesRulesForSalesDocument({
   // gate is the only checkpoint such an invoice ever passes. Ship-to is
   // resolved PER SOURCE ORDER: a line converted from a sales order carries
   // `salesOrderId` and resolves the real destination through that order
-  // (drop-ship included, staleness re-checked); a standalone line has no
-  // ship-to and none may be invented — the bill-to
+  // (drop-ship included, staleness re-checked); a standalone line uses the
+  // invoice's own ship-to (`salesInvoiceShipment.customerLocationId`,
+  // `resolveSalesInvoiceShipTo`). None may be invented — the bill-to
   // (`invoiceCustomerLocationId`) is a different address and frequently a
   // different country, so substituting it would clear a rule that should
-  // have blocked. A null location flows into the engine's required-field
-  // semantics ("Customer country is required" at the rule's severity), so
-  // the information-poorer path fails closed rather than open.
+  // have blocked. With no ship-to set, a null location flows into the
+  // engine's required-field semantics ("Customer country is required" at the
+  // rule's severity), so the information-poorer path fails closed.
   if (documentType === "salesInvoice") {
-    const [invoiceRes, linesRes] = await Promise.all([
-      client
-        .from("salesInvoice")
-        .select("customerId")
-        .eq("id", documentId)
-        .eq("companyId", companyId)
-        .maybeSingle(),
-      client
-        .from("salesInvoiceLine")
-        .select("id, itemId, quantity, salesOrderId")
-        .eq("invoiceId", documentId)
-        .eq("companyId", companyId)
-    ]);
+    const linesRes = await client
+      .from("salesInvoiceLine")
+      .select("id, itemId, quantity, salesOrderId")
+      .eq("invoiceId", documentId)
+      .eq("companyId", companyId);
 
     // A read error that silently yields zero lines turns the gate off.
-    if (invoiceRes.error || linesRes.error) {
-      const err = invoiceRes.error ?? linesRes.error;
+    if (linesRes.error) {
       throw new Error(
-        `Sales rule evaluation could not load sales invoice ${documentId}: ${err?.message}`
+        `Sales rule evaluation could not load sales invoice ${documentId}: ${linesRes.error.message}`
       );
     }
 
@@ -564,10 +621,7 @@ export async function evaluateSalesRulesForSalesDocument({
       [...groups].map(async ([salesOrderId, groupLines]) => {
         const shipTo = salesOrderId
           ? await resolveSalesOrderShipTo(client, salesOrderId, companyId)
-          : {
-              customerId: invoiceRes.data?.customerId ?? null,
-              customerLocationId: null
-            };
+          : await resolveSalesInvoiceShipTo(client, documentId, companyId);
         return evaluateSalesRuleLines({
           client,
           companyId,

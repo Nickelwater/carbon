@@ -3,30 +3,29 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
-import { useCloseRoute } from "@carbon/react";
-import { redirect } from "@carbon/utils";
+import { useRouteDialog } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { data } from "react-router";
-import { materialFormValidator, upsertMaterialForm } from "~/modules/items";
+import { materialFormValidator } from "~/modules/items/items.models";
+import { upsertMaterialForm } from "~/modules/items/items.service";
 import { MaterialShapeForm } from "~/modules/items/ui/MaterialShapes";
 import { setCustomFields } from "~/utils/form";
 import { getParams, path } from "~/utils/path";
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  await requirePermissions(request, {
-    create: "parts"
-  });
+  await authorize(request, { "parts.shapes": "Create" });
 
   return null;
 }
 
 export async function action({ request }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    create: "parts"
+  const { client, companyId, userId } = await authorize(request, {
+    "parts.shapes": "Create"
   });
 
   const formData = await request.formData();
@@ -38,7 +37,6 @@ export async function action({ request }: ActionFunctionArgs) {
     return validationError(validation.error);
   }
 
-  // biome-ignore lint/correctness/noUnusedVariables: suppressed due to migration
   const { id, ...rest } = validation.data;
 
   const insertMaterialForm = await upsertMaterialForm(client, {
@@ -61,10 +59,7 @@ export async function action({ request }: ActionFunctionArgs) {
   if (!materialFormId) {
     return data(
       {},
-      await flash(
-        request,
-        error(insertMaterialForm, "Failed to insert material form")
-      )
+      await flash(request, error(null, "Failed to insert material form"))
     );
   }
 
@@ -77,7 +72,7 @@ export async function action({ request }: ActionFunctionArgs) {
 }
 
 export default function NewMaterialFormsRoute() {
-  const closeRoute = useCloseRoute();
+  const dialog = useRouteDialog();
   const initialValues = {
     name: "",
     code: "",
@@ -86,7 +81,8 @@ export default function NewMaterialFormsRoute() {
 
   return (
     <MaterialShapeForm
-      onClose={() => closeRoute()}
+      open={dialog.open}
+      onClose={dialog.close}
       initialValues={initialValues}
     />
   );

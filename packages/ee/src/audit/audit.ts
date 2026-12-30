@@ -14,6 +14,7 @@ import type {
   AuditLogResponse,
   CreateAuditLogEntry
 } from "@carbon/database/audit.types";
+import { nothingWritten } from "@carbon/database/database-error";
 import {
   createEventSystemSubscription,
   deleteEventSystemSubscriptionsByName
@@ -210,7 +211,8 @@ export async function getGlobalAuditLog(
 }
 
 /**
- * Insert audit log entries (used by the audit handler task)
+ * Inserts audit log entries a service function writes itself. Tried three
+ * times while the error says nothing was written, then throws.
  */
 export async function insertAuditLogEntries(
   client: SupabaseClient,
@@ -219,19 +221,20 @@ export async function insertAuditLogEntries(
 ): Promise<number> {
   if (entries.length === 0) return 0;
 
-  const { data, error } = await (client as unknown as AuditRpcClient).rpc(
-    "insert_audit_log_batch",
-    {
-      p_company_id: companyId,
-      p_entries: entries
+  for (let attempt = 1; ; attempt++) {
+    const { data, error } = await (client as unknown as AuditRpcClient).rpc(
+      "insert_audit_log_batch",
+      {
+        p_company_id: companyId,
+        p_entries: entries
+      }
+    );
+    if (!error) return data ?? 0;
+    if (attempt === 3 || !nothingWritten(error)) {
+      throw new Error(`Failed to insert audit log entries: ${error.message}`);
     }
-  );
-
-  if (error) {
-    throw new Error(`Failed to insert audit log entries: ${error.message}`);
+    await new Promise((resolve) => setTimeout(resolve, attempt * 200));
   }
-
-  return data ?? 0;
 }
 
 /**
@@ -388,18 +391,11 @@ export async function getArchiveDownloadUrl(
 
   const { archivePath } = archive as { archivePath: string };
 
-  // Generate signed URL (1 hour expiry). New archives live in the company's
-  // own private bucket (bucket id = companyId); pre-migration archives live in
-  // the legacy shared bucket (auditConfig.archiveBucket), so fall back.
-  let { data, error } = await client.storage
+  // Generate a signed URL (1 hour expiry). Archives live in the company's
+  // own private bucket (bucket id = companyId).
+  const { data, error } = await client.storage
     .from(companyId)
     .createSignedUrl(archivePath, 3600);
-
-  if (error || !data?.signedUrl) {
-    ({ data, error } = await client.storage
-      .from(auditConfig.archiveBucket)
-      .createSignedUrl(archivePath, 3600));
-  }
 
   if (error || !data?.signedUrl) {
     throw new Error(`Failed to generate download URL: ${error?.message}`);

@@ -3,14 +3,22 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { useCarbon } from "@carbon/auth";
-import { convertKbToString, downloadUrl, storage } from "@carbon/files";
+import { pageOfTable } from "@carbon/database/access";
+import {
+  convertKbToString,
+  downloadUrl,
+  getDocumentType,
+  storage
+} from "@carbon/files";
 import { getLogger } from "@carbon/logger";
+import { useRevalidator } from "@carbon/query";
 import {
   Card,
   CardAction,
   CardContent,
   CardHeader,
   CardTitle,
+  cn,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -25,30 +33,24 @@ import {
   Th,
   Thead,
   Tr,
-  toast
+  toast,
+  toastError
 } from "@carbon/react";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { FileObject } from "@supabase/storage-js";
 import type { ChangeEvent } from "react";
 import { useCallback } from "react";
 import { LuEllipsisVertical, LuExternalLink, LuUpload } from "react-icons/lu";
-import { useFetchers, useRevalidator, useSubmit } from "react-router";
+import { useFetchers, useSubmit } from "react-router";
 import { DateTime, DocumentPreview, FileDropzone } from "~/components";
 import DocumentIcon from "~/components/DocumentIcon";
 import { useFileUpload, usePermissions, useUser } from "~/hooks";
-import type { OptimisticFileObject } from "~/modules/shared";
-import { getDocumentType } from "~/modules/shared";
+import type { OptimisticFileObject } from "~/modules/shared/types";
 import { path } from "~/utils/path";
 import { stripSpecialCharacters } from "~/utils/string";
 
 const logger = getLogger("erp", "recorddocuments");
 
-/**
- * Documents filed against a master record (a supplier or a customer as a
- * company), as opposed to a transaction. Files land in the `private` bucket
- * under `${companyId}/${bucketPrefix}/${id}`, and each upload also writes a
- * `document` row so the file is searchable in the global Documents module.
- */
 /** PDFs and images are the only types a browser reliably renders inline; for
  *  anything else a new tab would just trigger a download, so the action is hidden. */
 function isViewableInBrowser(fileName: string): boolean {
@@ -56,30 +58,42 @@ function isViewableInBrowser(fileName: string): boolean {
   return type === "PDF" || type === "Image";
 }
 
+/**
+ * Documents filed against a master record (a supplier or a customer as a
+ * company), as opposed to a transaction. Files land in the `private` bucket
+ * under `${companyId}/${bucketPrefix}/${id}`, and each upload also writes a
+ * `document` row so the file is searchable in the global Documents module.
+ * `page` is the page whose level gates upload and delete: the record table's.
+ */
+const RECORDS = {
+  Supplier: { bucketPrefix: "supplier", page: pageOfTable("supplier") },
+  Customer: { bucketPrefix: "customer", page: pageOfTable("customer") }
+} as const;
+
 type RecordDocumentsProps = {
   files: FileObject[];
   /** The record's id — becomes document.sourceDocumentId */
   id: string;
-  /** Storage prefix segment under ${companyId}/, e.g. "supplier" */
-  bucketPrefix: string;
-  /** documentSourceType value */
-  sourceDocument: "Supplier" | "Customer";
-  /** Permission module gating upload/delete */
-  module: "purchasing" | "sales";
+  /** The record's documentSourceType. */
+  record: keyof typeof RECORDS;
   isReadOnly?: boolean;
+  /**
+   * `section`: a small heading over a bordered box, as on a project's or a
+   * service order's Overview, instead of a card.
+   */
+  variant?: "card" | "section";
 };
 
 const RecordDocuments = ({
   files,
   id,
-  bucketPrefix,
-  sourceDocument,
-  module,
-  isReadOnly
+  record,
+  isReadOnly,
+  variant = "card"
 }: RecordDocumentsProps) => {
   const { t } = useLingui();
   const { canDelete, download, view, deleteAttachment, getPath, upload } =
-    useRecordDocuments({ id, bucketPrefix, sourceDocument, module });
+    useRecordDocuments({ id, record });
 
   const effectiveCanDelete = isReadOnly ? false : canDelete;
 
@@ -104,6 +118,141 @@ const RecordDocuments = ({
     a.name.localeCompare(b.name)
   ) as FileObject[];
 
+  const table = (
+    <>
+      <Table>
+        <Thead className={cn(filesToRender.length === 0 && "max-md:hidden")}>
+          <Tr>
+            <Th>
+              <Trans>Name</Trans>
+            </Th>
+            <Th>
+              <Trans>Size</Trans>
+            </Th>
+            <Th>
+              <Trans>Created</Trans>
+            </Th>
+            <Th />
+          </Tr>
+        </Thead>
+        <Tbody>
+          {filesToRender.length ? (
+            filesToRender.map((file) => (
+              <Tr key={file.id}>
+                <Td>
+                  <HStack>
+                    <DocumentIcon type={getDocumentType(file.name)} />
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      className="font-medium cursor-pointer"
+                      onClick={() => download(file)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          download(file);
+                        }
+                      }}
+                    >
+                      <DocumentPreview
+                        bucket="private"
+                        pathToFile={getPath(file)}
+                        // @ts-expect-error
+                        type={getDocumentType(file.name)}
+                      >
+                        {file.name}
+                      </DocumentPreview>
+                    </span>
+                  </HStack>
+                </Td>
+                <Td className="text-xs font-mono">
+                  {convertKbToString(
+                    Math.floor((file.metadata?.size ?? 0) / 1024)
+                  )}
+                </Td>
+                <Td className="text-xs font-mono">
+                  {file.created_at ? (
+                    <DateTime value={file.created_at} variant="date" />
+                  ) : (
+                    "--"
+                  )}
+                </Td>
+                <Td>
+                  <div className="flex justify-end gap-2">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <IconButton
+                          aria-label={t`More`}
+                          icon={<LuEllipsisVertical />}
+                          variant="secondary"
+                        />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent>
+                        {isViewableInBrowser(file.name) && (
+                          <DropdownMenuItem
+                            shortcut={MENU_ITEM_SHORTCUTS.view}
+                            onClick={() => view(file)}
+                          >
+                            <LuExternalLink className="mr-2" />
+                            <Trans>View in new tab</Trans>
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem
+                          shortcut={MENU_ITEM_SHORTCUTS.download}
+                          onClick={() => download(file)}
+                        >
+                          <Trans>Download</Trans>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          destructive
+                          disabled={!effectiveCanDelete}
+                          onClick={() => deleteAttachment(file)}
+                        >
+                          <Trans>Delete</Trans>
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                </Td>
+              </Tr>
+            ))
+          ) : (
+            <Tr>
+              <Td
+                colSpan={24}
+                className="py-8 text-muted-foreground text-center"
+              >
+                <Trans>No documents</Trans>
+              </Td>
+            </Tr>
+          )}
+        </Tbody>
+      </Table>
+      {!isReadOnly && <FileDropzone onDrop={onDrop} />}
+    </>
+  );
+  const uploadButton = !isReadOnly && (
+    <RecordDocumentUpload id={id} record={record} />
+  );
+
+  if (variant === "section") {
+    return (
+      <section className="flex w-full flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-medium">
+            <Trans>Documents</Trans>
+          </h2>
+          {uploadButton}
+        </div>
+        {/* Padding on every side, so the dropzone sits inside the box with
+            the same gap as the table, not against its bottom edge. */}
+        <div className="flex flex-col gap-2 rounded-lg border border-border p-2">
+          {table}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <Card>
       <HStack className="justify-between items-start">
@@ -112,130 +261,14 @@ const RecordDocuments = ({
             <Trans>Documents</Trans>
           </CardTitle>
         </CardHeader>
-        <CardAction>
-          {!isReadOnly && (
-            <RecordDocumentUpload
-              id={id}
-              bucketPrefix={bucketPrefix}
-              sourceDocument={sourceDocument}
-              module={module}
-            />
-          )}
-        </CardAction>
+        <CardAction>{uploadButton}</CardAction>
       </HStack>
-      <CardContent>
-        <Table>
-          <Thead>
-            <Tr>
-              <Th>
-                <Trans>Name</Trans>
-              </Th>
-              <Th>
-                <Trans>Size</Trans>
-              </Th>
-              <Th>
-                <Trans>Created</Trans>
-              </Th>
-              <Th />
-            </Tr>
-          </Thead>
-          <Tbody>
-            {filesToRender.length ? (
-              filesToRender.map((file) => (
-                <Tr key={file.id}>
-                  <Td>
-                    <HStack>
-                      <DocumentIcon type={getDocumentType(file.name)} />
-                      <span
-                        className="font-medium cursor-pointer"
-                        onClick={() => download(file)}
-                      >
-                        <DocumentPreview
-                          bucket="private"
-                          pathToFile={getPath(file)}
-                          // @ts-expect-error
-                          type={getDocumentType(file.name)}
-                        >
-                          {file.name}
-                        </DocumentPreview>
-                      </span>
-                    </HStack>
-                  </Td>
-                  <Td className="text-xs font-mono">
-                    {convertKbToString(
-                      Math.floor((file.metadata?.size ?? 0) / 1024)
-                    )}
-                  </Td>
-                  <Td className="text-xs font-mono">
-                    {file.created_at ? (
-                      <DateTime value={file.created_at} variant="date" />
-                    ) : (
-                      "--"
-                    )}
-                  </Td>
-                  <Td>
-                    <div className="flex justify-end gap-2">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <IconButton
-                            aria-label={t`More`}
-                            icon={<LuEllipsisVertical />}
-                            variant="secondary"
-                          />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent>
-                          {isViewableInBrowser(file.name) && (
-                            <DropdownMenuItem
-                              shortcut={MENU_ITEM_SHORTCUTS.view}
-                              onClick={() => view(file)}
-                            >
-                              <LuExternalLink className="mr-2" />
-                              <Trans>View in new tab</Trans>
-                            </DropdownMenuItem>
-                          )}
-                          <DropdownMenuItem
-                            shortcut={MENU_ITEM_SHORTCUTS.download}
-                            onClick={() => download(file)}
-                          >
-                            <Trans>Download</Trans>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            destructive
-                            disabled={!effectiveCanDelete}
-                            onClick={() => deleteAttachment(file)}
-                          >
-                            <Trans>Delete</Trans>
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  </Td>
-                </Tr>
-              ))
-            ) : (
-              <Tr>
-                <Td
-                  colSpan={24}
-                  className="py-8 text-muted-foreground text-center"
-                >
-                  <Trans>No documents</Trans>
-                </Td>
-              </Tr>
-            )}
-          </Tbody>
-        </Table>
-        {!isReadOnly && <FileDropzone onDrop={onDrop} />}
-      </CardContent>
+      <CardContent>{table}</CardContent>
     </Card>
   );
 };
 
-type RecordDocumentUploadProps = {
-  id: string;
-  bucketPrefix: string;
-  sourceDocument: "Supplier" | "Customer";
-  module: "purchasing" | "sales";
-};
+type RecordDocumentUploadProps = Pick<RecordDocumentsProps, "id" | "record">;
 
 const RecordDocumentUpload = (props: RecordDocumentUploadProps) => {
   const { t } = useLingui();
@@ -250,7 +283,7 @@ const RecordDocumentUpload = (props: RecordDocumentUploadProps) => {
 
   return (
     <File
-      isDisabled={!permissions.can("update", props.module)}
+      isDisabled={!permissions.has({ [RECORDS[props.record].page]: "Edit" })}
       leftIcon={<LuUpload />}
       onChange={uploadFiles}
       multiple
@@ -262,10 +295,9 @@ const RecordDocumentUpload = (props: RecordDocumentUploadProps) => {
 
 export const useRecordDocuments = ({
   id,
-  bucketPrefix,
-  sourceDocument,
-  module
+  record: sourceDocument
 }: RecordDocumentUploadProps) => {
+  const { bucketPrefix, page } = RECORDS[sourceDocument];
   const { t } = useLingui();
   const permissions = usePermissions();
   const { company } = useUser();
@@ -273,7 +305,7 @@ export const useRecordDocuments = ({
   const revalidator = useRevalidator();
   const submit = useSubmit();
 
-  const canDelete = permissions.can("delete", module);
+  const canDelete = permissions.has({ [page]: "Full" });
 
   const getPath = useCallback(
     (file: { name: string }) =>
@@ -294,7 +326,7 @@ export const useRecordDocuments = ({
         .remove([getPath(file)]);
 
       if (error) {
-        toast.error(error.message || t`Error deleting file`);
+        toastError(t`Error deleting file`, error);
         return;
       }
 
@@ -323,7 +355,7 @@ export const useRecordDocuments = ({
       try {
         await downloadUrl(url, file.name);
       } catch (error) {
-        toast.error(t`Error downloading file`);
+        toastError(t`Error downloading file`, error);
         logger.error("Error", { error });
       }
     },

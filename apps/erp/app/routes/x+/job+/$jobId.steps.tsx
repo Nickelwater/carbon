@@ -3,22 +3,30 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
+import { getLogger } from "@carbon/logger";
 import { useMount, VStack } from "@carbon/react";
-import { redirect } from "@carbon/utils";
+import { redirect } from "@carbon/utils/redirect";
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { usePanels } from "~/components/Layout";
-import { getJobOperationStepRecords } from "~/modules/production";
+import {
+  getJobOperationStepRecords,
+  getStepRecordFiles,
+  JOB_OPERATION_STEP_RECORDS_PAGING
+} from "~/modules/production/production.service";
 import { JobOperationStepRecordsTable } from "~/modules/production/ui/Jobs";
+import { toPage } from "~/utils/cursor";
+import { listErrorPage } from "~/utils/list-registry/load.server";
 import { path } from "~/utils/path";
 import { getGenericQueryFilters } from "~/utils/query";
 
+const logger = getLogger("erp", "job-steps");
+
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "production",
-    role: "employee"
+  const { client, companyId } = await authorize(request, {
+    "production.jobs": "View"
   });
 
   const { jobId } = params;
@@ -28,8 +36,27 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const searchParams = new URLSearchParams(url.search);
   const search = searchParams.get("search");
 
-  const { limit, offset, sorts, filters } =
+  const { limit, cursor, sorts, filters } =
     getGenericQueryFilters(searchParams);
+
+  // A page that cannot be read in full is an error, never a partial page: a
+  // record shown without its photos reads as "no photos were taken".
+  const failed = async (cause: unknown) => {
+    if (cursor) {
+      logger.error("Failed to load a later page of job step records", {
+        companyId,
+        error: cause
+      });
+      return listErrorPage("stepRecords");
+    }
+    throw redirect(
+      path.to.production,
+      await flash(
+        request,
+        error(cause, "Failed to fetch job operation step records")
+      )
+    );
+  };
 
   const stepRecords = await getJobOperationStepRecords(
     client,
@@ -37,31 +64,47 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     companyId,
     {
       limit,
-      offset,
+      cursor,
       sorts,
       filters,
       search
     }
   );
+  if (stepRecords.error) return failed(stepRecords.error);
 
-  if (stepRecords.error) {
-    redirect(
-      path.to.production,
-      await flash(
-        request,
-        error(stepRecords.error, "Failed to fetch job operation step records")
-      )
-    );
-  }
+  const page = toPage(
+    stepRecords.data ?? [],
+    { limit, sorts },
+    JOB_OPERATION_STEP_RECORDS_PAGING
+  );
+
+  // An Inspection record's photos live in their own rows: one read for the page.
+  const files = await getStepRecordFiles(
+    client,
+    page.rows
+      .filter((record) => record.type === "Inspection")
+      .map((record) => record.id),
+    companyId
+  );
+  if (files.error) return failed(files.error);
+
+  const filesByRecord = Map.groupBy(
+    files.data ?? [],
+    (file) => file.stepRecordId
+  );
 
   return {
     count: stepRecords.count ?? 0,
-    stepRecords: stepRecords.data ?? []
+    stepRecords: page.rows.map((record) => ({
+      ...record,
+      files: filesByRecord.get(record.id) ?? []
+    })),
+    nextCursor: page.nextCursor
   };
 }
 
 export default function JobOperationStepRecordsRoute() {
-  const { count, stepRecords } = useLoaderData<typeof loader>();
+  const { count, stepRecords, nextCursor } = useLoaderData<typeof loader>();
 
   const { setIsExplorerCollapsed } = usePanels();
 
@@ -74,8 +117,12 @@ export default function JobOperationStepRecordsRoute() {
       spacing={0}
       className="h-[calc(100dvh-var(--topbar-height)-var(--header-height)-var(--content-inset))]"
     >
-      {/* @ts-expect-error TS2322 */}
-      <JobOperationStepRecordsTable data={stepRecords} count={count} />
+      <JobOperationStepRecordsTable
+        // @ts-expect-error TS2322
+        data={stepRecords}
+        count={count}
+        nextCursor={nextCursor}
+      />
     </VStack>
   );
 }

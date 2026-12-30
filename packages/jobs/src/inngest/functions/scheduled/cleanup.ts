@@ -3,9 +3,17 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
-import { LEGACY_PRIVATE_BUCKET, TEMP_STAGING_BUCKET } from "@carbon/files";
+import { OAUTH_STATE_MAX_AGE_SECONDS } from "@carbon/auth/oauth-state.server";
+import {
+  purchasingRfqStatus,
+  quoteStatus,
+  supplierQuoteStatus
+} from "@carbon/database/lifecycle";
+import { findUnusedInspectionPhotos } from "@carbon/database/storage-objects";
+import { discardAbandonedPendingOAuthApps } from "@carbon/ee/integrations/pending-app";
+import { TEMP_STAGING_BUCKET } from "@carbon/files";
 import { NotificationEvent } from "@carbon/notifications";
-import { filterEmpty } from "@carbon/utils";
+import { filterEmpty } from "@carbon/utils/arrays";
 import { sql } from "kysely";
 import { getJobDatabaseClient } from "../../../db";
 import { inngest } from "../../client";
@@ -24,6 +32,12 @@ const STAGED_RAW_TTL_DAYS = 7;
 // never registered. One day is generous — both are seconds-to-minutes lived.
 const TMP_STAGING_TTL_HOURS = 24;
 
+// An Inspection photo is uploaded before its step is recorded, and a retake,
+// a removed photo or an undone record leaves its object behind. Nothing else
+// deletes them: this sweep removes the ones no step file names. A day leaves a
+// photo whose record window is still open.
+const UNUSED_INSPECTION_PHOTO_TTL_HOURS = 24;
+
 async function listStorageObjects(where: ReturnType<typeof sql>) {
   try {
     const { rows } = await sql<{
@@ -39,20 +53,19 @@ async function listStorageObjects(where: ReturnType<typeof sql>) {
 }
 
 /**
- * The staged names that also exist in their company's bucket or the legacy
- * shared one. One query: probing each name over HTTP was two requests per
- * object, every night, for objects that are referenced and never pruned.
+ * The staged names that also exist in their company's bucket. One query:
+ * probing each name over HTTP was a request per object, every night, for
+ * objects that are referenced and never pruned.
  */
 async function findDurableCopies(names: string[]) {
   const buckets = [
-    LEGACY_PRIVATE_BUCKET,
     ...new Set(filterEmpty(names.map((name) => name.split("/")[0])))
   ];
   const { rows } = await sql<{ name: string }>`
     SELECT DISTINCT name FROM storage.objects
     WHERE bucket_id = ANY(${buckets}::text[])
       AND name = ANY(${names}::text[])
-      AND bucket_id IN (${LEGACY_PRIVATE_BUCKET}, split_part(name, '/', 1))
+      AND bucket_id = split_part(name, '/', 1)
   `.execute(getJobDatabaseClient());
   return new Set(rows.map((row) => row.name));
 }
@@ -68,8 +81,7 @@ type NotifyEvent = {
 };
 
 export const cleanupFunction = inngest.createFunction(
-  { id: "cleanup", retries: 2 },
-  { cron: "0 7 * * *" },
+  { id: "cleanup", retries: 2, triggers: { cron: "0 7 * * *" } },
   async ({ step, logger }) => {
     // Jitter: spread the daily run across the hour so every environment
     // sharing infrastructure doesn't hammer storage/DB at exactly 07:00 UTC.
@@ -80,7 +92,7 @@ export const cleanupFunction = inngest.createFunction(
     const serviceRole = getCarbonServiceRole();
 
     await step.run("expire-quotes-and-rfqs", async () => {
-      logger.info(`Starting cleanup tasks: ${new Date().toISOString()}`);
+      logger.info("Starting cleanup tasks");
 
       // Clean up expired quotes
       logger.info("Checking for expired quotes...");
@@ -123,7 +135,8 @@ export const cleanupFunction = inngest.createFunction(
           .in(
             "id",
             expiredSupplierQuotes.data.map((quote) => quote.id)
-          );
+          )
+          .in("status", supplierQuoteStatus.from("Expired", ["Active"]));
 
         if (expireSupplierQuotes.error) {
           logger.error("Error updating expired supplier quotes", {
@@ -156,6 +169,10 @@ export const cleanupFunction = inngest.createFunction(
           .in(
             "id",
             expiredRfqs.data.map((rfq) => rfq.id)
+          )
+          .in(
+            "status",
+            purchasingRfqStatus.from("Closed", ["Draft", "Requested"])
           );
 
         if (closeRfqs.error) {
@@ -179,7 +196,8 @@ export const cleanupFunction = inngest.createFunction(
           .in(
             "id",
             expiredQuotes.data.map((quote) => quote.id)
-          );
+          )
+          .in("status", quoteStatus.from("Expired", ["Sent"]));
 
         if (expireQuotes.error) {
           logger.error("Error updating expired quotes", {
@@ -369,7 +387,7 @@ export const cleanupFunction = inngest.createFunction(
       }
       logger.info("Print job cleanup completed");
 
-      logger.info(`Cleanup tasks completed: ${new Date().toISOString()}`);
+      logger.info("Cleanup tasks completed");
     });
 
     await step.run("purge-old-agent-threads", async () => {
@@ -382,6 +400,17 @@ export const cleanupFunction = inngest.createFunction(
         });
       }
       return result;
+    });
+
+    // A company's own OAuth app secret, staged for a consent that never came
+    // back. Its state has expired, so nothing can use it.
+    await step.run("discard-abandoned-oauth-apps", async () => {
+      const removed = await discardAbandonedPendingOAuthApps(
+        getJobDatabaseClient(),
+        OAUTH_STATE_MAX_AGE_SECONDS
+      );
+      logger.info("Discarded abandoned OAuth apps", { count: removed });
+      return { removed };
     });
 
     await step.run("prune-staged-raw-models", async () => {
@@ -407,13 +436,11 @@ export const cleanupFunction = inngest.createFunction(
         return;
       }
 
-      // Rule 1 — RELOCATED: the compact pipeline copies survivors to `private`
-      // under the same key (copy, not move — a move races concurrent jobs
-      // holding a temp-staging source pointer). Once the durable copy exists,
-      // the staged one is redundant regardless of size or references: every
-      // reader probes/falls back to `private`.
-      // A durable copy may live in the company's own bucket (current pipeline)
-      // or the legacy shared `private` bucket (pre-migration relocations).
+      // Rule 1 — RELOCATED: the compact pipeline copies survivors to the
+      // company's own bucket under the same key (copy, not move — a move races
+      // concurrent jobs holding a temp-staging source pointer). Once the durable
+      // copy exists, the staged one is redundant regardless of size or
+      // references: every reader looks in the company bucket first.
       // Object keys start with the companyId segment, and a key without one
       // can't have a durable copy anywhere.
       let relocated: Set<string>;
@@ -487,10 +514,8 @@ export const cleanupFunction = inngest.createFunction(
         Date.now() - TMP_STAGING_TTL_HOURS * 60 * 60 * 1000
       ).toISOString();
 
-      // Staging now lives in each company's own bucket (bucket id = companyId),
-      // with the legacy shared `private` bucket still holding pre-migration
-      // objects — so select the bucket alongside the name and prune per bucket
-      // rather than assuming one shared bucket.
+      // Staging lives in each company's own bucket (bucket id = companyId), so
+      // select the bucket alongside the name and prune per bucket.
       const stale = await listStorageObjects(
         sql`name LIKE '%/tmp/%' AND created_at < ${cutoff}`
       );
@@ -511,12 +536,8 @@ export const cleanupFunction = inngest.createFunction(
         if (name.split("/")[1] !== "tmp") continue;
         // A company bucket is named for its company, and its object keys keep
         // the `{companyId}/` prefix — so a key whose first segment is not this
-        // bucket belongs to neither this company nor the legacy bucket layout.
-        if (
-          bucketId !== LEGACY_PRIVATE_BUCKET &&
-          name.split("/")[0] !== bucketId
-        )
-          continue;
+        // bucket is not a company's transient file.
+        if (name.split("/")[0] !== bucketId) continue;
         const existing = byBucket.get(bucketId);
         if (existing) existing.push(name);
         else byBucket.set(bucketId, [name]);
@@ -545,6 +566,32 @@ export const cleanupFunction = inngest.createFunction(
       if (!failed) {
         logger.info("Pruned stale tmp staging objects", {
           count: toRemoveCount
+        });
+      }
+    });
+
+    await step.run("prune-unused-inspection-photos", async () => {
+      const unused = await findUnusedInspectionPhotos(getJobDatabaseClient(), {
+        minAgeHours: UNUSED_INSPECTION_PHOTO_TTL_HOURS,
+        limit: 1000
+      });
+      const byBucket = Map.groupBy(unused, (object) => object.bucket);
+      let failed = false;
+      for (const [bucket, objects] of byBucket) {
+        const removed = await serviceRole.storage
+          .from(bucket)
+          .remove(objects.map((object) => object.name));
+        if (removed.error) {
+          failed = true;
+          logger.error("Error pruning unused inspection photos", {
+            bucket,
+            error: removed.error
+          });
+        }
+      }
+      if (!failed) {
+        logger.info("Pruned unused inspection photos", {
+          count: unused.length
         });
       }
     });

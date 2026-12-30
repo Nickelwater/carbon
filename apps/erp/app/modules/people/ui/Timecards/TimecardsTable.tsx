@@ -28,8 +28,10 @@ import { useNavigate } from "react-router";
 import { DateTime, Hyperlink, New, Table } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
 import { useLocations } from "~/components/Form/Location";
+import type { InfiniteOptions } from "~/components/Table";
 import { usePermissions, useUrlParams } from "~/hooks";
 import { path } from "~/utils/path";
+import { timecardDuration } from "./timecard-duration";
 
 type TimeCardEntry = {
   id: string | null;
@@ -48,6 +50,7 @@ type TimeCardEntry = {
 type TimecardsTableProps = {
   data: TimeCardEntry[];
   count: number;
+  infinite: InfiniteOptions;
 };
 
 function formatTime(dateStr: string, locale: string) {
@@ -57,15 +60,8 @@ function formatTime(dateStr: string, locale: string) {
   });
 }
 
-function formatDuration(clockInStr: string, clockOutStr: string | null) {
-  const end = clockOutStr ? new Date(clockOutStr).getTime() : Date.now();
-  const ms = end - new Date(clockInStr).getTime();
-  const hours = Math.floor(ms / 3600000);
-  const minutes = Math.floor((ms % 3600000) / 60000);
-  return `${hours}h ${minutes}m`;
-}
-
-const TimecardsTable = memo(({ data, count }: TimecardsTableProps) => {
+const TimecardsTable = memo((props: TimecardsTableProps) => {
+  const { data, count, infinite } = props;
   const { t } = useLingui();
   const { locale } = useLocale();
   const navigate = useNavigate();
@@ -81,11 +77,6 @@ const TimecardsTable = memo(({ data, count }: TimecardsTableProps) => {
     // Shared by the cell and the CSV export so the two never drift.
     const timeLabel = (value: string | null | undefined) =>
       value ? formatTime(value, locale) : "—";
-    const durationLabel = (
-      clockIn: string | null | undefined,
-      clockOut: string | null | undefined
-    ) => (clockIn ? formatDuration(clockIn, clockOut ?? null) : "—");
-
     return [
       {
         header: t`Employee`,
@@ -104,6 +95,7 @@ const TimecardsTable = memo(({ data, count }: TimecardsTableProps) => {
           </Hyperlink>
         ),
         meta: {
+          mobile: "P1",
           icon: <LuUser />
         }
       },
@@ -121,6 +113,28 @@ const TimecardsTable = memo(({ data, count }: TimecardsTableProps) => {
             "—"
           ),
         meta: {
+          mobile: "P3",
+          // Phones: line 2 also carries the clock-in – clock-out span.
+          mobileCell: ({ row }) =>
+            row.original.clockIn ? (
+              <>
+                <DateTime
+                  value={row.original.clockIn}
+                  variant="date"
+                  dateOptions={{ dateStyle: "medium" }}
+                />
+                {" · "}
+                <DateTime value={row.original.clockIn} variant="time" />
+                {" – "}
+                <DateTime
+                  value={row.original.clockOut}
+                  variant="time"
+                  fallback="—"
+                />
+              </>
+            ) : (
+              "—"
+            ),
           icon: <LuCalendar />
         }
       },
@@ -150,10 +164,11 @@ const TimecardsTable = memo(({ data, count }: TimecardsTableProps) => {
         id: "duration",
         header: t`Duration`,
         cell: ({ row }) =>
-          durationLabel(row.original.clockIn, row.original.clockOut),
+          timecardDuration(row.original.clockIn, row.original.clockOut),
         meta: {
+          mobile: "P2",
           icon: <LuClock />,
-          exportValue: (row) => durationLabel(row.clockIn, row.clockOut)
+          exportValue: (row) => timecardDuration(row.clockIn, row.clockOut)
         }
       },
       {
@@ -167,6 +182,7 @@ const TimecardsTable = memo(({ data, count }: TimecardsTableProps) => {
           </Badge>
         ),
         meta: {
+          mobile: "P2",
           icon: <LuRadar />,
           filter: {
             type: "static" as const,
@@ -212,7 +228,7 @@ const TimecardsTable = memo(({ data, count }: TimecardsTableProps) => {
         <>
           <MenuItem
             shortcut={MENU_ITEM_SHORTCUTS.edit}
-            disabled={!permissions.can("update", "people")}
+            disabled={!permissions.has({ "people.timecards": "Edit" })}
             onClick={() =>
               navigate(`${path.to.timecard(row.id!)}?${params.toString()}`)
             }
@@ -223,7 +239,7 @@ const TimecardsTable = memo(({ data, count }: TimecardsTableProps) => {
           <MenuItem
             shortcut={MENU_ITEM_SHORTCUTS.delete}
             destructive
-            disabled={!permissions.can("delete", "people")}
+            disabled={!permissions.has({ "people.timecards": "Full" })}
             onClick={() =>
               navigate(
                 `${path.to.deleteTimecard(row.id!)}?${params.toString()}`
@@ -242,10 +258,11 @@ const TimecardsTable = memo(({ data, count }: TimecardsTableProps) => {
   return (
     <Table<TimeCardEntry>
       data={data}
+      infinite={infinite}
       count={count}
       columns={columns}
       primaryAction={
-        permissions.can("create", "people") && (
+        permissions.has({ "people.timecards": "Create" }) && (
           <New label={t`Timecard`} to={`new?${params.toString()}`} />
         )
       }

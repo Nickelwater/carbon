@@ -7,7 +7,7 @@ import { cn, PrefetchLink, useMount } from "@carbon/react";
 import type {
   TrackedActivityAttributes,
   TrackedEntityAttributes
-} from "@carbon/utils";
+} from "@carbon/utils/types";
 import { useState } from "react";
 import { CustomerAvatar, EmployeeAvatar, SupplierAvatar } from "~/components";
 import { useWorkCenters } from "~/components/Form/WorkCenter";
@@ -38,6 +38,7 @@ function InlineLink({
 
 const SKIPPED_ATTRIBUTE_KEYS = new Set([
   "Job Material",
+  "Job Material Scrap",
   "Picking List Line",
   "Purchase Order Line",
   "Receipt Line",
@@ -45,6 +46,7 @@ const SKIPPED_ATTRIBUTE_KEYS = new Set([
   "Shipment Line",
   "Inventory Adjustment",
   "expiryOverrides",
+  "Output Unit Indices",
   // Injected by the lineage loader for the graph's edge badges; the stored
   // "From Shelf"/"To Shelf" ids already render as "From/To Storage Unit".
   "From Storage Unit Name",
@@ -197,7 +199,7 @@ export function AttributeList({ attrs }: { attrs: Record<string, any> }) {
               if (typeof value === "object") {
                 return (
                   <Row key={key} label={key}>
-                    <span className="text-[11px] font-mono break-all">
+                    <span className="text-[0.6875rem] font-mono break-all">
                       {JSON.stringify(value)}
                     </span>
                   </Row>

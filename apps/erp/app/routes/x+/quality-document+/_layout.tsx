@@ -2,24 +2,22 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
+import { RecordOutlet } from "@carbon/react";
 import { msg } from "@lingui/core/macro";
-import type { MetaFunction } from "react-router";
-import { Outlet } from "react-router";
+
 import type { Handle } from "~/utils/handle";
+import { moduleMeta } from "~/utils/meta";
 import { path } from "~/utils/path";
 
 export { RouteErrorBoundary as ErrorBoundary } from "@carbon/react/ErrorBoundary";
 
-export const meta: MetaFunction = () => {
-  return [{ title: "Carbon | Quality Document" }];
-};
+export const meta = moduleMeta("Quality Document");
 
 export const handle: Handle = {
   breadcrumb: msg`Quality`,
-  to: path.to.quality,
-  module: "quality"
+  to: path.to.quality
 };
 
 export default function QualityDocumentRoute() {
-  return <Outlet />;
+  return <RecordOutlet />;
 }

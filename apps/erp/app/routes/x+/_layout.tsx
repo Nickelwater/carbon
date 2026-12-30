@@ -6,13 +6,13 @@ import {
   CarbonEdition,
   CarbonProvider,
   CONTROLLED_ENVIRONMENT,
-  getCarbon,
   getMESUrl,
   ITAR_RIDER_PDF_PATH,
   isAuthProviderEnabled,
   SESSION_HEARTBEAT_MS,
   SESSION_IDLE_LOCK_MS
 } from "@carbon/auth";
+import { getCarbonForRequest } from "@carbon/auth/client.server";
 import { getCompanyId, setCompanyId } from "@carbon/auth/company.server";
 import { userHasVerifiedTotpFactor } from "@carbon/auth/mfa.server";
 import {
@@ -20,47 +20,68 @@ import {
   requireAuthSession,
   updateCompanySession
 } from "@carbon/auth/session.server";
+import { getUserClaims } from "@carbon/auth/users.server";
+import { withEmailDelivery } from "@carbon/ee";
 import { isApprovalRequired } from "@carbon/ee/approvals.server";
 import { isAuditLogEnabled } from "@carbon/ee/audit.server";
 import { getPlan } from "@carbon/ee/plan.server";
+import { evaluateBrowserFlags } from "@carbon/env/flags.server";
+import { getVapidDetails } from "@carbon/env/push.server";
+import { SERVER_MAIL_CONFIGURED } from "@carbon/lib/email.server";
 import { getLogger } from "@carbon/logger";
 import { getImplementationCheckStates } from "@carbon/onboarding/server";
 import type { PrintingSettings } from "@carbon/printing";
 import { PrintingProvider } from "@carbon/printing/ui";
-import { RouteRealtime } from "@carbon/query";
-import { setClientCompanyId } from "@carbon/query/cache";
+import { RouteRealtime, useLoaderQuery } from "@carbon/query";
+import { RefreshRate, setClientCompanyId } from "@carbon/query/cache";
 import {
+  AnnouncementBar,
   ItarEntityCertification,
   ItarEntityPendingBlock,
   ItarUserCertification,
   SidebarProvider,
+  ThemeStyleProvider,
   TooltipProvider,
   useKeyboardWedge,
-  useNProgress
+  useMode,
+  useNProgress,
+  useThemeStyle,
+  useViewport
 } from "@carbon/react";
 import { getStripeCustomerByCompanyId } from "@carbon/stripe/stripe.server";
+import { requiresItarEntityCertification } from "@carbon/utils/const";
+import { formatDate } from "@carbon/utils/date";
+import { redirect, redirectExternal } from "@carbon/utils/redirect";
 import {
-  Edition,
-  redirect,
-  redirectExternal,
-  requiresItarEntityCertification,
+  deferRootActionPost,
   SHELL_MAX_AGE_MS
-} from "@carbon/utils";
+} from "@carbon/utils/revalidate";
+import { Edition } from "@carbon/utils/types";
+import { useLingui } from "@lingui/react/macro";
+import { useLocale } from "@react-aria/i18n";
 import posthog from "posthog-js";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Suspense, useEffect } from "react";
 import type {
   LoaderFunctionArgs,
-  ShouldRevalidateFunction
+  ShouldRevalidateFunction,
+  ShouldRevalidateFunctionArgs
 } from "react-router";
-import { Await, data, Outlet, useLoaderData, useNavigate } from "react-router";
+import { Await, data, Outlet, useLoaderData } from "react-router";
 import { RealtimeDataProvider } from "~/components";
 import ChangelogPanel from "~/components/ChangelogPanel";
 import {
+  CollapsibleSidebarProvider,
   ModuleSidebarLayout,
   PrimaryNavigation,
   Topbar
 } from "~/components/Layout";
+import {
+  MobileAppBar,
+  MobileBottomChrome,
+  MobileDock
+} from "~/components/Layout/Mobile";
+import { isBoardSidebarShown } from "~/components/Layout/Navigation/moduleSidebar";
 import MfaEnrollmentRequired from "~/components/MfaEnrollmentRequired";
 import SessionLockOverlay from "~/components/SessionLockOverlay";
 import ShortcutHelp from "~/components/ShortcutHelp";
@@ -68,18 +89,26 @@ import { TimeCardWarning } from "~/components/TimeCardWarning";
 import TrainingPanel from "~/components/TrainingPanel";
 import { useIdle, usePermissions, useRecordRecentlyViewed } from "~/hooks";
 import { useChangelogPanel } from "~/hooks/useChangelogPanel";
+import { usePersistentNavigation } from "~/hooks/usePersistentNavigation";
 import { useTrainingPanel } from "~/hooks/useTrainingPanel";
-import { getCachedChangelogPanelEntry } from "~/modules/account/account.server";
 import { AgentRoot } from "~/modules/agent/ui/AgentRoot";
-import { getOpenClockEntry } from "~/modules/people";
-import { employeeCompaniesOf, getEmployeeCompanies } from "~/modules/settings";
+import { getOpenClockEntry } from "~/modules/people/people.service";
+import {
+  employeeCompaniesOf,
+  getEmployeeCompanies
+} from "~/modules/settings/settings.service";
 import {
   getAppShell,
   getCustomFieldsSchemas,
   getImplementationSignals
-} from "~/modules/shared/shared.server";
-import { getItarCertificationStatus } from "~/modules/users";
-import { getUserClaims } from "~/modules/users/users.server";
+} from "~/modules/shared/shared.service";
+import AccountSettings from "~/modules/users/ui/AccountSettings";
+import {
+  getCachedChangelogPanelEntry,
+  getItarCertificationStatus
+} from "~/modules/users/users.service";
+import type { loader as systemStatusLoader } from "~/routes/api+/system-status";
+import { useUIStore } from "~/stores/ui";
 import { ERP_URL, MES_URL, path } from "~/utils/path";
 
 const log = getLogger("erp", "auth");
@@ -88,38 +117,41 @@ const log = getLogger("erp", "auth");
 // link prefetching calls that too.
 let shellLoadedAt = Date.now();
 
-export const shouldRevalidate: ShouldRevalidateFunction = ({
-  currentUrl,
-  formMethod,
-  formAction,
-  defaultShouldRevalidate
-}) => {
-  // The refreshed session reaches the client through this loader.
-  if (formAction === path.to.refreshSession) return true;
+export const shouldRevalidate: ShouldRevalidateFunction = deferRootActionPost(
+  ({
+    currentUrl,
+    formMethod,
+    formAction,
+    defaultShouldRevalidate
+  }: ShouldRevalidateFunctionArgs) => {
+    // The refreshed session reaches the client through this loader.
+    if (formAction === path.to.refreshSession) return true;
 
-  if (
-    currentUrl.pathname.startsWith("/x/settings") ||
-    currentUrl.pathname.startsWith("/x/users") ||
-    currentUrl.pathname.startsWith("/refresh-session") ||
-    currentUrl.pathname.startsWith("/x/acknowledge") ||
-    currentUrl.pathname.startsWith("/x/get-started") ||
-    currentUrl.pathname.startsWith("/x/shared/views")
-  ) {
-    return true;
+    if (
+      currentUrl.pathname.startsWith("/x/settings") ||
+      currentUrl.pathname.startsWith("/x/users") ||
+      currentUrl.pathname.startsWith("/refresh-session") ||
+      currentUrl.pathname.startsWith("/x/acknowledge") ||
+      currentUrl.pathname.startsWith("/x/get-started") ||
+      currentUrl.pathname.startsWith("/x/shared/views")
+    ) {
+      return true;
+    }
+
+    // Only a mutation can change what the shell returns, so a GET re-runs it
+    // only once the data has aged out — that covers out-of-band changes.
+    if (!formMethod || formMethod === "GET") {
+      return Date.now() - shellLoadedAt > SHELL_MAX_AGE_MS;
+    }
+
+    return defaultShouldRevalidate;
   }
-
-  // Only a mutation can change what the shell returns, so a GET re-runs it
-  // only once the data has aged out — that covers out-of-band changes.
-  if (!formMethod || formMethod === "GET") {
-    return Date.now() - shellLoadedAt > SHELL_MAX_AGE_MS;
-  }
-
-  return defaultShouldRevalidate;
-};
+);
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const authSession = await requireAuthSession(request, { verify: true });
-  const { accessToken, companyId, expiresAt, expiresIn, userId } = authSession;
+  const { accessToken, companyId, email, expiresAt, expiresIn, userId } =
+    authSession;
 
   // Block ERP access when console mode is active on this terminal.
   // Console terminals should only access the MES app.
@@ -131,12 +163,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
   //   request.headers.get("x-vercel-id")
   // );
 
-  // console.log({
-  //   computeRegion,
-  //   proxyRegion,
-  // });
-
-  const client = getCarbon(accessToken);
+  const client = getCarbonForRequest(accessToken, request);
 
   // The user's and the company's rows, in one round trip. Started here so the
   // hub's signal probes can chain off it and overlap the fan-out below.
@@ -180,11 +207,20 @@ export async function loader({ request }: LoaderFunctionArgs) {
       return { checkStates: [], signals: null };
     });
   const auditLogEnabled = isAuditLogEnabled(client, companyId).catch(
-    () => false
+    (error) => {
+      log.warning("Failed to read whether the audit log is enabled", {
+        companyId,
+        error
+      });
+      return false;
+    }
   );
   // Streamed, not awaited; each catches for the same early-exit reason.
   // Whether this user dismissed it is a user flag, read client-side.
-  const changelog = getCachedChangelogPanelEntry().catch(() => null);
+  const changelog = getCachedChangelogPanelEntry().catch((error) => {
+    log.warning("Failed to load the changelog entry", { error });
+    return null;
+  });
 
   // Parallelize all requests
   const [shell, stripeCustomer, plan, customFields, claims, itarCertification] =
@@ -205,6 +241,13 @@ export async function loader({ request }: LoaderFunctionArgs) {
   });
   const companies = read(shell.data?.companies);
   const integrations = read(shell.data?.companyIntegrations);
+  // Whether documents can be emailed, settled once for every
+  // `integrations.has("email")` (withEmailDelivery).
+  const companyIntegrations = withEmailDelivery(
+    integrations.data ?? [],
+    companyId,
+    SERVER_MAIL_CONFIGURED
+  );
   const companySettings = read(shell.data?.companySettings ?? undefined);
   const savedViews = read(shell.data?.savedViews);
   const user = read(shell.data?.user ?? undefined);
@@ -213,30 +256,35 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const modulePreferences = read(shell.data?.modulePreferences);
   const printerRoutes = read(shell.data?.printerRoutes);
 
+  // A failed read is the database or the API being briefly away — a deploy
+  // restarts them — not a reason to end the session. Signing out on it sent
+  // people to the login page mid-call; an error page they can retry keeps
+  // them signed in.
+  if (user.error || groups.error) {
+    log.warning("App shell read failed", {
+      userId,
+      companyId,
+      error: user.error ?? groups.error
+    });
+    throw data("Carbon could not load your account. Try again in a moment.", {
+      status: 503
+    });
+  }
+
   // Empty groups is a valid pre-onboarding state (a first-run user with no
   // company yet has zero memberships → groups is []), NOT an auth failure —
   // logging out here made the `requiresOnboarding` redirect below unreachable.
-  // Only a genuine RPC error (groups.error) logs out.
-  if (!claims || user.error || !user.data || groups.error) {
-    // Four very different faults share this exit: no claims usually means the
-    // user has no company membership (get_claims returned nothing), while the
-    // user/groups errors mean a failed RPC. Record which one before bouncing.
-    const reason = !claims
-      ? "no-claims"
-      : user.error
-        ? "user-error"
-        : !user.data
-          ? "no-user-row"
-          : "groups-error";
+  if (!claims || !user.data) {
+    // No claims usually means the user has no company membership
+    // (get_claims returned nothing); no user row means the account is gone.
+    const reason = !claims ? "no-claims" : "no-user-row";
 
-    log.warn("Destroying auth session in x+/_layout loader", {
+    log.warning("Destroying auth session in x+/_layout loader", {
       userId,
       companyId,
       reason,
       noClaims: !claims,
-      userError: user.error?.message ?? null,
-      hasUserData: Boolean(user.data),
-      groupsError: groups.error?.message ?? null
+      hasUserData: Boolean(user.data)
     });
 
     throw await destroyAuthSession(request, reason);
@@ -316,15 +364,22 @@ export async function loader({ request }: LoaderFunctionArgs) {
       expiresAt
     },
     auditLogEnabled,
+    // The board pages' module sidebar choice, so the first paint matches it.
+    boardSidebarShown: isBoardSidebarShown(request.headers.get("cookie")),
     company,
     companies: companies.data ?? [],
+    // Feature flags with `browser: true`, read with `useFeatureFlags().feature(key)`.
+    flags: await evaluateBrowserFlags({ companyId, email }),
     companySettings: companySettings.data ?? null,
     customFields: customFields.data ?? [],
     defaults: defaults.data,
-    integrations: integrations.data ?? [],
+    integrations: companyIntegrations,
     groups: groups.data ?? [],
     permissions: claims?.permissions,
     plan,
+    // Null hides the bell's "Enable browser notifications" row: the
+    // deployment has no push keys (no SESSION_SECRET).
+    pushPublicKey: getVapidDetails()?.publicKey ?? null,
     role: claims?.role,
     user: user.data,
     modulePreferences: modulePreferences.data ?? [],
@@ -364,6 +419,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
 export default function AuthenticatedRoute() {
   const loaderData = useLoaderData<typeof loader>();
+  const { isPhone } = useViewport();
   const {
     company,
     session,
@@ -377,11 +433,14 @@ export default function AuthenticatedRoute() {
   } = loaderData;
   // During render, not in an effect: clientLoaders and the first child read it.
   setClientCompanyId(company?.id ?? null, user?.id ?? null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs each time the loader does
+  // Not data a save or a realtime change touches, so it refreshes on its own.
+  const systemStatus = useLoaderQuery<typeof systemStatusLoader>(
+    path.to.api.systemStatus,
+    { invalidate: false, refetchInterval: RefreshRate.Low }
+  );
   useEffect(() => {
     shellLoadedAt = Date.now();
   }, [loaderData]);
-  const navigate = useNavigate();
   const permissions = usePermissions();
   const { isOpen, training, dismiss } = useTrainingPanel();
   const changelogPanel = useChangelogPanel();
@@ -396,16 +455,12 @@ export default function AuthenticatedRoute() {
   });
 
   useNProgress();
+  const themeStyle = useThemeStyle();
+  const mode = useMode();
+  const isRailOpen = useUIStore((state) => state.isRailOpen);
+  const setRailOpen = useUIStore((state) => state.setRailOpen);
   useKeyboardWedge({
-    test: (input) => input.startsWith(MES_URL) || input.startsWith(ERP_URL),
-    callback: (input) => {
-      try {
-        const url = new URL(input);
-        navigate(url.pathname + url.search);
-      } catch {
-        navigate(input);
-      }
-    }
+    test: (input) => input.startsWith(MES_URL) || input.startsWith(ERP_URL)
   });
 
   const userId = user?.id;
@@ -445,7 +500,7 @@ export default function AuthenticatedRoute() {
   // attestation. Declining either logs the user out.
   //
   // `entityRequired` is false for Carbon staff — they provision customer tenants
-  // and so hold users_update there, but the Rider binds the customer's own
+  // and so hold Edit on Accounts there, but the Rider binds the customer's own
   // organization and is not theirs to sign. They fall straight through to their
   // own attestation; the customer's first admin binds the customer.
   let itarScreen: ReactNode = null;
@@ -456,7 +511,7 @@ export default function AuthenticatedRoute() {
     (entityBlocking || !itarCertification.userCertified)
   ) {
     if (entityBlocking) {
-      itarScreen = permissions.can("update", "users") ? (
+      itarScreen = permissions.has({ "users.accounts": "Edit" }) ? (
         <ItarEntityCertification
           companyName={companyName ?? "your company"}
           riderPdfPath={ITAR_RIDER_PDF_PATH}
@@ -492,6 +547,8 @@ export default function AuthenticatedRoute() {
     />
   ) : null;
 
+  usePersistentNavigation(userId, companyId, !itarScreen && !mfaScreen);
+
   return (
     <div className="h-[100dvh] flex flex-col">
       {/* Idle lock conceals the app (3.1.10). Not shown over the ITAR/MFA gates —
@@ -519,24 +576,55 @@ export default function AuthenticatedRoute() {
             <RealtimeDataProvider>
               {company?.id && <RouteRealtime companyId={company.id} />}
               <TooltipProvider>
-                <SidebarProvider
-                  defaultOpen={false}
-                  keyboardShortcut={false}
-                  className="h-screen min-h-0"
-                >
-                  <PrimaryNavigation />
-                  <div className="flex flex-1 flex-col min-w-0 overflow-hidden bg-card md:mt-2 md:mr-2 md:mb-2 md:rounded-2xl md:border md:border-border shadow-md relative z-10">
-                    <Topbar />
-                    <main className="flex-1 overflow-y-auto scrollbar-hide relative">
-                      <ModuleSidebarLayout>
-                        {/* A company switch stays on the same page. Without the key the page
-                            keeps its state, so a form still held the previous company's
-                            values and saving wrote them to the new one. */}
-                        <Outlet key={companyId} />
-                      </ModuleSidebarLayout>
-                    </main>
-                  </div>
-                </SidebarProvider>
+                <ThemeStyleProvider value={themeStyle}>
+                  <SidebarProvider
+                    open={isRailOpen}
+                    onOpenChange={setRailOpen}
+                    className="h-screen min-h-0"
+                    style={themeStyle?.frame[mode]}
+                  >
+                    <PrimaryNavigation />
+                    <div className="flex flex-1 flex-col min-w-0 overflow-hidden bg-card md:mt-2 md:mr-2 md:mb-2 md:rounded-2xl md:border md:border-border shadow-md relative z-10">
+                      {/* Phones: app bar on top; below <main>, a page's
+                          bottom bar in flow or the dock floating over it.
+                          Mounted only on phones so their hooks
+                          (notifications, sheets) never run on desktop. */}
+                      {isPhone && <MobileAppBar />}
+                      {/* Wraps the top bar too, so its toggle can reopen the
+                          module sidebar from any page, not only from a table. */}
+                      <CollapsibleSidebarProvider>
+                        <Topbar />
+                        <ShellAnnouncement
+                          moveDate={systemStatus.data?.accountMoveDate}
+                          announcement={systemStatus.data?.announcement}
+                          userId={user?.id ?? ""}
+                        />
+                        <main className="flex-1 overflow-y-auto scrollbar-hide relative">
+                          <ModuleSidebarLayout>
+                            {/* A company switch stays on the same page. Without the key the page
+                                keeps its state, so a form still held the previous company's
+                                values and saving wrote them to the new one. */}
+                            <Outlet key={companyId} />
+                          </ModuleSidebarLayout>
+                          {/* Room to scroll a page's end out from under the
+                              floating dock. A spacer, not padding: padding would
+                              shrink h-full pages and end them above the dock. */}
+                          {isPhone && (
+                            <div
+                              aria-hidden
+                              className="h-[var(--dock-height,0px)] md:hidden"
+                            />
+                          )}
+                        </main>
+                      </CollapsibleSidebarProvider>
+                      {isPhone && (
+                        <MobileBottomChrome>
+                          <MobileDock />
+                        </MobileBottomChrome>
+                      )}
+                    </div>
+                  </SidebarProvider>
+                </ThemeStyleProvider>
                 <TrainingPanel
                   training={training}
                   isOpen={isOpen}
@@ -550,6 +638,7 @@ export default function AuthenticatedRoute() {
                 />
                 <AgentRoot />
                 <ShortcutHelp />
+                <AccountSettings />
                 {companySettings?.timeCardEnabled && (
                   <Suspense fallback={null}>
                     <Await resolve={openClockEntry}>
@@ -574,5 +663,41 @@ export default function AuthenticatedRoute() {
         </CarbonProvider>
       )}
     </div>
+  );
+}
+
+// Its own component, not part of the layout: react-aria's useLocale reads
+// useIsSSR, which re-renders synchronously right after hydration. In the layout
+// that re-render reached every Suspense boundary still hydrating below it and
+// threw "This Suspense boundary received an update before it finished
+// hydrating" on every page load.
+function ShellAnnouncement({
+  moveDate,
+  announcement,
+  userId
+}: {
+  moveDate: string | null | undefined;
+  announcement: ComponentProps<typeof AnnouncementBar>["announcement"];
+  userId: string;
+}) {
+  const { t } = useLingui();
+  const { locale } = useLocale();
+  // The account move outranks the deployment-wide announcement, and cannot
+  // be dismissed: it stays until the date is cleared on the company.
+  const shown = moveDate
+    ? {
+        id: `account-move:${moveDate}`,
+        severity: "warning" as const,
+        message: t`🚨 Heads up: on ${formatDate(moveDate, { dateStyle: "long" }, locale)} your account will be moved to erp.try.carbon.ms`,
+        dismissible: false
+      }
+    : announcement;
+  return (
+    <AnnouncementBar
+      announcement={shown}
+      userId={userId}
+      dismissLabel={t`Dismiss`}
+      defaultLinkLabel={t`Learn more`}
+    />
   );
 }

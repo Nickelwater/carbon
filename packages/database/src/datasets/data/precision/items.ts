@@ -26,7 +26,7 @@ import { precisionAssembly } from "./assembly.ts";
 //   HW- / INS- / BRG- / BSH- / SEAL- / SPR- / PIN- / CYL- = Buy Parts
 //   MAT- = Materials
 //   TL-  = Tools
-//   SVC- = Services
+//   Services are keyed by name, not a prefix
 //   CN-  = Consumables
 // ---------------------------------------------------------------------------
 
@@ -252,16 +252,40 @@ export const TOOLS: ItemSpec[] = [
 
 export const SERVICES: ItemSpec[] = [
   {
-    readableId: "SVC-CMM-PROG",
-    name: "CMM Program Development (external)",
+    // A service's readableId is its name.
+    readableId: "CMM Program Development",
+    name: "CMM Program Development",
     type: "Service",
+    thumbnail: "SVC-CMM-PROG",
     replenishment: "Buy",
     standardCost: 1250,
     leadTime: 14
+  },
+  {
+    // Sold on the demo customer contract (sales.contracts); no bundled thumbnail.
+    readableId: "Inspection Data Portal",
+    name: "Inspection Data Portal",
+    type: "Service",
+    replenishment: "Buy",
+    description:
+      "Hosted access to CMM reports and certificates for every shipped lot.",
+    standardCost: 300
+  },
+  {
+    // Sold on the demo customer contract (sales.contracts); no bundled thumbnail.
+    readableId: "Gauge Management Service",
+    name: "Gauge Management Service",
+    type: "Service",
+    replenishment: "Buy",
+    description:
+      "Calibration scheduling and recall tracking for customer-owned gauges.",
+    standardCost: 650
   }
 ];
 
-// Make parts — the shop's own part numbers for work built to customer prints.
+/**
+ * Make parts — the shop's own part numbers for work built to customer prints.
+ */
 export const MAKE_PARTS: ItemSpec[] = [
   {
     readableId: "HMA-4000",
@@ -355,11 +379,13 @@ export const MAKE_PARTS: ItemSpec[] = [
   }
 ];
 
-// BOMs and BOPs, in the order they are inserted — components before the
-// assemblies that consume them.
-// Fractional per-unit quantities are kept to halves, quarters and eighths.
-// Extended quantity is float multiplication, so 0.05 x 3 renders as
-// 0.15000000000000002 on the shop floor — these values multiply out clean.
+/**
+ * BOMs and BOPs, in the order they are inserted — components before the
+ * assemblies that consume them.
+ * Fractional per-unit quantities are kept to halves, quarters and eighths.
+ * Extended quantity is float multiplication, so 0.05 x 3 renders as
+ * 0.15000000000000002 on the shop floor — these values multiply out clean.
+ */
 export const METHODS: MakeMethodSpec[] = [
   {
     readableId: "MCH-MANI-BLK",
@@ -747,7 +773,6 @@ export const METHODS: MakeMethodSpec[] = [
   }
 ];
 
-// Which supplier can supply what
 export const SUPPLIER_LINKS: SupplierLinkSpec[] = [
   {
     supplier: "Rock River Metals",
@@ -835,9 +860,11 @@ export const SUPPLIER_LINKS: SupplierLinkSpec[] = [
   }
 ];
 
-// MCH-PISTON-ROD still names BSH-BRZ-2012 (140 in bin B2-L2), so Consume First
-// keeps pulling the bronze bushing until the bin is empty, then swaps to the
-// PTFE-lined replacement.
+/**
+ * MCH-PISTON-ROD still names BSH-BRZ-2012 (140 in bin B2-L2), so Consume First
+ * keeps pulling the bronze bushing until the bin is empty, then swaps to the
+ * PTFE-lined replacement.
+ */
 export const SUPERSESSIONS: SupersessionSpec[] = [
   {
     predecessor: "BSH-BRZ-2012",
@@ -942,17 +969,18 @@ export const REVISION_LADDER: RevisionLadderSpec[] = [
   {
     item: "MCH-FLANGE-SS",
     obsoleteRevision: "A",
-    nextRevision: "B",
-    nextStatus: "Prototype"
+    nextRevision: "B"
   }
 ];
 
-// A sampling plan of its own makes the MES open an inspection lot, not a plain operation.
+/**
+ * A sampling plan of its own makes the MES open an inspection lot, not a plain operation.
+ */
 export const INSPECTION_PLANS: InspectionPlanSpec[] = [
   {
     key: "SHAFT-DR-RUNOUT",
     item: "MCH-SHAFT-DR",
-    drawingNumber: "MPW-2217 Rev B",
+    name: "MPW-2217 Rev B",
     aql: 1.0,
     features: [
       {

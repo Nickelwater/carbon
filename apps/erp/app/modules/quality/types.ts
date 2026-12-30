@@ -3,20 +3,20 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import type { Database } from "@carbon/database";
-import type { ChangeNoticeStatus } from "~/modules/items";
+import type { PageId } from "@carbon/database/access";
+import type { ChangeNoticeStatus } from "~/modules/items/types";
 import type { nonConformanceAssociationType } from "./quality.models";
 import type {
-  getBalloons,
   getGaugeCalibrationRecords,
   getGauges,
   getGaugeTypes,
   getInspection,
-  getInspectionDocument,
   getInspectionDocuments,
-  getInspectionFeatures,
-  getInspectionGauges,
-  getInspectionMeasurements,
   getInspectionPlan,
+  getInspectionGauges,
+  getInspectionIssues,
+  getInspectionMeasurements,
+  getInspectionPlanParts,
   getInspectionSamplingPlans,
   getInspections,
   getIssueActionTasks,
@@ -37,42 +37,6 @@ import type {
   getRisks
 } from "./quality.service";
 
-export type InspectionDocument = NonNullable<
-  Awaited<ReturnType<typeof getInspectionDocuments>>["data"]
->[number];
-
-export type InspectionDocumentDetail = NonNullable<
-  Awaited<ReturnType<typeof getInspectionDocument>>["data"]
->;
-
-export type Balloon = NonNullable<
-  Awaited<ReturnType<typeof getBalloons>>["data"]
->[number];
-
-export type InspectionFeature = NonNullable<
-  Awaited<ReturnType<typeof getInspectionFeatures>>["data"]
->[number];
-
-export type InspectionPlanRow = NonNullable<
-  Awaited<ReturnType<typeof getInspectionPlan>>["data"]
->[number];
-
-export type BalloonFeature = {
-  id: string;
-  balloonNumber: number;
-  description: string;
-  nominalValue: number | null;
-  tolerancePlus: number | null;
-  toleranceMinus: number | null;
-  unitOfMeasureCode: string | null;
-};
-
-export type InspectionDocumentContent = {
-  pdfUrl: string | null;
-  drawingNumber: string | null;
-  features: BalloonFeature[];
-};
-
 export type Gauge = NonNullable<
   Awaited<ReturnType<typeof getGauges>>["data"]
 >[number];
@@ -91,7 +55,8 @@ export type IssueAssociationKey =
 type IssueAssociationNodeBase = {
   name: string;
   pluralName: string;
-  module: string;
+  /** The pages of the associated records: any one at a level allows it. */
+  pages: readonly PageId[];
   children: {
     id: string;
     documentId: string;
@@ -116,9 +81,11 @@ type IssueAssociationNodeBase = {
   }[];
 };
 
-// `changeNotices` is not an association junction — it is the reverse FK
-// changeOrder.nonConformanceId. Modelling it as a read-only variant lets
-// `!node.readOnly` narrow the key, so the add/delete paths can never see it.
+/**
+ * `changeNotices` is not an association junction — it is the reverse FK
+ * changeOrder.nonConformanceId. Modelling it as a read-only variant lets
+ * `!node.readOnly` narrow the key, so the add/delete paths can never see it.
+ */
 export type IssueAssociationNode =
   | (IssueAssociationNodeBase & {
       key: IssueAssociationKey;
@@ -214,11 +181,6 @@ export type InspectionRow = Database["public"]["Tables"]["inspection"]["Row"];
 export type InspectionSampleRow =
   Database["public"]["Tables"]["inspectionSample"]["Row"];
 
-// getInboundInspection/getInboundInspections (quality.service.ts) now read
-// the generic `inspection` table and normalize the row into this legacy
-// shape: `sourceType`/`receiptId`/`receiptLineId`/`jobId`/`jobOperationId`
-// are attached from the `inspectionReceipt`/`inspectionLot` subtype tables,
-// and `inboundInspectionId` mirrors `inspection.inspectionId`.
 export type InboundInspectionRow = InspectionRow & {
   inboundInspectionId: string;
   sourceType: "Receipt" | "Job";
@@ -258,6 +220,12 @@ export type ItemInspectionDocumentAssignment =
 export type InspectionMeasurementRow =
   Database["public"]["Tables"]["inspectionMeasurement"]["Row"];
 
+export type InspectionIssue = NonNullable<
+  NonNullable<
+    Awaited<ReturnType<typeof getInspectionIssues>>["data"]
+  >[number]["nonConformance"]
+>;
+
 export type InspectionSamplingPlan = NonNullable<
   Awaited<ReturnType<typeof getInspectionSamplingPlans>>["data"]
 >[number];
@@ -272,4 +240,34 @@ export type InspectionMeasurement = NonNullable<
 
 export type IssueTypeListItem = NonNullable<
   Awaited<ReturnType<typeof getIssueTypesList>>["data"]
+>[number];
+
+// --- Inspection Documents -----------------------------------------------
+
+export type InspectionPlanPart = NonNullable<
+  Awaited<ReturnType<typeof getInspectionPlanParts>>["data"]
+>[number];
+
+export type BalloonFeature = {
+  id: string;
+  balloonNumber: number;
+  description: string;
+  nominalValue: number | null;
+  tolerancePlus: number | null;
+  toleranceMinus: number | null;
+  unitOfMeasureCode: string | null;
+};
+
+export type InspectionDocumentContent = {
+  pdfUrl: string | null;
+  name: string | null;
+  features: BalloonFeature[];
+};
+
+export type InspectionDocument = NonNullable<
+  Awaited<ReturnType<typeof getInspectionDocuments>>["data"]
+>[number];
+
+export type InspectionPlanRow = NonNullable<
+  Awaited<ReturnType<typeof getInspectionPlan>>["data"]
 >[number];

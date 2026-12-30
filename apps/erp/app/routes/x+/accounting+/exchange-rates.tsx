@@ -3,17 +3,14 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
-import { VStack } from "@carbon/react";
-import { isUnaffectedByNavigation, redirect } from "@carbon/utils";
+import { RecordOutlet, VStack } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import { msg } from "@lingui/core/macro";
-import type {
-  LoaderFunctionArgs,
-  ShouldRevalidateFunction
-} from "react-router";
-import { Outlet, useLoaderData } from "react-router";
-import { getCurrencies, getExchangeRates } from "~/modules/accounting";
+import type { LoaderFunctionArgs } from "react-router";
+import { useLoaderData } from "react-router";
+import { getCurrencies } from "~/modules/accounting/accounting.service";
 import { ExchangeRatesTable } from "~/modules/accounting/ui/ExchangeRates";
 import type { Handle } from "~/utils/handle";
 import { path } from "~/utils/path";
@@ -24,35 +21,26 @@ export const handle: Handle = {
   to: path.to.exchangeRates
 };
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args, { search: "all" })
-    ? false
-    : args.defaultShouldRevalidate;
-
 export async function loader({ request }: LoaderFunctionArgs) {
-  const { client, companyId, companyGroupId } = await requirePermissions(
-    request,
-    {
-      view: "accounting",
-      role: "employee"
-    }
-  );
+  const { client, companyGroupId, api } = await authorize(request, {
+    "accounting.exchangeRates": "View"
+  });
 
   const url = new URL(request.url);
   const searchParams = new URLSearchParams(url.search);
   const search = searchParams.get("search");
-  const { limit, offset, sorts, filters } =
+  const { limit, cursor, sorts, filters } =
     getGenericQueryFilters(searchParams);
 
   const [currencies, exchangeRates] = await Promise.all([
     getCurrencies(client, companyGroupId, {
       search,
       limit,
-      offset,
+      cursor,
       sorts,
       filters
     }),
-    getExchangeRates(client, companyId)
+    api.accounting.getExchangeRates({})
   ]);
 
   // A broken rates page must not be indistinguishable from a healthy one —
@@ -96,7 +84,7 @@ export default function ExchangeRatesRoute() {
   return (
     <VStack spacing={0} className="h-full">
       <ExchangeRatesTable data={data ?? []} count={count ?? 0} />
-      <Outlet />
+      <RecordOutlet />
     </VStack>
   );
 }

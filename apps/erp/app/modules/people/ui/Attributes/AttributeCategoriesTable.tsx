@@ -20,6 +20,7 @@ import { LuListChecks, LuPencil, LuTrash } from "react-icons/lu";
 import { useNavigate } from "react-router";
 import { Hyperlink, New, Table } from "~/components";
 import { ConfirmDelete } from "~/components/Modals";
+import type { InfiniteOptions } from "~/components/Table";
 import { usePermissions, useUrlParams } from "~/hooks";
 import { path } from "~/utils/path";
 import type { AttributeCategory } from "../../types";
@@ -27,10 +28,11 @@ import type { AttributeCategory } from "../../types";
 type AttributeCategoriesTableProps = {
   data: AttributeCategory[];
   count: number;
+  infinite: InfiniteOptions;
 };
 
 const AttributeCategoriesTable = memo(
-  ({ data, count }: AttributeCategoriesTableProps) => {
+  ({ data, count, infinite }: AttributeCategoriesTableProps) => {
     const { t } = useLingui();
     const navigate = useNavigate();
     const [params] = useUrlParams();
@@ -46,7 +48,6 @@ const AttributeCategoriesTable = memo(
     };
 
     const onDeleteCancel = () => {
-      setSelectedCategory(undefined);
       deleteModal.onClose();
     };
 
@@ -55,6 +56,7 @@ const AttributeCategoriesTable = memo(
         {
           accessorKey: "name",
           header: t`Category`,
+          meta: { mobile: "P1" },
           cell: ({ row }) => (
             <Hyperlink to={row.original.id} className="flex items-center gap-2">
               {row.original.emoji ? (
@@ -68,6 +70,7 @@ const AttributeCategoriesTable = memo(
         },
         {
           header: t`Attributes`,
+          meta: { mobile: "P3" },
           cell: ({ row }) => (
             <HStack className="text-xs text-muted-foreground">
               <LuListChecks />
@@ -77,9 +80,12 @@ const AttributeCategoriesTable = memo(
                   : 0}{" "}
                 <Trans>Attributes</Trans>
               </span>
+              {/* Phones: line 2 sits under the row link, so this button is
+                  hidden; the row menu's View Attributes opens the same list. */}
               <Button
                 variant="secondary"
                 size="sm"
+                className="max-md:hidden"
                 onClick={() => {
                   navigate(
                     `${path.to.attributeCategoryList(
@@ -105,6 +111,7 @@ const AttributeCategoriesTable = memo(
             );
           },
           meta: {
+            mobile: "P2",
             filter: {
               type: "static",
               options: [
@@ -118,7 +125,6 @@ const AttributeCategoriesTable = memo(
       ];
     }, [navigate, params, t]);
 
-    // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
     const renderContextMenu = useCallback(
       (row: AttributeCategory) => {
         return (
@@ -160,7 +166,10 @@ const AttributeCategoriesTable = memo(
             <MenuItem
               shortcut={MENU_ITEM_SHORTCUTS.delete}
               destructive
-              disabled={row.protected || !permissions.can("delete", "users")}
+              disabled={
+                row.protected ||
+                !permissions.has({ "people.attributes": "Full" })
+              }
               onClick={() => onDelete(row)}
             >
               <MenuIcon icon={<LuTrash />} />
@@ -170,6 +179,7 @@ const AttributeCategoriesTable = memo(
         );
       },
 
+      // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
       [navigate, params, permissions]
     );
 
@@ -177,10 +187,11 @@ const AttributeCategoriesTable = memo(
       <>
         <Table<AttributeCategory>
           data={data}
+          infinite={infinite}
           columns={columns}
           count={count ?? 0}
           primaryAction={
-            permissions.can("update", "people") && (
+            permissions.has({ "people.attributes": "Edit" }) && (
               <New label={t`Category`} to={`new?${params.toString()}`} />
             )
           }

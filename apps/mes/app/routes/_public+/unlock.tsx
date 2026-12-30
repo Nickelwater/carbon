@@ -39,7 +39,8 @@ import {
   toast,
   VStack
 } from "@carbon/react";
-import { getClientIp, redirect } from "@carbon/utils";
+import { getClientIp } from "@carbon/utils/headers";
+import { redirect } from "@carbon/utils/redirect";
 import { Trans, useLingui } from "@lingui/react/macro";
 import {
   browserSupportsWebAuthn,
@@ -61,7 +62,7 @@ import {
 } from "react-router";
 import { z } from "zod";
 
-import { path } from "~/utils/path";
+import { path } from "#/utils/path";
 
 export const meta: MetaFunction = () => {
   return [{ title: "Carbon | Session Locked" }];
@@ -274,7 +275,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
   const ratelimit = new Ratelimit({
     redis,
-    limiter: Ratelimit.slidingWindow(RATE_LIMIT, "1 h"),
+    limiter: Ratelimit.slidingWindow(RATE_LIMIT, "5 m"),
     analytics: true
   });
 
@@ -354,6 +355,7 @@ export async function action({ request }: ActionFunctionArgs) {
 }
 
 function UnlockCodeField({ result }: { result?: UnlockResult }) {
+  const { t } = useLingui();
   const [, setCode] = useControlField<string>("code");
   const lastResult = useRef(result);
 
@@ -363,7 +365,14 @@ function UnlockCodeField({ result }: { result?: UnlockResult }) {
     if (result?.success === false) setCode("");
   }, [result, setCode]);
 
-  return <InputOTP name="code" label="" autoFocus />;
+  return (
+    <InputOTP
+      name="code"
+      label=""
+      aria-label={t`Authenticator code`}
+      autoFocus
+    />
+  );
 }
 
 export default function UnlockRoute() {

@@ -13,9 +13,9 @@ END
 $authz$;
 ALTER TABLE public."timeClockDevice" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "SELECT" ON "public"."timeClockDevice" FOR SELECT USING ("companyId" = ANY ((SELECT get_companies_with_employee_role())::text[]));
-CREATE POLICY "INSERT" ON "public"."timeClockDevice" FOR INSERT WITH CHECK ("companyId" = ANY ((SELECT get_companies_with_employee_permission('people_create'))::text[]));
-CREATE POLICY "UPDATE" ON "public"."timeClockDevice" FOR UPDATE USING ("companyId" = ANY ((SELECT get_companies_with_employee_permission('people_update'))::text[]));
-CREATE POLICY "DELETE" ON "public"."timeClockDevice" FOR DELETE USING ("companyId" = ANY ((SELECT get_companies_with_employee_permission('people_delete'))::text[]));
+CREATE POLICY "INSERT" ON "public"."timeClockDevice" FOR INSERT WITH CHECK ("companyId" = ANY ((SELECT get_companies_with_employee_permission('people.timecards_create'))::text[]));
+CREATE POLICY "UPDATE" ON "public"."timeClockDevice" FOR UPDATE USING ("companyId" = ANY ((SELECT get_companies_with_employee_permission('people.timecards_update'))::text[]));
+CREATE POLICY "DELETE" ON "public"."timeClockDevice" FOR DELETE USING ("companyId" = ANY ((SELECT get_companies_with_employee_permission('people.timecards_delete'))::text[]));
 
 -- timeClockPunch
 DO $authz$
@@ -28,6 +28,6 @@ END
 $authz$;
 ALTER TABLE public."timeClockPunch" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "SELECT" ON "public"."timeClockPunch" FOR SELECT USING ("companyId" = ANY ((SELECT get_companies_with_employee_role())::text[]));
-CREATE POLICY "INSERT" ON "public"."timeClockPunch" FOR INSERT WITH CHECK ("companyId" = ANY ((SELECT get_companies_with_employee_permission('people_create'))::text[]));
-CREATE POLICY "UPDATE" ON "public"."timeClockPunch" FOR UPDATE USING ("companyId" = ANY ((SELECT get_companies_with_employee_permission('people_update'))::text[]));
-CREATE POLICY "DELETE" ON "public"."timeClockPunch" FOR DELETE USING ("companyId" = ANY ((SELECT get_companies_with_employee_permission('people_delete'))::text[]));
+CREATE POLICY "INSERT" ON "public"."timeClockPunch" FOR INSERT WITH CHECK ("companyId" = ANY ((SELECT get_companies_with_employee_permission('people.timecards_create'))::text[]));
+CREATE POLICY "UPDATE" ON "public"."timeClockPunch" FOR UPDATE USING ("companyId" = ANY ((SELECT get_companies_with_employee_permission('people.timecards_update'))::text[]));
+CREATE POLICY "DELETE" ON "public"."timeClockPunch" FOR DELETE USING ("companyId" = ANY ((SELECT get_companies_with_employee_permission('people.timecards_delete'))::text[]));

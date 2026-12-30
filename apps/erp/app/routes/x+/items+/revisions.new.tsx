@@ -3,14 +3,18 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { assertIsPost } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
+import { anyOf, ITEM_PAGES, ITEM_TYPE_PAGES } from "@carbon/database/access";
 import { validator } from "@carbon/form";
 import { getLogger } from "@carbon/logger";
 import type { ActionFunctionArgs } from "react-router";
 import { revisionValidator } from "~/modules/items/items.models";
-import { requireItemChangeNoticeUnlocked } from "~/modules/items/items.server";
-import { createRevision, getItem } from "~/modules/items/items.service";
+import {
+  createRevision,
+  getItem,
+  requireItemChangeNoticeUnlocked
+} from "~/modules/items/items.service";
 import { getDatabaseClient } from "~/services/database.server";
 import { path } from "~/utils/path";
 
@@ -18,9 +22,10 @@ const logger = getLogger("erp", "items-revisions-new");
 
 export async function action({ request }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { client, companyId, userId } = await requirePermissions(request, {
-    create: "parts"
-  });
+  const { client, companyId, userId } = await authorize(
+    request,
+    anyOf(ITEM_PAGES, "Create")
+  );
 
   const formData = await request.formData();
   const validation = await validator(revisionValidator).validate(formData);
@@ -50,6 +55,11 @@ export async function action({ request }: ActionFunctionArgs) {
   if (currentItem.error) {
     return { success: false, message: "Failed to get current item" };
   }
+  // createRevision writes as the service role, so the item's type must
+  // pick the page here.
+  await authorize(request, {
+    [ITEM_TYPE_PAGES[currentItem.data.type]]: "Create"
+  });
 
   // createRevision writes through the service role with the SOURCE item's
   // companyId, and the RLS read above admits any company the user belongs to.
@@ -72,11 +82,6 @@ export async function action({ request }: ActionFunctionArgs) {
   );
 
   if (result.error) {
-    logger.error("Failed to create revision", {
-      companyId,
-      itemId: validation.data.copyFromId,
-      error: result.error
-    });
     return { success: false, message: "Failed to create revision" };
   }
 

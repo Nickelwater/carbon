@@ -3,37 +3,35 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import {
   integrations as availableIntegrations,
   getIntegrationIdsByRole,
   quickInstallConnectors
 } from "@carbon/ee";
-import { toast } from "@carbon/react";
-import { isUnaffectedByNavigation, redirect } from "@carbon/utils";
+import { hasIntegrationEarlyAccess } from "@carbon/ee/plan.server";
+import { RecordOutlet, toast } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import { useLingui } from "@lingui/react/macro";
 import { useEffect } from "react";
-import type {
-  LoaderFunctionArgs,
-  ShouldRevalidateFunction
-} from "react-router";
-import { data, Outlet, useLoaderData, useSearchParams } from "react-router";
-import { IntegrationsList } from "~/modules/settings";
-import { getIntegrationError } from "~/modules/settings/integration-errors";
-import { getIntegrationsWithHealth } from "~/modules/settings/settings.server";
+import type { LoaderFunctionArgs } from "react-router";
+import { data, useLoaderData, useSearchParams } from "react-router";
+import { getIntegrationsWithHealth } from "~/modules/settings/settings.service";
+import {
+  getIntegrationError,
+  isOAuthPopupResult
+} from "~/modules/settings/settings.utils";
+import { IntegrationsList } from "~/modules/settings/ui";
 import { path } from "~/utils/path";
 
 export const config = {
   runtime: "nodejs"
 };
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args) ? false : args.defaultShouldRevalidate;
-
 export async function loader({ request }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "settings"
+  const { client, companyId, email, userId } = await authorize(request, {
+    "settings.integrations": "View"
   });
 
   const integrations = await getIntegrationsWithHealth(client, companyId);
@@ -53,14 +51,22 @@ export async function loader({ request }: LoaderFunctionArgs) {
     // shipping the whole `metadata` to the browser to achieve that would hand
     // out credential-adjacent state for every integration.
     const config = availableIntegrations.find((c) => c.id === i.id) as
-      | { resolveInstallMode?: (m: unknown) => { id: string } | undefined }
+      | {
+          resolveInstallMode?: (m: unknown) => { id: string } | undefined;
+          resolveConnectTarget?: (m: unknown) => { environment: string };
+        }
       | undefined;
     return {
       id: i.id!,
       active: i.active!,
       health: i.health,
+      healthReason: i.healthReason,
       installMode: i.active
         ? config?.resolveInstallMode?.(i.metadata)?.id
+        : undefined,
+      // Same rule: the environment's id, never the credentials it sits in.
+      environment: i.active
+        ? config?.resolveConnectTarget?.(i.metadata).environment
         : undefined
     };
   });
@@ -80,7 +86,13 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   return data({
     integrations: items,
-    activeRoles
+    activeRoles,
+    // Decided here so the flag's rules never reach the browser.
+    hasEarlyAccess: await hasIntegrationEarlyAccess({
+      companyId,
+      userId,
+      email
+    })
     // No OAuth state here. Every OAuth install now starts at
     // `api+/integrations.$id.connect`, which issues a SIGNED, browser-bound,
     // single-use state — strictly better than the unsigned correlation value this
@@ -89,7 +101,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 }
 
 export default function IntegrationsRoute() {
-  const { integrations } = useLoaderData<typeof loader>();
+  const { integrations, hasEarlyAccess } = useLoaderData<typeof loader>();
   const { i18n } = useLingui();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -98,7 +110,7 @@ export default function IntegrationsRoute() {
 
   // An integration's OAuth callback can only redirect the browser, so it reports a
   // failed connect as `?integration=<id>&error=<code>` and the copy is resolved
-  // here (see ~/modules/settings/integration-errors).
+  // here (see ~/modules/settings/settings.utils).
   useEffect(() => {
     if (!integration) return;
 
@@ -123,6 +135,27 @@ export default function IntegrationsRoute() {
     );
   }, [integration, integrationError, i18n, setSearchParams]);
 
+  // A connect popup whose state could not be read cannot name its card, so the
+  // callback answers to `connection` and no card listener accepts it. Word it here.
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (!isOAuthPopupResult(event.data)) return;
+      if (event.data.integration !== "connection" || event.data.ok) return;
+
+      const failure = getIntegrationError("connection", event.data.error);
+      if (failure) {
+        toast.error(i18n._(failure.title), {
+          id: `connection:${event.data.error}`,
+          description: i18n._(failure.description)
+        });
+      }
+    };
+
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [i18n]);
+
   return (
     <>
       <IntegrationsList
@@ -130,8 +163,9 @@ export default function IntegrationsRoute() {
         // @ts-expect-error TS2322 - TODO: fix type
         availableIntegrations={availableIntegrations}
         quickInstallConnectors={quickInstallConnectors}
+        hasEarlyAccess={hasEarlyAccess}
       />
-      <Outlet />
+      <RecordOutlet />
     </>
   );
 }

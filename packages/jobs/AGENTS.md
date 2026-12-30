@@ -1,87 +1,94 @@
 # @carbon/jobs
 
-Server-only Inngest jobs for event draining, integrations, notifications, workflows, scheduled maintenance, and long-running tasks.
+Server-only Inngest functions: the event queue drain, integration syncs, notifications, workflow runs, scheduled jobs and long-running tasks.
 
-## Always
+## The rules are the test titles
 
-- MUST define functions under `src/inngest/functions/{events,extraction,integrations,notifications,scheduled,tasks,workflows}` and register every entry in `src/inngest/index.ts`.
-- MUST dispatch from app code with `trigger()`/`batchTrigger()` from `@carbon/jobs`; event names and payloads come from `Events` in `@carbon/lib/events`.
-- MUST keep event handlers idempotent (`event.data.msgId`) and preserve their per-record/company concurrency keys.
-- MUST use `getJobDatabaseClient()` from `src/db.ts` in runtime jobs; the import-light backup compatibility CLI is the deliberate standalone exception.
-- MUST use `patchRampCursor()` for `cursors.*`; never read and replace the whole Ramp metadata object. Only `repaymentsRepaidAt` remains — Ramp's outbound push is ledger-driven, not cursor-driven.
-- MUST keep `ramp-sync.ts` as the durable coordinator only. Family logic belongs in `ramp-sync-{card,bill,reimbursement-family,repayment}.ts` (the outbound PO/bill WIRE left this package for `@carbon/ee/ramp/entities` syncers on the event engine; the outbound candidate walk behind the `ramp-outbound-reconcile` step is `ramp-sync-outbound.ts`); shared tenant/currency helpers belong in `ramp-sync-shared.ts`; transactional staging belongs in `ramp-sync-{card-stage,bill-stage,payment,reimbursement}.ts`.
-- MUST keep workflow business reads/writes on the owner-scoped client from `getOwnerClient()`. The privileged DB is limited to the workflow run/step ledger.
+```bash
+# Unit tests beside the code
+cd packages/jobs && pnpm exec vitest list
+# Integration tests of this package's functions: run on every pull request
+cd tests && pnpm exec vitest list integration/integrations integration/workflows
+```
 
-## Ask First
+- More database tests import this package: `tests/integration/platform/` (backup scope, purge, scheduled companies), `tests/integration/invoicing/automate-invoice.test.ts` and `tests/integration/accounting/lease-reminders.test.ts`.
+- There are no browser tests of a job. A job is proven by its unit and database tests only.
+- `pnpm db:check:backups` answers one question: would existing customer backups still restore on this schema.
 
-- Adding an Inngest registration or changing event-queue concurrency/wake cadence.
-- Adding a handler type; the database `handlerType` constraint and queue dispatcher must change together.
-- Adding a workflow action/operation; declare its id, input, output, and permission in `packages/workflows/src/catalog/` before implementing it in `src/workflows/actions/`.
-- Changing Ramp family confirmation, cursor, payment, or reimbursement semantics; these are replay/idempotency contracts.
+## Rules no test proves yet
+
+- A message with an unknown handler type is archived, so it cannot stop the drain (`src/inngest/functions/events/queue.ts`).
+- An embedding message that fails `MAX_READS` times is archived, not retried (`src/inngest/functions/events/embedding.ts`).
+- A permission update with no `actorId` writes nothing (`src/inngest/functions/tasks/update-permissions.ts`).
+- Project billing runs before contract billing, because the contract step ends a contract past its end date (`src/inngest/functions/scheduled/recurring-billing.ts`).
+- One failed source or step of the daily billing job never skips the others (same file).
+- A company's bucket is drained by listing before it is deleted, never with `emptyBucket`, and a failed drain keeps the bucket and the company (`removeCompanyFiles`, `src/inngest/functions/scheduled/purge-company.ts`).
+- A workflow calculation whose read throws fails its node, never the walk (`runOperation`, `src/workflows/actions/operations.ts`).
+- The step ids, their order and the result shape of the Ramp coordinator (`src/inngest/functions/integrations/ramp-sync.ts`) stay as they are when a family module changes.
+
+## Where to start reading
+
+`src/` paths are in this package.
+
+- Every function, and so every trigger, cron and concurrency key: `src/inngest/index.ts`. Read the function's own file for its contract.
+- Sending an event from app code: `trigger`, `batchTrigger` (`packages/lib/src/trigger.ts`).
+- The queue drain and its fan-out by handler type: `src/inngest/functions/events/queue.ts`.
+- One workflow run: `src/workflows/engine/execute.ts`, then `getOwnerClient`.
+- Unattended invoicing: `findInvoicesToAutomate`, `postSalesInvoiceUnattended` (`packages/jobs/src/invoicing/automate-invoice.ts`).
+- Table export and bulk actions: `setTableJobHandlers`, `src/table-jobs/` (`packages/jobs/src/table-jobs/handlers.ts`).
+
+## Domain terms
+
+- Handler type — WEBHOOK, WORKFLOW, SYNC, SEARCH, AUDIT, EMBEDDING or ISSUE_SYNC. The database constraint on `handlerType` and the queue dispatcher list the same values. Change both together.
+- Posting — an ERP operation a job calls in-process through `posting` or `postingOrThrow`. The ERP registers each one at start with `registerPostings`. No HTTP call is made. A posting with a `client` runs as that caller, else as the system.
+- Seam — this package cannot import `~/modules`. The ERP fills `setTableJobHandlers` and `setWorkflowDispatch` in `apps/erp/app/routes/api+/inngest.ts`.
+- Owner-scoped client — a workflow reads and writes business data as its owner, tagged with the run id (`getOwnerClient`). The privileged database is for the run and step ledger only.
+- Step id — the durable name of a step. Inngest replays a run by step id, so a renamed step runs again.
+- Sweeper — a pg_cron job that sends an event only when its `util.*_has_work()` function finds work. The job itself has no cron.
+- Concurrency key — Inngest counts every executing step of a function against the function's keys. `onshape-fetch` is its own function so that only it holds `ASSEMBLER_CONCURRENCY`.
+- Process pool — one pool per Node process, shared with the app's requests (`getProcessPool`). `getJobDatabaseClient` returns the one client over it.
+- Family — one Ramp record type (card, bill, reimbursement, repayment). The coordinator only orders the steps; the logic of a family is in its own `ramp-sync-*` file beside it.
+- `--stage` — `db:check:backups` writes nothing when you run it. The pre-commit hook passes `--stage`, which rewrites and stages `packages/jobs/manifests/schema.json`.
 
 ## Never
 
-- Never import `@carbon/jobs/inngest` into browser bundles. App code normally imports only `@carbon/jobs`.
-- Never use the async event system for data-integrity or real-time guarantees; use database constraints/interceptors.
-- Never write handler tables directly; database triggers route changes through `dispatch_event_batch()` and PGMQ.
-- Never give workflow actions a service-role/untagged business client; it bypasses the owner's permissions and workflow loop guards.
-- Never close the shared pool from a job function. A Node process has one pool (`getProcessPool()`, 16 connections) shared with the app's requests; `getJobDatabaseClient()` takes no size.
+- Import `@carbon/jobs/inngest` or `@carbon/jobs/integrations` into browser code. App code imports `@carbon/jobs` only.
+- Close the shared pool from a job function.
+- Give a workflow action a service-role or untagged client for business data. It bypasses the owner's permissions and the loop guards.
+- Read and replace the whole Ramp metadata object. Use `patchRampCursor`.
+- Take a named import from a CommonJS package in a bare script in `src/scripts/`. Vite does not build a script, so the import fails to link. Load that graph with `createRequire`.
+- Run several companies in one `step.run` of a cron, or let one company's failure throw out of the run. Give each company its own step and catch (`runIsolatedCompanyStep`).
+- Read a key a `step.run` result just gained without a default: a run in flight at deploy replays the step's old memoized output, which lacks it.
+- Read to decide or write the database in an Inngest function body outside `step.run`: the body re-runs after every step. Collect events in the step, then one `step.sendEvent`.
+- Send a company's mail other than through `sendCompanyEmail` (or the `carbon/send-email` event), or an invoice through Stripe other than through `sendPostedSalesInvoiceViaStripe`. A sandbox company (`company.isSandbox`) delivers only to its employees and allowlist (`filterOutbound`), and both apply that gate. `outbound-mail-through-gate` fails a new sender.
 
-## Validation Commands
+## How it connects
+
+- erp — serves the functions at `api+/inngest.ts`, fills the seams and registers the postings. This package never imports app code.
+- database — triggers put changes on the queue (`dispatch_event_batch`). A job never writes the handler tables. The event system is not for data integrity; use a constraint or an interceptor.
+- @carbon/lib — owns `trigger` and the `Events` type. An event name and its payload come from there.
+- @carbon/ee — the Ramp, OEE and Onshape logic and the workflow catalog. A workflow action is declared in `packages/ee/src/workflows/catalog/` before it is written in `src/workflows/actions/`.
+- @carbon/api — `posting` and `postingOrThrow`.
+
+## Typecheck
 
 ```bash
-pnpm --filter @carbon/jobs test
-pnpm --filter @carbon/jobs typecheck
-pnpm --filter @carbon/jobs dev:jobs
-pnpm db:check:backups
-pnpm --filter @carbon/jobs plan:company -- --company <id> --user <id>   # MRP + schedule one company
+pnpm exec turbo run typecheck --filter=@carbon/jobs
 ```
 
-## Key Exports
+## Design records
 
-| Subpath | Provides |
-|---------|----------|
-| `.` | `trigger`, `batchTrigger`, `Events`, Jira/Linear webhook schemas |
-| `./events` | `Events` type |
-| `./inngest` | Inngest client plus workflow dispatch/manual-run server seams |
-| `./backups` | Import-light backup catalog, scope, and compatibility helpers |
+- Queue and drain: `.claude/rules/event-system.md`
+- Accounting sync: `packages/ee/src/accounting/docs/accounting-sync-handlers.md`
+- Ramp: `packages/ee/src/ramp/AGENTS.md`
+- Workflows: `packages/jobs/src/workflows/docs/workflow-engine.md`, `packages/jobs/src/workflows/docs/workflow-actions.md`, `packages/jobs/src/workflows/docs/workflow-matcher.md`, `packages/jobs/src/workflows/docs/workflow-integrations.md`
+- OEE and Onshape: `packages/ee/src/oee/AGENTS.md`, `packages/ee/src/onshape/AGENTS.md`
+- Backups: `packages/jobs/src/backups/AGENTS.md`
+- Table jobs: `.claude/rules/table-csv-export.md`
 
-## Durable Entry Points
+## Feature guides
 
-| Function | Trigger | Responsibility |
-|----------|---------|----------------|
-| `event-queue` | `carbon/event-queue.process` | Serial PGMQ drain and fan-out to WEBHOOK/WORKFLOW/SYNC/SEARCH/AUDIT/EMBEDDING |
-| `sync-external-accounting` | `carbon/sync-external-accounting` | Enqueue/drain accounting operations |
-| `accounting-pull-sweep` | `*/30 * * * *` | Incremental inbound correctness sweep |
-| `accounting-outbound-sweep` | `15,45 * * * *` | Subscription convergence and outbound reconciliation |
-| `accounting-reconciliation` | `0 3 * * 1` | Remote presence/tie-out checks |
-| `ramp-sync` | `carbon/ramp-sync` | Company-serialized Ramp family sync |
-| `ramp-sweep` | `0 * * * *` | Dispatch Ramp sync for every active install |
-| `workflow-run` | `carbon/workflow-run.queued` | Execute one owner-scoped workflow graph |
-| `workflows-scheduler` | `carbon/workflow-scheduler.wake` | Self-chaining scheduled-workflow dispatcher |
-| `notification-digest` | `carbon/notification-digest.process` (sent by the `notification-digest-sweeper` pg_cron job every 15 min, only when `util.notification_digest_has_work()`) | Roll unread notifications into one digest per user, company and topic |
-| `workflow-run-retention` | `carbon/workflow-run-retention.process` (sent by the `workflow-run-retention-sweeper` pg_cron job at 04:00 UTC, only when `util.workflow_run_retention_has_work()`) | Reap stale runs, compact and drop step detail, purge old run headers |
-| `embedding-queue` | `carbon/embedding-queue.process` (sent by the 10 s `process-embeddings` pg_cron doorbell while visible messages wait) | Drain the pgmq `embedding_jobs` queue and write embeddings |
-
-## Safety Notes
-
-- `src/inngest/functions/events/queue.ts` archives unknown handler types to `pgmq.a_event_system`; a poison message must not wedge the drain.
-- `src/inngest/functions/events/embedding.ts` (`embedding-queue`) deletes embedded messages and archives (`pgmq.archive`) permanent failures (unknown table, no text) and any message read `MAX_READS` (5) times; other failures become visible again after the 300 s visibility timeout.
-- Jobs that post or recalculate (`tasks/post-transaction.ts`, `tasks/recalculate.ts`, the Ramp families) call `@carbon/server-functions` directly, in-process — not over HTTP.
-- `src/inngest/functions/events/sync-tables.ts` is the import-light table→accounting-entity map. `subscriptions-mapping.test.ts` pins it to provider subscriptions/syncers.
-- `src/inngest/functions/integrations/ramp-sync.ts` owns step ids, ordering, result aggregation, and notification only; changing a family module must preserve that durable public shape.
-- `src/workflows/actions/dispatcher.ts` is filled by `apps/erp/app/routes/api+/inngest.ts` with the canonical `callOperation` seam. Missing registration fails cleanly.
-- `src/workflows/engine/log.ts` redacts secret/token/password/header values before persisting step input.
-- Bare `tsx` scripts cannot rely on Vite's CJS/ESM interop. Keep runtime imports from packages without `"type":"module"` out of script dependency chains; type-only imports are safe.
-- `src/demo-planning.ts` `planDemoCompany` runs MRP + `runLocationSchedule` over a company after a demo template commits; it never throws. Called by the `company-template` job's non-fatal `plan-template` step and by the `plan:company` script (`src/scripts/plan-company.ts`, spawned by `db:seed:dev`), which loads it through `createRequire` for the reason above. See `.claude/rules/onboarding-company-templates.md`.
-- `db:check:backups` is read-only when run directly. The pre-commit hook passes `--stage` and regenerates/stages `packages/jobs/manifests/schema.json` after a successful live-schema comparison.
-
-## Cross-References
-
-- `.claude/rules/event-system.md` — PGMQ wake/drain architecture.
-- `.claude/rules/accounting-sync-handlers.md` — accounting ledger, sweeps, and reconciliation.
-- `.claude/rules/ramp-integration.md` — Ramp families and correctness contracts.
-- `.claude/rules/workflow-actions.md` — action implementations and dispatch seam.
-- `.claude/rules/workflow-engine.md` — owner-scoped execution and run ledger.
-- `.claude/rules/workflow-matcher.md` — event matching and queued runs.
-- `.claude/rules/company-backup-restore.md` — backup compatibility and manifests.
+- `packages/jobs/src/workflows/docs/workflow-actions.md`: Workflow Actions and Operations
+- `packages/jobs/src/workflows/docs/workflow-engine.md`: Workflow Engine
+- `packages/jobs/src/workflows/docs/workflow-integrations.md`: Workflow Integrations (Activepieces pieces)
+- `packages/jobs/src/workflows/docs/workflow-matcher.md`: Workflow Matcher

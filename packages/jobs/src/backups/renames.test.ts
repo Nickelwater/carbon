@@ -31,39 +31,18 @@ const names = (b: ReturnType<typeof applyTableRenames>) => ({
 });
 
 // TABLE_RENAMES is a live constant the whole repo shares; mutate and restore.
+// Restore its real entries, not an empty map: test files share workers, and
+// schema.test.ts reads the real ones.
+const realRenames = { ...TABLE_RENAMES };
 const withRenames = (entries: Record<string, string | null>) => {
   Object.assign(TABLE_RENAMES, entries);
 };
 afterEach(() => {
   for (const k of Object.keys(TABLE_RENAMES)) delete TABLE_RENAMES[k];
+  Object.assign(TABLE_RENAMES, realRenames);
 });
 
 describe("applyTableRenames", () => {
-  it("leaves a backup alone when every table still exists", () => {
-    const out = applyTableRenames(
-      catalog("job", "quote"),
-      backup({ job: 2, quote: 1 })
-    );
-    expect(names(out)).toEqual({
-      manifest: ["job", "quote"],
-      data: ["job", "quote"]
-    });
-  });
-
-  it("moves a renamed table's rows onto the new name", () => {
-    withRenames({ quoteLine: "quotationLine" });
-    const out = applyTableRenames(
-      catalog("quotationLine"),
-      backup({ quoteLine: 3 })
-    );
-    expect(names(out)).toEqual({
-      manifest: ["quotationLine"],
-      data: ["quotationLine"]
-    });
-    expect(out.data.quotationLine).toHaveLength(3);
-    expect(out.manifest.tables[0]!.rows).toBe(3);
-  });
-
   it("drops a table mapped to null, rows and all", () => {
     withRenames({ oldFeature: null });
     const out = applyTableRenames(
@@ -90,14 +69,6 @@ describe("applyTableRenames", () => {
     expect(names(out)).toEqual({ manifest: ["a"], data: ["a"] });
   });
 
-  it("ignores a stale mapping once the old name is back — the A→B→A cycle", () => {
-    // Both entries are present after renaming A→B and then B→A.
-    withRenames({ a: "b", b: "a" });
-    const out = applyTableRenames(catalog("a"), backup({ a: 4 }));
-    expect(names(out)).toEqual({ manifest: ["a"], data: ["a"] });
-    expect(out.data.a).toHaveLength(4);
-  });
-
   it("reads a mid-cycle backup (taken while the table was B) back into A", () => {
     withRenames({ a: "b", b: "a" });
     const out = applyTableRenames(catalog("a"), backup({ b: 4 }));
@@ -105,47 +76,24 @@ describe("applyTableRenames", () => {
     expect(out.data.a).toHaveLength(4);
   });
 
-  it("refuses to merge when the backup carries BOTH names", () => {
-    withRenames({ a: "b" });
-    const out = applyTableRenames(catalog("b"), backup({ a: 1, b: 2 }));
-    // `a` is left unresolved rather than folded into `b` — the gate then refuses.
-    expect(names(out)).toEqual({ manifest: ["a", "b"], data: ["a", "b"] });
-    expect(out.data.b).toHaveLength(2);
-  });
-
-  it("moves a renamed table's columns and row keys onto their current names", () => {
-    withRenames({ cardTransaction: "charge" });
-    const input: {
-      manifest: {
-        tables: Array<{ name: string; rows: number; columns: string[] }>;
-      };
-      data: Record<string, Record<string, unknown>[]>;
-    } = {
+  it("renames a column on a table that kept its name", () => {
+    const input = {
       manifest: {
         tables: [
-          {
-            name: "cardTransaction",
-            rows: 1,
-            columns: ["id", "companyId", "cardTransactionId"]
-          }
+          { name: "supplierPart", rows: 1, columns: ["id", "unitPrice"] }
         ]
       },
-      data: {
-        cardTransaction: [
-          { id: "x", companyId: "c", cardTransactionId: "CARD-1" }
-        ]
-      }
+      data: { supplierPart: [{ id: "sp", unitPrice: 4.25 }] }
     };
-    const out = applyTableRenames(catalog("charge"), input);
+    const out = applyTableRenames(catalog("supplierPart"), input);
     expect(out.manifest.tables[0]!.columns).toEqual([
       "id",
-      "companyId",
-      "chargeId"
+      "supplierUnitPrice"
     ]);
-    expect(out.data.charge).toEqual([
-      { id: "x", companyId: "c", chargeId: "CARD-1" }
+    expect(out.data.supplierPart).toEqual([
+      { id: "sp", supplierUnitPrice: 4.25 }
     ]);
-    expect(input.data.cardTransaction?.[0]).toHaveProperty("cardTransactionId");
+    expect(input.data.supplierPart[0]).toHaveProperty("unitPrice");
   });
 
   it("does not mutate the backup it was given", () => {

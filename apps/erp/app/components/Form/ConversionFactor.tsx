@@ -27,7 +27,8 @@ import {
   NumberInputStepper,
   VStack
 } from "@carbon/react";
-import { SCALE_FORMAT } from "@carbon/utils";
+import { getTestId } from "@carbon/testing";
+import { SCALE_FORMAT } from "@carbon/utils/format";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { ElementRef } from "react";
 import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
@@ -213,7 +214,11 @@ const ConversionFactor = forwardRef<
     const resolvedIsOptional = isRequired ? false : (fieldIsOptional ?? false);
 
     return (
-      <FormControl isInvalid={!!error} isRequired={isRequired}>
+      <FormControl
+        data-testid={getTestId("field", name)}
+        isInvalid={!!error}
+        isRequired={isRequired}
+      >
         {label && (
           <FormLabel htmlFor={name} isOptional={resolvedIsOptional}>
             <LabelWithHelp termId={termId}>{label}</LabelWithHelp>
@@ -267,6 +272,7 @@ const ConversionFactor = forwardRef<
                   <HStack className="w-full justify-around items-start">
                     <VStack spacing={1}>
                       <NumberField
+                        aria-label={t`Purchased quantity`}
                         value={1 / conversionFactor}
                         onChange={onPurchaseUnitChange}
                         formatOptions={SCALE_FORMAT}
@@ -292,7 +298,7 @@ const ConversionFactor = forwardRef<
                       <span className="font-mono text-xl">=</span>
                     </VStack>
                     <VStack spacing={1}>
-                      <NumberField value={1}>
+                      <NumberField aria-label={t`Inventory quantity`} value={1}>
                         <NumberInputGroup className="relative">
                           <NumberInput isReadOnly />
                         </NumberInputGroup>
@@ -306,6 +312,7 @@ const ConversionFactor = forwardRef<
                   <HStack className="w-full justify-around items-start">
                     <VStack spacing={1}>
                       <NumberField
+                        aria-label={t`Inventory quantity`}
                         value={conversionFactor}
                         onChange={onInventoryUnitChange}
                         formatOptions={SCALE_FORMAT}
@@ -331,7 +338,7 @@ const ConversionFactor = forwardRef<
                       <span className="font-mono text-xl">=</span>
                     </VStack>
                     <VStack spacing={1}>
-                      <NumberField value={1}>
+                      <NumberField aria-label={t`Purchased quantity`} value={1}>
                         <NumberInputGroup className="relative">
                           <NumberInput isReadOnly />
                         </NumberInputGroup>

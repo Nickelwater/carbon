@@ -28,7 +28,7 @@ import { roboticsAssembly } from "./assembly.ts";
 //   MOT- / GBX- / ENC- / SNS- / BRG- / FST- = Buy Parts
 //   MAT- = Materials
 //   TL-  = Tools
-//   SVC- = Services
+//   Services are keyed by name, not a prefix
 //   CN-  = Consumables
 // ---------------------------------------------------------------------------
 
@@ -198,6 +198,8 @@ export const MATERIALS: ItemSpec[] = [
     readableId: "MAT-SOLDER-PST",
     name: "Solder Paste SAC305 500g Jar",
     type: "Material",
+    // Batch-tracked: a solder joint failure is traced back to the paste lot.
+    trackingType: "Batch",
     standardCost: 78,
     unitOfMeasureCode: "EA",
     leadTime: 7,
@@ -251,16 +253,38 @@ export const TOOLS: ItemSpec[] = [
 
 export const SERVICES: ItemSpec[] = [
   {
-    readableId: "SVC-CAL",
-    name: "Robot Calibration & Certification (external)",
+    // A service's readableId is its name.
+    readableId: "Robot Calibration & Certification",
+    name: "Robot Calibration & Certification",
     type: "Service",
+    thumbnail: "SVC-CAL",
     replenishment: "Buy",
     standardCost: 1850,
     leadTime: 21
+  },
+  {
+    // Sold on the demo customer contract (sales.contracts); no bundled thumbnail.
+    readableId: "Robot Cell Commissioning",
+    name: "Robot Cell Commissioning",
+    type: "Service",
+    replenishment: "Buy",
+    description:
+      "On-site installation, teach-in and acceptance of a delivered robot cell.",
+    standardCost: 6800
+  },
+  {
+    // Sold on the demo customer contract (sales.contracts); no bundled thumbnail.
+    readableId: "Fleet Uptime Support",
+    name: "Fleet Uptime Support",
+    type: "Service",
+    replenishment: "Buy",
+    description:
+      "Remote monitoring and next-day field service for an installed robot fleet.",
+    standardCost: 1400
   }
 ];
 
-// Make parts — BOM/BOP built programmatically in the tier
+/** Make parts — BOM/BOP built programmatically in the tier */
 export const MAKE_PARTS: ItemSpec[] = [
   {
     readableId: "ROB-2000",
@@ -354,11 +378,13 @@ export const MAKE_PARTS: ItemSpec[] = [
   }
 ];
 
-// BOMs and BOPs, in the order they are inserted — components before the
-// assemblies that consume them.
-// Fractional per-unit quantities are kept to halves, quarters and eighths.
-// Extended quantity is float multiplication, so 0.05 x 3 renders as
-// 0.15000000000000002 on the shop floor — these values multiply out clean.
+/**
+ * BOMs and BOPs, in the order they are inserted — components before the
+ * assemblies that consume them.
+ * Fractional per-unit quantities are kept to halves, quarters and eighths.
+ * Extended quantity is float multiplication, so 0.05 x 3 renders as
+ * 0.15000000000000002 on the shop floor — these values multiply out clean.
+ */
 export const METHODS: MakeMethodSpec[] = [
   {
     readableId: "ARM-BASE-001",
@@ -713,7 +739,6 @@ export const METHODS: MakeMethodSpec[] = [
   }
 ];
 
-// Which supplier can supply what
 export const SUPPLIER_LINKS: SupplierLinkSpec[] = [
   {
     supplier: "Kestrel Motion",
@@ -801,8 +826,10 @@ export const SUPPLIER_LINKS: SupplierLinkSpec[] = [
   }
 ];
 
-// CTRL-100 still names DRV-SRV-400 (18 in the ESD cage), so Consume First
-// keeps pulling the old drive until the cage is empty, then swaps to Gen2.
+/**
+ * CTRL-100 still names DRV-SRV-400 (18 in the ESD cage), so Consume First
+ * keeps pulling the old drive until the cage is empty, then swaps to Gen2.
+ */
 export const SUPERSESSIONS: SupersessionSpec[] = [
   {
     predecessor: "DRV-SRV-400",
@@ -903,17 +930,18 @@ export const REVISION_LADDER: RevisionLadderSpec[] = [
   {
     item: "GRP-JAW-80",
     obsoleteRevision: "A",
-    nextRevision: "B",
-    nextStatus: "Prototype"
+    nextRevision: "B"
   }
 ];
 
-// A sampling plan of its own makes the MES open an inspection lot, not a plain operation.
+/**
+ * A sampling plan of its own makes the MES open an inspection lot, not a plain operation.
+ */
 export const INSPECTION_PLANS: InspectionPlanSpec[] = [
   {
     key: "CTRL-PCB-FPT",
     item: "PCB-CTRL-R1",
-    drawingNumber: "HX-MC-410 Rev C",
+    name: "HX-MC-410 Rev C",
     aql: 1.0,
     features: [
       {
@@ -1022,6 +1050,7 @@ export const ENFORCEMENT_RULES: EnforcementRuleSpec[] = [
 ];
 
 export const BATCH_PROPERTIES: BatchPropertySpec[] = [
+  { item: "MAT-SOLDER-PST", label: "Manufacture date", dataType: "date" },
   { item: "ENC-ABS-19", label: "Firmware build", dataType: "text" },
   { item: "ENC-ABS-19", label: "Calibration date", dataType: "date" },
   { item: "MAT-AL6061-BIL", label: "Heat number", dataType: "text" },

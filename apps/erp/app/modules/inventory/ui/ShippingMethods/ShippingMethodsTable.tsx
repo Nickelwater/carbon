@@ -17,32 +17,34 @@ import {
 import { useNavigate } from "react-router";
 import { Hyperlink, New, Table } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
+import type { InfiniteOptions } from "~/components/Table";
 import { usePermissions, useUrlParams } from "~/hooks";
 import { useCustomColumns } from "~/hooks/useCustomColumns";
-import type { ShippingMethod } from "~/modules/inventory";
-import { shippingCarrierType } from "~/modules/inventory";
+import { shippingCarrierType } from "~/modules/inventory/inventory.models";
+import type { ShippingMethod } from "~/modules/inventory/types";
 import { path } from "~/utils/path";
 
 type ShippingMethodsTableProps = {
   data: ShippingMethod[];
   count: number;
+  infinite: InfiniteOptions;
 };
 
 const ShippingMethodsTable = memo(
-  ({ data, count }: ShippingMethodsTableProps) => {
+  ({ data, count, infinite }: ShippingMethodsTableProps) => {
     const [params] = useUrlParams();
     const { t } = useLingui();
     const navigate = useNavigate();
     const permissions = usePermissions();
-    const hasAccounting =
-      permissions.has("accounting") && permissions.can("view", "accounting");
+    const hasAccounting = permissions.has({
+      "accounting.chartOfAccounts": "View"
+    });
 
     const rows = useMemo(() => data, [data]);
 
     const customColumns =
       useCustomColumns<(typeof data)[number]>("shippingMethod");
 
-    // biome-ignore lint/correctness/useExhaustiveDependencies: suppressed due to migration
     const columns = useMemo<ColumnDef<(typeof data)[number]>[]>(() => {
       let result: ColumnDef<(typeof rows)[number]>[] = [
         {
@@ -58,6 +60,7 @@ const ShippingMethodsTable = memo(
             </Hyperlink>
           ),
           meta: {
+            mobile: "P1",
             icon: <LuBookMarked />
           }
         },
@@ -66,6 +69,7 @@ const ShippingMethodsTable = memo(
           header: t`Carrier`,
           cell: (item) => <Enumerable value={item.getValue<string>()} />,
           meta: {
+            mobile: "P2",
             filter: {
               type: "static",
               options: shippingCarrierType.map((v) => ({
@@ -99,6 +103,7 @@ const ShippingMethodsTable = memo(
             }
           ])
         : result;
+      // oxlint-disable-next-line react/exhaustive-deps -- suppressed due to migration
     }, [permissions, customColumns]);
 
     const renderContextMenu = useCallback(
@@ -107,7 +112,9 @@ const ShippingMethodsTable = memo(
           <>
             <MenuItem
               shortcut={MENU_ITEM_SHORTCUTS.edit}
-              disabled={!permissions.can("update", "inventory")}
+              disabled={
+                !permissions.has({ "inventory.shippingMethods": "Edit" })
+              }
               onClick={() => {
                 navigate(
                   `${path.to.shippingMethod(row.id)}?${params.toString()}`
@@ -119,7 +126,9 @@ const ShippingMethodsTable = memo(
             </MenuItem>
             <MenuItem
               shortcut={MENU_ITEM_SHORTCUTS.delete}
-              disabled={!permissions.can("delete", "inventory")}
+              disabled={
+                !permissions.has({ "inventory.shippingMethods": "Full" })
+              }
               destructive
               onClick={() => {
                 navigate(
@@ -139,10 +148,11 @@ const ShippingMethodsTable = memo(
     return (
       <Table<(typeof data)[number]>
         data={data}
+        infinite={infinite}
         columns={columns}
         count={count}
         primaryAction={
-          permissions.can("create", "inventory") && (
+          permissions.has({ "inventory.shippingMethods": "Create" }) && (
             <New
               label={t`Shipping Method`}
               to={`${path.to.newShippingMethod}?${params.toString()}`}

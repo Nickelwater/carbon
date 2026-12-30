@@ -28,13 +28,14 @@ import { useNavigate } from "react-router";
 import { DateTime, EmployeeAvatar, Hyperlink, New, Table } from "~/components";
 import { Enumerable } from "~/components/Enumerable";
 import { useWorkCenters } from "~/components/Form/WorkCenters";
+import type { InfiniteOptions } from "~/components/Table";
 import { usePermissions, useUrlParams } from "~/hooks";
 import { usePeople } from "~/stores";
 import type { ListItem } from "~/types";
 import { path } from "~/utils/path";
 import {
   maintenanceDispatchPriority,
-  maintenanceDispatchStatus,
+  maintenanceDispatchStatuses,
   maintenanceSource,
   oeeImpact
 } from "../../resources.models";
@@ -47,6 +48,7 @@ import MaintenanceStatus from "./MaintenanceStatus";
 type MaintenanceDispatchesTableProps = {
   data: MaintenanceDispatch[];
   count: number;
+  infinite: InfiniteOptions;
   failureModes: ListItem[];
   locations: { id: string; name: string }[];
   locationId: string | null;
@@ -56,6 +58,7 @@ const MaintenanceDispatchesTable = memo(
   ({
     data,
     count,
+    infinite,
     failureModes,
     locations,
     locationId
@@ -68,12 +71,14 @@ const MaintenanceDispatchesTable = memo(
     const [people] = usePeople();
 
     const locationOptions = useMemo(
-      () =>
-        locations.map((location) => ({
+      () => [
+        { value: "all", label: t`All Locations` },
+        ...locations.map((location) => ({
           value: location.id,
           label: location.name
-        })),
-      [locations]
+        }))
+      ],
+      [locations, t]
     );
 
     const getLocationPath = (locId: string) => {
@@ -91,6 +96,7 @@ const MaintenanceDispatchesTable = memo(
             </Hyperlink>
           ),
           meta: {
+            mobile: "P1",
             icon: <LuBookMarked />
           }
         },
@@ -115,6 +121,7 @@ const MaintenanceDispatchesTable = memo(
             );
           },
           meta: {
+            mobile: "P3",
             icon: <LuBuilding />,
             filter: {
               type: "static",
@@ -133,6 +140,7 @@ const MaintenanceDispatchesTable = memo(
             return <MaintenanceSource source={source} />;
           },
           meta: {
+            mobile: "P2",
             icon: <LuDna />,
             filter: {
               type: "static",
@@ -148,14 +156,15 @@ const MaintenanceDispatchesTable = memo(
           header: t`Status`,
           cell: (item) => {
             const status =
-              item.getValue<(typeof maintenanceDispatchStatus)[number]>();
+              item.getValue<(typeof maintenanceDispatchStatuses)[number]>();
             return <MaintenanceStatus status={status} />;
           },
           meta: {
+            mobile: "P2",
             icon: <LuStar />,
             filter: {
               type: "static",
-              options: maintenanceDispatchStatus.map((status) => ({
+              options: maintenanceDispatchStatuses.map((status) => ({
                 value: status,
                 label: <MaintenanceStatus status={status} />
               }))
@@ -355,7 +364,7 @@ const MaintenanceDispatchesTable = memo(
             <MenuItem
               shortcut={MENU_ITEM_SHORTCUTS.delete}
               destructive
-              disabled={!permissions.can("delete", "resources")}
+              disabled={!permissions.has({ "resources.dispatches": "Full" })}
               onClick={() => {
                 navigate(
                   `${path.to.deleteMaintenanceDispatch(row.id)}?${params.toString()}`
@@ -374,6 +383,7 @@ const MaintenanceDispatchesTable = memo(
     return (
       <Table<MaintenanceDispatch>
         data={data}
+        infinite={infinite}
         columns={columns}
         defaultColumnPinning={{
           left: ["maintenanceDispatchId"]
@@ -391,6 +401,7 @@ const MaintenanceDispatchesTable = memo(
             {locationId && (
               <Combobox
                 asButton
+                aria-label={t`Location`}
                 size="sm"
                 value={locationId}
                 options={locationOptions}
@@ -400,7 +411,7 @@ const MaintenanceDispatchesTable = memo(
                 }}
               />
             )}
-            {permissions.can("create", "resources") && (
+            {permissions.has({ "resources.dispatches": "Create" }) && (
               <New
                 label={t`Dispatch`}
                 to={`${path.to.newMaintenanceDispatch}?${params.toString()}`}

@@ -3,9 +3,10 @@
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
 import type { Database } from "@carbon/database";
+import type { PostgrestError } from "@supabase/supabase-js";
 import type { z } from "zod";
 import type { jobStatus } from "../production/production.models";
-import type { QuantityEffect } from "../shared";
+import type { QuantityEffect } from "../shared/types";
 import type {
   getCustomer,
   getCustomerBankAccounts,
@@ -19,9 +20,7 @@ import type {
   getPricingRule,
   getPricingRules,
   getQuoteLinePrices,
-  getQuoteLines,
   getQuoteMakeMethod,
-  getQuoteMaterials,
   getQuoteMethodTrees,
   getQuoteOperation,
   getQuotePayment,
@@ -37,11 +36,11 @@ import type {
   priceSourceTypes
 } from "./sales.service";
 import type {
+  getQuoteLines,
   pricingRuleConfigurationPriceValidator,
   QuoteLinePriceSource
 } from "./sales.utils";
 
-// Pricing types
 export type MatchedRule = {
   id: string;
   name: string;
@@ -96,6 +95,8 @@ export type PriceListRow = {
 export type PriceListResult = {
   data: PriceListRow[];
   count: number;
+  /** A failed read; the rows are then incomplete and must not be shown as the list. */
+  error: PostgrestError | null;
 };
 
 export type PriceResolutionInput = {
@@ -123,15 +124,20 @@ export type PriceTraceStep = {
   amount: number;
   adjustment?: number;
   ruleId?: string;
+  // The price override an Override / Type Override / All Override step
+  // applied, so the trace can open it.
+  overrideId?: string;
   // A readable name for the step's badge — the parameter label on a
   // Configuration step.
   label?: string;
 };
 
-// One quantity break of a quote line: `trace` is how its price was reached
-// (stored with the price; null for a manual price or one set before traces
-// were recorded), `currentTrace` what today's rules would produce (null for a
-// manual price).
+/**
+ * One quantity break of a quote line: `trace` is how its price was reached
+ * (stored with the price; null for a manual price or one set before traces
+ * were recorded), `currentTrace` what today's rules would produce (null for a
+ * manual price).
+ */
 export type QuoteLinePriceTrace = {
   quantity: number;
   unitPrice: number;
@@ -178,7 +184,9 @@ export type CostEffects = {
   toolCost: QuantityEffect[];
 };
 
-export type Customer = NonNullable<
+export type Customer = Database["public"]["Views"]["customers"]["Row"];
+
+export type CustomerListItem = NonNullable<
   Awaited<ReturnType<typeof getCustomers>>["data"]
 >[number];
 
@@ -222,10 +230,12 @@ export type QuotationMakeMethod = NonNullable<
   Awaited<ReturnType<typeof getQuoteMakeMethod>>["data"]
 >;
 
-// The `X`/`XListItem` pairs below are deliberately separate: `X` is the full
-// view row that detail screens read, `XListItem` is exactly what the list
-// query selects. Defining `X` from the list getter is what broke ~250 call
-// sites when the list selects were narrowed.
+/**
+ * The `X`/`XListItem` pairs below are deliberately separate: `X` is the full
+ * view row that detail screens read, `XListItem` is exactly what the list
+ * query selects. Defining `X` from the list getter is what broke ~250 call
+ * sites when the list selects were narrowed.
+ */
 export type Quotation = Database["public"]["Views"]["quotes"]["Row"];
 
 export type QuotationListItem = NonNullable<
@@ -234,10 +244,6 @@ export type QuotationListItem = NonNullable<
 
 export type QuotationLine = NonNullable<
   Awaited<ReturnType<typeof getQuoteLines>>["data"]
->[number];
-
-export type QuotationMaterial = NonNullable<
-  Awaited<ReturnType<typeof getQuoteMaterials>>["data"]
 >[number];
 
 export type QuotationOperation = NonNullable<

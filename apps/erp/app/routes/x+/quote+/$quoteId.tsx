@@ -2,51 +2,55 @@
 // Carbon (github.com/crbnos/carbon). Modified or adapted versions of this file,
 // including ports, remain AGPLv3; serving them over a network requires releasing their source.
 
+import { dataOrThrow } from "@carbon/api/carbon.server";
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
-import { VStack } from "@carbon/react";
-import { isUnaffectedByNavigation, redirect } from "@carbon/utils";
+import { getQuoteDisplayId } from "@carbon/documents/utils";
+import { getLogger } from "@carbon/logger";
+import { RecordOutlet, VStack } from "@carbon/react";
+import { redirect } from "@carbon/utils/redirect";
 import type { DragEndEvent } from "@dnd-kit/core";
 import { DndContext } from "@dnd-kit/core";
 import { msg } from "@lingui/core/macro";
 import type { FileObject } from "@supabase/storage-js";
 import type { PostgrestResponse } from "@supabase/supabase-js";
-import type {
-  LoaderFunctionArgs,
-  ShouldRevalidateFunction
-} from "react-router";
-import { Outlet, useLoaderData, useParams, useSubmit } from "react-router";
+import type { LoaderFunctionArgs, MetaFunction } from "react-router";
+import { useLoaderData, useParams, useSubmit } from "react-router";
 import { PanelProvider, ResizablePanels } from "~/components/Layout/Panels";
-import { getExchangeRate } from "~/modules/accounting";
-import { getSupplierPriceBreaksForItems } from "~/modules/items";
-import type { SalesOrderLine } from "~/modules/sales";
+import { usePermissions } from "~/hooks";
+import { getExchangeRate } from "~/modules/accounting/accounting.service";
+import { getSupplierPriceBreaksForItems } from "~/modules/items/items.utils";
+import { isQuoteLocked } from "~/modules/sales/sales.models";
 import {
-  getCustomer,
-  getOpportunity,
-  getOpportunityDocuments,
-  getQuote,
+  getQuoteSendViaEmail,
+  getSalesOrderLines,
+  resolveSalesDocumentTaxes
+} from "~/modules/sales/sales.service";
+import {
   getQuoteLinePricesByQuoteId,
-  getQuoteLines,
-  getQuoteMethodTrees,
-  getQuotePayment,
-  getQuoteShipment,
-  getSalesOrderLines
-} from "~/modules/sales";
+  getQuoteLines
+} from "~/modules/sales/sales.utils";
+import type { SalesOrderLine } from "~/modules/sales/types";
+import { DocumentDropTargetsProvider } from "~/modules/sales/ui/Opportunity/OpportunityDocuments";
 import {
   QuoteExplorer,
   QuoteHeader,
   QuoteProperties
 } from "~/modules/sales/ui/Quotes";
 import { useOptimisticDocumentDrag } from "~/modules/sales/ui/Quotes/QuoteExplorer";
-import { getCompanySettings } from "~/modules/settings";
 import { detailBreadcrumb, type Handle } from "~/utils/handle";
+import { recordMeta } from "~/utils/meta";
 import { path } from "~/utils/path";
 
+const logger = getLogger("erp", "quote");
+
 export const handle: Handle = {
+  appBarSubtitle: msg`Quote`,
   realtime: [
     { table: "quote", column: "id", param: "quoteId" },
     { table: "quoteLine", column: "quoteId", param: "quoteId" },
+    { table: "quoteLinePrice", column: "quoteId", param: "quoteId" },
     { table: "quoteMaterial", column: "quoteId", param: "quoteId" },
     { table: "quoteOperation", column: "quoteId", param: "quoteId" },
     { table: "quoteMakeMethod", column: "quoteId", param: "quoteId" }
@@ -54,20 +58,18 @@ export const handle: Handle = {
   breadcrumb: detailBreadcrumb(
     { breadcrumb: msg`Quotes`, to: path.to.quotes },
     (data) => data?.quote?.quoteId
-  ),
-  module: "sales"
+  )
 };
 
-export const shouldRevalidate: ShouldRevalidateFunction = (args) =>
-  isUnaffectedByNavigation(args, { params: ["quoteId"] })
-    ? false
-    : args.defaultShouldRevalidate;
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  recordMeta(getQuoteDisplayId(data?.quote), "Quote");
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "sales",
-    bypassRls: true
-  });
+  const { client, companyId, api } = await authorize(
+    request,
+    { "sales.quotes": "View" },
+    { bypassRls: true }
+  );
 
   const { quoteId } = params;
   if (!quoteId) throw new Error("Could not find quoteId");
@@ -77,16 +79,25 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // together; sales order lines wait for the opportunity. `client` is the
   // service role, so nothing read here is returned unless the quote turns out
   // to be this company's.
-  const [quote, shipment, payment, lines, prices, methods, companySettings] =
-    await Promise.all([
-      getQuote(client, quoteId),
-      getQuoteShipment(client, quoteId),
-      getQuotePayment(client, quoteId),
-      getQuoteLines(client, quoteId),
-      getQuoteLinePricesByQuoteId(client, quoteId),
-      getQuoteMethodTrees(client, quoteId),
-      getCompanySettings(client, companyId)
-    ]);
+  const [
+    quote,
+    shipment,
+    payment,
+    lines,
+    prices,
+    methods,
+    companySettings,
+    sendViaEmail
+  ] = await Promise.all([
+    api.sales.getQuote({ quoteId }),
+    api.sales.getQuoteShipment({ quoteId }),
+    api.sales.getQuotePayment({ quoteId }),
+    getQuoteLines(client, quoteId),
+    getQuoteLinePricesByQuoteId(client, quoteId),
+    api.sales.getQuoteMethodTrees({ quoteId }),
+    api.settings.getCompanySettings({}),
+    getQuoteSendViaEmail(client, quoteId, companyId)
+  ]);
 
   if (quote.error) {
     throw redirect(
@@ -116,15 +127,24 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     }
   }
 
-  const [customer, opportunity, presentationExchangeRate, supplierPriceMap] =
-    await Promise.all([
-      getCustomer(client, quote.data?.customerId ?? ""),
-      getOpportunity(client, quote.data?.opportunityId),
-      quote.data?.currencyCode
-        ? getExchangeRate(client, companyId, quote.data.currencyCode)
-        : null,
-      getSupplierPriceBreaksForItems(client, Array.from(buyItemIds))
-    ]);
+  const [
+    customer,
+    opportunity,
+    presentationExchangeRate,
+    supplierPriceMap,
+    tax
+  ] = await Promise.all([
+    api.sales.getCustomer({ customerId: quote.data?.customerId ?? "" }),
+    api.sales.getOpportunity({ opportunityId: quote.data?.opportunityId }),
+    quote.data?.currencyCode
+      ? getExchangeRate(client, companyId, quote.data.currencyCode)
+      : null,
+    getSupplierPriceBreaksForItems(client, Array.from(buyItemIds)),
+    resolveSalesDocumentTaxes(client, companyId, {
+      document: "quote",
+      documentId: quoteId
+    })
+  ]);
 
   if (opportunity.error) {
     throw new Error(
@@ -163,6 +183,18 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     );
   }
 
+  // Only the Won drawer's Send Via default reads it, so a failed read (a
+  // deploy ahead of its migration) falls back to Email and the quote opens.
+  if (sendViaEmail.error) {
+    logger.error("Failed to load the quote's Send Via", {
+      quoteId,
+      error: sendViaEmail.error
+    });
+  }
+  const quoteSendViaEmail: boolean = sendViaEmail.error
+    ? true
+    : (sendViaEmail.data?.sendViaEmail ?? false);
+
   // A missing LIVE rate must not make the quote unopenable — this page hosts
   // the refresh button that fixes it. Fall back to the document's own stamped
   // snapshot (the PDF routes' policy); writes still refuse.
@@ -192,10 +224,14 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
   return {
     quote: quote.data,
+    // The Won drawer starts the order's Send Via from the finalize choice.
+    sendViaEmail: quoteSendViaEmail,
     customer: customer.data,
     lines: lines.data ?? [],
     methods: methodTrees,
-    files: getOpportunityDocuments(client, companyId, quote.data.opportunityId),
+    files: api.sales
+      .getOpportunityDocuments({ opportunityId: quote.data.opportunityId })
+      .then(dataOrThrow),
     prices: prices.data ?? [],
     shipment: shipment.data,
     payment: payment.data,
@@ -203,7 +239,16 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     exchangeRate,
     salesOrderLines: salesOrderLines?.data ?? null,
     defaultCc,
-    supplierPriceMap
+    supplierPriceMap,
+    // The tax a new line opens with (customer, ship-to, no item).
+    resolvedTax: tax.data
+      ? {
+          taxCodeId: tax.data.document.taxCodeId,
+          taxPercent: tax.data.document.taxPercent
+        }
+      : null,
+    // The date the line forms read a picked code's rate on.
+    taxDate: tax.data?.date ?? null
   };
 }
 
@@ -211,8 +256,15 @@ export default function QuoteRoute() {
   const params = useParams();
   const { quoteId } = params;
   if (!quoteId) throw new Error("Could not find quoteId");
-  const { methods } = useLoaderData<typeof loader>();
+  const { methods, lines, quote } = useLoaderData<typeof loader>();
+  const permissions = usePermissions();
   const submit = useSubmit();
+  // A file adds or changes a line, so it takes what the explorer's own
+  // add-line controls take: an unlocked quote and sales edit rights.
+  const canDropDocuments =
+    !isQuoteLocked(quote.status) &&
+    permissions.has({ "sales.quotes": "Edit" }) &&
+    permissions.has({ "sales.quotes": "Create" });
   const pendingItems = useOptimisticDocumentDrag();
 
   const handleDrop = (
@@ -247,6 +299,7 @@ export default function QuoteRoute() {
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { over, active } = event;
+    if (!canDropDocuments) return;
     if (over && active.data.current?.type === "opportunityDocument") {
       handleDrop(
         active.data.current as unknown as FileObject & { path: string },
@@ -257,26 +310,41 @@ export default function QuoteRoute() {
 
   return (
     <DndContext onDragEnd={handleDragEnd}>
-      <PanelProvider key={quoteId}>
-        <div className="flex flex-col h-[calc(100dvh-var(--topbar-height)-var(--content-inset))] overflow-hidden w-full ">
-          <QuoteHeader />
-          <div className="flex h-[calc(100dvh-var(--topbar-height)-var(--header-height)-var(--content-inset))] overflow-hidden w-full">
-            <div className="flex flex-grow overflow-hidden">
-              <ResizablePanels
-                explorer={<QuoteExplorer methods={methods} />}
-                content={
-                  <div className="bg-card h-[calc(100dvh-var(--topbar-height)-var(--header-height)-var(--content-inset))] overflow-y-auto scrollbar-hide w-full">
-                    <VStack spacing={4} className="p-4">
-                      <Outlet />
-                    </VStack>
-                  </div>
-                }
-                properties={<QuoteProperties key={quoteId} />}
-              />
+      <DocumentDropTargetsProvider
+        value={
+          canDropDocuments
+            ? {
+                listTargetId: "quote-explorer",
+                lines: lines.map((line) => ({
+                  targetId: `quote-line-${line.id}`,
+                  label: line.itemReadableId || line.description || line.id!
+                })),
+                onDrop: handleDrop
+              }
+            : null
+        }
+      >
+        <PanelProvider key={quoteId}>
+          <div className="flex flex-col h-[calc(100dvh-var(--topbar-height)-var(--content-inset))] overflow-hidden w-full ">
+            <QuoteHeader />
+            <div className="flex h-[calc(100dvh-var(--topbar-height)-var(--header-height)-var(--content-inset))] overflow-hidden w-full">
+              <div className="flex flex-grow overflow-hidden">
+                <ResizablePanels
+                  explorer={<QuoteExplorer methods={methods} />}
+                  content={
+                    <div className="bg-card h-[calc(100dvh-var(--topbar-height)-var(--header-height)-var(--content-inset))] overflow-y-auto scrollbar-hide w-full">
+                      <VStack spacing={4} className="p-4">
+                        <RecordOutlet />
+                      </VStack>
+                    </div>
+                  }
+                  properties={<QuoteProperties key={quoteId} />}
+                />
+              </div>
             </div>
           </div>
-        </div>
-      </PanelProvider>
+        </PanelProvider>
+      </DocumentDropTargetsProvider>
     </DndContext>
   );
 }

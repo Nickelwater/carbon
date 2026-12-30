@@ -12,7 +12,7 @@ import {
   toast,
   useDisclosure
 } from "@carbon/react";
-import { isSinglePackageShippingLabelRequest } from "@carbon/utils";
+import { isSinglePackageShippingLabelRequest } from "@carbon/utils/shippingLabelBoxes";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useEffect, useState } from "react";
 import {

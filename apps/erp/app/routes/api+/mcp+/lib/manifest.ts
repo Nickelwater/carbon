@@ -53,7 +53,7 @@ export const MARKETING_URL = "https://carbon.ms";
 export const REPOSITORY_URL = "https://github.com/crbnos/carbon";
 
 /**
- * The three tools the server registers. Carbon publishes meta-tools rather than
+ * The five tools the server registers. Carbon publishes meta-tools rather than
  * ~1,400 flat ones: a client that loaded every ERP operation as a tool would
  * spend its whole context on definitions before doing any work.
  */
@@ -71,9 +71,21 @@ const TOOLS = [
     readOnly: true
   },
   {
-    name: "call_tool",
+    name: "call_read_tool",
     description:
-      "Call an operation by name with its arguments. The company and user are taken from the credential, never from the arguments.",
+      "Call a READ operation by name with its arguments, optionally returning only the named fields of each row. Lists come back as CSV. The company and user are taken from the credential, never from the arguments. It refuses WRITE and DESTRUCTIVE operations, so a client can run it without asking.",
+    readOnly: true
+  },
+  {
+    name: "call_write_tool",
+    description:
+      "Call a WRITE operation (one that creates or changes) by name with its arguments, exactly as call_read_tool does. call_read_tool refuses these, so a client can ask before one runs.",
+    readOnly: false
+  },
+  {
+    name: "call_destructive_tool",
+    description:
+      "Call a DESTRUCTIVE operation (one that deletes or removes) by name with its arguments, exactly as call_read_tool does. The other call tools refuse these, so a client can ask before one runs.",
     readOnly: false
   }
 ] as const;
@@ -134,20 +146,20 @@ export function buildMcpManifest(origin: string) {
           protectedResourceMetadata: `${origin}/.well-known/oauth-protected-resource`,
           authorizationServerMetadata: `${origin}/.well-known/oauth-authorization-server`,
           scopeModel:
-            "A key is scoped to one company and to explicit module permissions; row-level security in the database enforces the same boundary as the app."
+            "A key is scoped to one company and to explicit page permissions (View, Create, Edit or Full on each page); row-level security in the database enforces the same boundary as the app."
         },
         tools: TOOLS,
         operations: {
           description:
-            "search_tools, describe_tool and call_tool reach every ERP operation Carbon exposes, each classified READ, WRITE or DESTRUCTIVE.",
+            "search_tools, describe_tool, call_read_tool, call_write_tool and call_destructive_tool reach every ERP operation Carbon exposes, each classified READ, WRITE or DESTRUCTIVE and run by the call tool of its classification.",
           total: toolMetadata.totalTools,
           modules: MODULES,
           classifications: CLASSIFICATIONS
         },
         documentation: {
-          mcpGuide: `${DOCS_URL}/mcp`,
-          apiReference: `${DOCS_URL}/api-reference`,
-          authentication: `${DOCS_URL}/api-reference/authentication`,
+          mcpGuide: `${DOCS_URL}/api/mcp`,
+          apiReference: `${DOCS_URL}/api`,
+          authentication: `${DOCS_URL}/api/authentication`,
           openapi: `${MARKETING_URL}/openapi.json`
         },
         /** Drop-in config for Claude Desktop, Claude Code and compatible clients. */

@@ -61,8 +61,9 @@ export function IssueContent({
         </CardHeader>
 
         <CardContent>
-          {permissions.can("update", "quality") && !isDisabled ? (
+          {permissions.has({ "quality.issues": "Edit" }) && !isDisabled ? (
             <Editor
+              label={title}
               initialValue={(content ?? {}) as JSONContent}
               onUpload={onUploadImage}
               onChange={(value) => {

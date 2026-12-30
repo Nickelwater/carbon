@@ -1,17 +1,16 @@
 import { error } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { flash } from "@carbon/auth/session.server";
 import type { LoaderFunctionArgs } from "react-router";
 import { redirect, useLoaderData } from "react-router";
 import invariant from "tiny-invariant";
-import { getInProcessInspection } from "~/modules/quality";
+import { getInProcessInspection } from "~/modules/quality/quality.service";
 import InProcessInspectionDetail from "~/modules/quality/ui/InProcessInspections/InProcessInspectionDetail";
 import { path } from "~/utils/path";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { client, companyId } = await requirePermissions(request, {
-    view: "quality",
-    role: "employee"
+  const { client, companyId } = await authorize(request, {
+    "quality.inspections": "View"
   });
   const { id } = params;
   invariant(id, "id is required");
