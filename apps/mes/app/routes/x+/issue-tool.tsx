@@ -1,5 +1,5 @@
 import { assertIsPost, error, success } from "@carbon/auth";
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 import { flash } from "@carbon/auth/session.server";
 import { validationError, validator } from "@carbon/form";
@@ -7,7 +7,7 @@ import type { ActionFunctionArgs } from "react-router";
 import { data } from "react-router";
 import { z } from "zod";
 import { zfd } from "zod-form-data";
-import { issueJobOperationTool } from "~/services/tool-life.service";
+import { issueJobOperationTool } from "#/services/tool-life.service";
 
 const issueToolValidator = z.object({
   jobOperationToolId: z.string().min(1),
@@ -17,7 +17,7 @@ const issueToolValidator = z.object({
 
 export async function action({ request }: ActionFunctionArgs) {
   assertIsPost(request);
-  const { userId } = await requirePermissions(request, {});
+  const { userId } = await authorize(request, {});
 
   const formData = await request.formData();
   const validation = await validator(issueToolValidator).validate(formData);

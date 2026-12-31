@@ -185,7 +185,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
           .maybeSingle()
       : Promise.resolve({ data: null }),
     // A voided receipt closes its lot: the stock it inspects was never received.
-    isReceipt
+    isReceipt && scoped.data.sourceDocumentId
       ? serviceRole
           .from("receipt")
           .select("status")

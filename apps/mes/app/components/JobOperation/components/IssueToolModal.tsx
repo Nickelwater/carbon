@@ -15,9 +15,9 @@ import { useEffect, useState } from "react";
 import { useFetcher } from "react-router";
 import { z } from "zod";
 import { zfd } from "zod-form-data";
-import { useUser } from "~/hooks";
-import type { JobOperationToolWithLife } from "~/services/tool-life.service";
-import { path } from "~/utils/path";
+import { useUser } from "#/hooks";
+import type { JobOperationToolWithLife } from "#/services/tool-life.service";
+import { path } from "#/utils/path";
 
 const issueToolValidator = z.object({
   jobOperationToolId: z.string().min(1),

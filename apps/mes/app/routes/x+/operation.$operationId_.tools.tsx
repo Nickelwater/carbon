@@ -1,6 +1,6 @@
 import { error } from "@carbon/auth";
 
-import { requirePermissions } from "@carbon/auth/auth.server";
+import { authorize } from "@carbon/auth/auth.server";
 
 import { getCarbonServiceRole } from "@carbon/auth/client.server";
 
@@ -10,21 +10,22 @@ import type { LoaderFunctionArgs } from "react-router";
 
 import { redirect, useLoaderData } from "react-router";
 
-import { OperationTools } from "~/components/JobOperation/OperationTools";
+import { OperationTools } from "#/components/JobOperation/OperationTools";
 
 import {
-  getJobByOperationId,
+  getJob,
+  getJobOperationForCompany,
   getJobOperationById
-} from "~/services/operations.service";
+} from "#/services/operations.service";
 
-import { getJobOperationToolsWithLife } from "~/services/tool-life.service";
-import type { OperationWithDetails } from "~/services/types";
-import { makeDurations } from "~/utils/durations";
+import { getJobOperationToolsWithLife } from "#/services/tool-life.service";
+import type { OperationWithDetails } from "#/services/types";
+import { makeDurations } from "#/utils/durations";
 
-import { path } from "~/utils/path";
+import { path } from "#/utils/path";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { companyId } = await requirePermissions(request, {});
+  const { companyId } = await authorize(request, {});
 
   const { operationId } = params;
 
@@ -32,8 +33,23 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
   const serviceRole = await getCarbonServiceRole();
 
+  const ownedOperation = await getJobOperationForCompany(
+    serviceRole,
+    operationId,
+    companyId
+  );
+  if (!ownedOperation.data) {
+    throw redirect(
+      path.to.operations,
+      await flash(
+        request,
+        error(ownedOperation.error, "Failed to fetch operation")
+      )
+    );
+  }
+
   const [job, operation, operationTools] = await Promise.all([
-    getJobByOperationId(serviceRole, operationId),
+    getJob(serviceRole, ownedOperation.data.jobId),
 
     getJobOperationById(serviceRole, operationId),
 

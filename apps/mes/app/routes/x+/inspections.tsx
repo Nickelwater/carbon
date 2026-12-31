@@ -221,7 +221,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     }
     if (
       selectedSources.length > 0 &&
-      !selectedSources.includes(row.sourceDocument)
+      (!row.sourceDocument || !selectedSources.includes(row.sourceDocument))
     ) {
       return false;
     }

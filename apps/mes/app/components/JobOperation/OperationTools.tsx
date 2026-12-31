@@ -23,10 +23,10 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useEffect, useState } from "react";
 import { LuChevronLeft, LuWrench } from "react-icons/lu";
 import { Link, useRevalidator } from "react-router";
-import ItemThumbnail from "~/components/ItemThumbnail";
-import type { JobOperationToolWithLife } from "~/services/tool-life.service";
-import type { Job, OperationWithDetails } from "~/services/types";
-import { path } from "~/utils/path";
+import ItemThumbnail from "#/components/ItemThumbnail";
+import type { JobOperationToolWithLife } from "#/services/tool-life.service";
+import type { Job, OperationWithDetails } from "#/services/types";
+import { path } from "#/utils/path";
 import { IssueToolModal } from "./components/IssueToolModal";
 
 type OperationToolsProps = {
